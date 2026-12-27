@@ -69,6 +69,8 @@ x is right, y is up, z is forward. Angles are in degrees; `yaw` turns clockwise,
 
   Its range, cone and shadows setting are fixed at export. It costs time only in frames where some movable lamp changes, in proportion to the faces it reaches: keep the range small. *World Settings > Baked light > Moving light detail* sets how finely faces are cut near it. It changes the brightness of movable objects, not their color, and walls do not shade them from it.
 - Objects that look small on screen switch to simpler meshes automatically, and static objects larger than 10 units are culled in blocks.
-- Static objects behind walls are skipped. Only static objects hide things, and movable objects are never hidden this way, so keep walls static. Build rooms from several objects: an object is skipped only when no part of it is in view.
+- Static objects behind walls are skipped, and so are the single faces that cannot be seen from where the camera is. Only static objects with *Bake light* on hide things, and movable objects are never hidden this way, so keep walls static.
+- *Bake light* (Details > Lighting) decides, object by object, if light and shadows are computed at export. Turn it off for something that must react to the lamps around it. It then costs as much as a movable object, casts no baked shadow and hides nothing. Movable objects are never baked.
+- Below a radius of 28 pixels an object becomes one picture, chosen from 16 directions and 3 heights. A movable object keeps its real shape instead while it is tilted (`rx`, `rz`) differently from how it started, or after a script changes its color.
 - Large floors: draw order **Background**. They are then always drawn before everything else, so they never sort in front of objects standing on them.
 - Let static objects touch instead of going deep into each other: up to 0.35 units is fine, more than that and their faces are sorted by distance, which can go wrong when they are long.

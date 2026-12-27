@@ -1,7 +1,7 @@
 // WebGL scene view. World space is Atera's (y up, z forward); three.js gets it with z mirrored.
 import * as THREE from 'three';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
-import { meshOf, DEFAULT_SETTINGS, DEFAULT_LIGHT } from '../engine/bake.js';
+import { meshOf, DEFAULT_SETTINGS, DEFAULT_LIGHT, realTime } from '../engine/bake.js';
 import { normal } from '../engine/meshes.js';
 import { S, on, select, commit, emit } from './state.js';
 
@@ -59,7 +59,7 @@ export class Viewport {
     this.uniforms.sun.value.set(Math.sin(sun.yaw * D) * Math.cos(sun.pitch * D), Math.sin(sun.pitch * D), -Math.cos(sun.yaw * D) * Math.cos(sun.pitch * D));
     this.uniforms.amb.value = sun.ambient; this.uniforms.sunColor.value.set(sun.color);
     this.scene.background = this.skyTexture(st.sky);
-    const real = o => o.mobility === 'movable', lamps = S.scene.objects.filter(o => o.light && o.visible !== false).sort((a, b) => real(b) - real(a)).slice(0, 8); this.uniforms.nl.value = lamps.length; this.uniforms.nd.value = lamps.filter(real).length;
+    const real = realTime, lamps = S.scene.objects.filter(o => o.light && o.visible !== false).sort((a, b) => real(b) - real(a)).slice(0, 8); this.uniforms.nl.value = lamps.length; this.uniforms.nd.value = lamps.filter(real).length;
     lamps.forEach((o, i) => { const l = { ...DEFAULT_LIGHT, ...o.light }, c = new THREE.Color(l.color), e = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(o.rx * D, -o.ry * D, o.rz * D, 'YXZ')); this.uniforms.lp.value[i].set(o.x, o.y, -o.z, l.range); this.uniforms.ld.value[i].set(e.x, e.y, e.z, l.type === 'spot' ? Math.cos(l.angle * D / 2) : -2); this.uniforms.lc.value[i].set(c.r, c.g, c.b).multiplyScalar(l.intensity); });
     const seen = new Set();
     for (const o of S.scene.objects) {
@@ -93,7 +93,7 @@ export class Viewport {
     return this.litMaterial ||= new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: 'attribute vec3 color, alb; varying vec3 c, a, q; void main(){ c = color; a = alb; q = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
       fragmentShader: 'uniform int nd; uniform vec4 lp[8], ld[8]; uniform vec3 lc[8]; varying vec3 c, a, q; void main(){ vec3 n = normalize(cross(dFdx(q), dFdy(q))), m = vec3(0.);' + LAMPS.replace('nl', 'nd').replace('normalize(n)', 'n') + ' gl_FragColor = vec4(c + a * m, 1.); }' });
   }
-  shapeKey(o) { return JSON.stringify([o.x, o.y, o.z, o.rx, o.ry, o.rz, o.sx, o.sy, o.sz, o.mesh, o.color, o.glow, o.doubleSided, o.overrideColor, o.mobility]); }
+  shapeKey(o) { return JSON.stringify([o.x, o.y, o.z, o.rx, o.ry, o.rz, o.sx, o.sy, o.sz, o.mesh, o.color, o.glow, o.doubleSided, o.overrideColor, realTime(o)]); }
   dropBaked(id) { const m = this.baked.get(id); if (m) { m.removeFromParent(); m.geometry.dispose(); this.baked.delete(id); } }
   useBaked(it, o) { const b = this.baked.get(o.id), ok = !!b && b.userData.key === this.shapeKey(o); if (b) b.visible = ok && it.visible; it.material.visible = !ok; }
   /** Range sphere or cone of a lamp, visible while it is selected. */

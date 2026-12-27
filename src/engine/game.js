@@ -4,7 +4,7 @@ import { Compiler, CompileError } from '../compiler/compile.js';
 import * as B from '../compiler/ir.js';
 import { buildProject, packSb3, svgAsset } from '../compiler/sb3.js';
 import { parseAteraScript } from '../lang/aterascript.js';
-import { Baker } from './bake.js';
+import { Baker, realTime } from './bake.js';
 import { buildFont } from './font.js';
 import runtime from './runtime.js';
 
@@ -21,7 +21,7 @@ export const idsOf = (scene, tag) => scene.objects.map((o, i) => [o, i + 1]).fil
 function makeApi(scene, baker, S) {
   const str = (cx, n, what) => { if (n?.type !== 'Literal' || typeof n.value !== 'string') cx.fail(`${what} must be written directly in quotes`, n); return n.value; };
   const color = (cx, e) => typeof e === 'string' && /^#[0-9a-f]{6}$/i.test(e) ? e : e;
-  const move = (cx, o) => { if (typeof o === 'number') { if (scene.objects[o - 1]?.mobility !== 'movable' && !S.promoted.has(o)) S.request.add(o); } else S.anyMoved = true; };
+  const move = (cx, o) => { if (typeof o === 'number') { if (!realTime(scene.objects[o - 1] || {}) && !S.promoted.has(o)) S.request.add(o); } else S.anyMoved = true; };
   /** Call an engine function with user arguments. */
   const rt = (name, type, opt = {}) => ({
     type,
@@ -72,6 +72,7 @@ function makeApi(scene, baker, S) {
     $color: { fn: (cx, a) => { cx.emit(pen('setPenColorToColor', { COLOR: cx.expr(a[0]) })); } },
     $costume: { fn: (cx, a) => { cx.emit(B.stack('looks_switchcostumeto', { COSTUME: cx.expr(a[0]) })); } },
     $scale: { fn: (cx, a) => { cx.emit(B.stack('looks_setsizeto', { SIZE: a[0].type === 'BinaryExpression' && a[0].right.value === 0 ? HUGE : cx.expr(a[0]) })); } },
+    $bright: { fn: (cx, a) => { cx.emit(B.stack('looks_seteffectto', { VALUE: cx.expr(a[0]) }, { EFFECT: 'BRIGHTNESS' })); } },
     $ghost: { fn: (cx, a) => { cx.emit(B.stack('looks_seteffectto', { VALUE: cx.expr(a[0]) }, { EFFECT: 'GHOST' })); } },
     $stamp: { fn: cx => { cx.emit(pen('stamp')); } },
     $len: { fn: (cx, a) => B.strlen(cx.expr(a[0])) },
@@ -271,7 +272,7 @@ export function buildGame(scene, { quick = false } = {}) {
   const promoted = new Set(); let r;
   for (let i = 0; i < 4; i++) {
     r = compileOnce(scene, promoted, false);
-    const more = new Set([...r.S.request, ...(r.S.anyMoved ? r.S.listed : [])].filter(o => !promoted.has(o) && scene.objects[o - 1].mobility !== 'movable'));
+    const more = new Set([...r.S.request, ...(r.S.anyMoved ? r.S.listed : [])].filter(o => !promoted.has(o) && !realTime(scene.objects[o - 1])));
     if (!more.size) break;
     more.forEach(o => promoted.add(o));
   }

@@ -17,6 +17,7 @@ let m1 = 0, m3 = 0, m4 = 0, m5 = 0, m6 = 0, m7 = 0, m8 = 0, m9 = 0;
 let a1 = 0, a2 = 0, a3 = 0, a4 = 0, a5 = 0, a6 = 0, a7 = 0, a8 = 0, a9 = 0, b1 = 0, b2 = 0, b3 = 0;
 let ex = 0, ey = 0, ez = 0, lx = 0, ly = 0, lz = 0, mat = 0, glo = 0;
 let w1 = 0, w2 = 0, w3 = 0;
+let at_ = 0, rowIds = 0;
 let nv = 0, nf = 0, b = 0, drawn = 0;
 let nq = 0, haze_ = 0, foggy = 0, direct = 0, least = 0, most = 0, nt = 0, tick = 0;
 let lampKey = '';
@@ -255,21 +256,27 @@ function submitChecked(f, va, vb, vc, vd, isQuad, moving) {
       if (isQuad) insertQuad(f, va, vb, vc, vd); else insertTri(f, va, vb, vc);
     }
 }
+function face(f, isQuad, moving, edge, seen) {
+  "inline";
+  if (seen || $at(fnx, f) * ex + $at(fny, f) * ey + $at(fnz, f) * ez > $at(fnd, f)) {
+    if (edge) {
+      const va = $at(fa, f), vb = $at(fb, f), vc = $at(fc, f), vd = $at(fd, f);
+      submitChecked(f, va, vb, vc, vd, isQuad, moving);
+    } else {
+      light(f, moving);
+      if (isQuad) insertQuad(f, $at(fa, f), $at(fb, f), $at(fc, f), $at(fd, f)); else insertTri(f, $at(fa, f), $at(fb, f), $at(fc, f));
+    }
+  }
+}
 function faces(first, count, isQuad, moving, edge, seen) {
   "inline";
   let f = first;
-  $repeat(count, () => {
-    if (seen || $at(fnx, f) * ex + $at(fny, f) * ey + $at(fnz, f) * ez > $at(fnd, f)) {
-      if (edge) {
-        const va = $at(fa, f), vb = $at(fb, f), vc = $at(fc, f), vd = $at(fd, f);
-        submitChecked(f, va, vb, vc, vd, isQuad, moving);
-      } else {
-        light(f, moving);
-        if (isQuad) insertQuad(f, $at(fa, f), $at(fb, f), $at(fc, f), $at(fd, f)); else insertTri(f, $at(fa, f), $at(fb, f), $at(fc, f));
-      }
-    }
-    f += 1;
-  });
+  $repeat(count, () => { face(f, isQuad, moving, edge, seen); f += 1; });
+}
+/** The same for a list of faces, that starts at at_ + 1. */
+function facesOf(count, isQuad, edge, seen) {
+  "inline";
+  $repeat(count, () => { at_ += 1; const f = $at(vset, at_); face(f, isQuad, false, edge, seen); });
 }
 function safeCorner(v) {
   "inline";
@@ -277,20 +284,25 @@ function safeCorner(v) {
   else if (Math.abs($at(sx, v)) > 900) near = 1;
   else if (Math.abs($at(sy, v)) > 900) near = 1;
 }
+function faceNear(f, isQuad, moving, seen) {
+  "inline";
+  if (seen || $at(fnx, f) * ex + $at(fny, f) * ey + $at(fnz, f) * ez > $at(fnd, f)) {
+    near = 0;
+    const va = $at(fa, f), vb = $at(fb, f), vc = $at(fc, f), vd = $at(fd, f);
+    safeCorner(va); safeCorner(vb); safeCorner(vc);
+    if (isQuad) safeCorner(vd);
+    if (near == 1) { light(f, moving); clipFace(f); }
+    else submitChecked(f, va, vb, vc, vd, isQuad, moving);
+  }
+}
 function facesNear(first, count, isQuad, moving, seen) {
   "inline";
   let f = first;
-  $repeat(count, () => {
-    if (seen || $at(fnx, f) * ex + $at(fny, f) * ey + $at(fnz, f) * ez > $at(fnd, f)) {
-      near = 0;
-      const va = $at(fa, f), vb = $at(fb, f), vc = $at(fc, f), vd = $at(fd, f);
-      safeCorner(va); safeCorner(vb); safeCorner(vc);
-      if (isQuad) safeCorner(vd);
-      if (near == 1) { light(f, moving); clipFace(f); }
-      else submitChecked(f, va, vb, vc, vd, isQuad, moving);
-    }
-    f += 1;
-  });
+  $repeat(count, () => { faceNear(f, isQuad, moving, seen); f += 1; });
+}
+function facesNearOf(count, isQuad, seen) {
+  "inline";
+  $repeat(count, () => { at_ += 1; const f = $at(vset, at_); faceNear(f, isQuad, false, seen); });
 }
 function transform(first, count, r1, r2, r3, r4, r5, r6, r7, r8, r9, tx, ty, tz) {
   "inline";
@@ -302,6 +314,37 @@ function transform(first, count, r1, r2, r3, r4, r5, r6, r7, r8, r9, tx, ty, tz)
     $put(sy, i, ($at(vx, i) * r4 + $at(vy, i) * r5 + $at(vz, i) * r6 + ty) / z);
     i += 1;
   });
+}
+/** Project a list of corners of a static object. */
+function corners() {
+  "inline";
+  at_ += 1;
+  $repeat($at(vset, at_), () => {
+    at_ += 1;
+    const i = $at(vset, at_), z = $at(vx, i) * m7 + $at(vy, i) * m8 + $at(vz, i) * m9 + w3;
+    $put(cz, i, z);
+    $put(sx, i, ($at(vx, i) * m1 + $at(vz, i) * m3 + w1) / z);
+    $put(sy, i, ($at(vx, i) * m4 + $at(vy, i) * m5 + $at(vz, i) * m6 + w2) / z);
+  });
+}
+/** Draw only the faces of a static object that the part of the level where the camera is can see (written by hidden() in bake.js). */
+function emitSet(p, close, border) {
+  "inline";
+  at_ = p;
+  corners();
+  at_ += 1; if (close) facesNearOf($at(vset, at_), false, false); else facesOf($at(vset, at_), false, border, false);
+  at_ += 1; if (close) facesNearOf($at(vset, at_), true, false); else facesOf($at(vset, at_), true, border, false);
+  if (GROUPS) {
+    at_ += 1;
+    $repeat($at(vset, at_), () => {
+      const f0 = $at(vset, at_ + 1);
+      at_ += 1;
+      if ($at(fnx, f0) * camX + $at(fny, f0) * camY + $at(fnz, f0) * camZ > $at(fnd, f0)) {
+        corners();
+        at_ += 1; if (close) facesNearOf($at(vset, at_), true, true); else facesOf($at(vset, at_), true, border, true);
+      } else { at_ += 1; at_ += $at(vset, at_) + 1; at_ += $at(vset, at_); }
+    });
+  }
 }
 /** Faces on the same plane: one test for all of them, and if they look away their corners are not even projected. */
 function groups(g, border, close) {
@@ -497,7 +540,8 @@ function arrange(row, kx) {
           let i = $at(tFrom, n);
           $repeat($at(tCount, n), () => {
             i += 1;
-            if (PVS == 0 || $at(visFlag, row + VENT + i)) { nt += 1; $put(todo, nt, $at(tIds, i)); }
+            if (PVS) { const s = $at(visIds, rowIds + i); if (s) { nt += 1; $put(todo, nt, $at(tIds, i)); $put(oSet, $at(tIds, i), s); } }
+            else { nt += 1; $put(todo, nt, $at(tIds, i)); }
           });
           if (has) if (joint == 0) {
             nt += 1; start = nt; $put(todo, nt, -1);
@@ -510,6 +554,18 @@ function arrange(row, kx) {
       }
     }
   });
+}
+/** One stamp instead of the faces: the picture of the object from the nearest of the directions prepared at export. */
+function picture(o, turn, bright, R, px, py, pz, zc) {
+  "inline";
+  let p = $at(oImp, o);
+  if (py < 0) { const up = py * py, along = px * px + pz * pz; if (up > along * TILT1) { p += VIEWS; if (up > along * TILT2) p += VIEWS; } }
+  nf += 1; nv += 1;
+  $put(sx, nv, (m1 * px + m3 * pz) / zc); $put(sy, nv, (m4 * px + m5 * py + m6 * pz) / zc);
+  $put(fa, nf, nv); $put(fb, nf, $at(impAt, p + Math.floor(($atan2(px, pz) - turn) / (360 / VIEWS) + 0.5) % VIEWS)); $put(fc, nf, R * 2 * F / zc); $put(fd, nf, -1);
+  if (LIVE_STAMPS) $put(shade, nf, bright);
+  where(zc * DEPTH1 + 1);
+  enqueue(nf);
 }
 /** Move the faces sorted by distance to the queue. */
 function flush() {
@@ -540,11 +596,11 @@ function render() {
   nv = NV; nf = NF; drawn = 0;
 
   nq = 0;
-  let row = 0, o = 0, batch = 0;
+  let row = 0, o = 0, batch = 0; rowIds = 0;
   if (PVS) {
     // the part of the level where the camera is knows which objects are not behind a wall; outside: draw everything
     const ix = Math.floor((camX - VX0) / VCELL), iy = Math.floor((camY - VY0) / VCELL), iz = Math.floor((camZ - VZ0) / VCELL);
-    if (ix >= 0) if (ix < VNX) if (iy >= 0) if (iy < VNY) if (iz >= 0) if (iz < VNZ) row = $at(visRow, (iy * VNZ + iz) * VNX + ix + 1);
+    if (ix >= 0) if (ix < VNX) if (iy >= 0) if (iy < VNY) if (iz >= 0) if (iz < VNZ) { row = $at(visRow, (iy * VNZ + iz) * VNX + ix + 1); rowIds = $at(visAt, (iy * VNZ + iz) * VNX + ix + 1); }
   }
   direct = 1; least = NB; most = 0;
   arrange(row, kx);
@@ -571,7 +627,14 @@ function render() {
             if (FOG) if (direct) { foggy = zc + R > FOGZ; haze_ = 0; }
             let g = o;
             if (LODS) if (zc > $at(oFar1, o)) { g = $at(oLod, o); if (zc > $at(oFar2, o)) g += 1; }
-            if ($at(oDyn, o)) {
+            let flat = 0;
+            if (LIVE_STAMPS) if ($at(oDyn, o)) if ($at(oImp, o) > 0) if (zc > $at(oImpD, o) * R) if ($at(oMat, o) == 0) if ($at(oRX, o) == $at(iRX, o)) if ($at(oRZ, o) == $at(iRZ, o)) flat = 1;
+            if (LIVE_STAMPS && flat == 1) {
+              glo = 0; lx = 0; ly = 0; lz = 0;
+              if (PROBES) { probe(o); glo = $at(oPO, o); }
+              if (DYN) lampsOn(o);
+              picture(o, $at(oRY, o), glo * $at(oImpB, o), R, px, py, pz, zc);
+            } else if ($at(oDyn, o)) {
               const cy1 = $cos($at(oRY, o)), sy1 = $sin($at(oRY, o));
               let r1 = cy1, r2 = 0, r3 = sy1, r4 = 0, r5 = 1, r6 = 0, r7 = -sy1, r8 = 0, r9 = cy1;
               if (Math.abs($at(oRX, o)) + Math.abs($at(oRZ, o)) > 0) {
@@ -600,17 +663,18 @@ function render() {
               let hot = 0;
               if (DYN) { hot = $at(oHot, o); if (hot) g = hot; }
               if (STAMPS && hot == 0 && $at(oImp, o) > 0 && zc > $at(oImpD, o)) {
-                // one stamp: the picture of the object from the nearest of the directions prepared at export
-                nf += 1; nv += 1;
-                $put(sx, nv, (m1 * px + m3 * pz) / zc); $put(sy, nv, (m4 * px + m5 * py + m6 * pz) / zc);
-                $put(fa, nf, nv); $put(fb, nf, $at(impAt, $at(oImp, o) + Math.floor($atan2(px, pz) / (360 / VIEWS) + 0.5) % VIEWS)); $put(fc, nf, $at(oImpS, o) * F / zc); $put(fd, nf, -1);
-                where(zc * DEPTH1 + 1);
-                enqueue(nf);
+                picture(o, 0, 0, R, px, py, pz, zc);
               } else {
                 ex = camX; ey = camY; ez = camZ;
                 // already in world space: the camera matrix is enough (and it never tilts, so x ignores height)
+                if (PVS && (g == o || hot > 0)) {
+                  let p = $at(oSet, o);
+                  if (DYN) if (hot > 0) p = $at(vset, p);
+                  if (zc - R > SAFE_NEAR) { if (border) emitSet(p + 0, false, true); else emitSet(p + 0, false, false); } else emitSet(p + 0, true, true);
+                } else {
                 transform($at(oV0, g), $at(oVN, g), m1, 0, m3, m4, m5, m6, m7, m8, m9, w1, w2, w3);
                 emitFaces(g, false, zc, R, border);
+                }
               }
             }
           }
@@ -638,7 +702,7 @@ function render() {
       if (FOG) fog = $at(haze, i);
       if (STAMPS && $at(fd, f) < 0) {
         $goto($at(sx, $at(fa, f)), $at(sy, $at(fa, f))); // moved first: a sprite of infinite size is never stopped at the border
-        $costume($at(fb, f)); $scale($at(fc, f)); $ghost(fog * (100 / FOGK)); $stamp();
+        $costume($at(fb, f)); $scale($at(fc, f)); $ghost(fog * (100 / FOGK)); if (LIVE_STAMPS) $bright($at(shade, f)); $stamp();
         $costume(1); $scale(1 / 0);
       } else {
       if (DYN && $at(dyn, f) > 0) {

@@ -7,7 +7,7 @@ import { Player } from './player.js';
 import * as files from './files.js';
 import { thumbnails, meshThumb } from './thumbs.js';
 import { PRIMITIVES, parseObj } from '../engine/meshes.js';
-import { DEFAULT_SETTINGS, DEFAULT_LIGHT } from '../engine/bake.js';
+import { DEFAULT_SETTINGS, DEFAULT_LIGHT, realTime } from '../engine/bake.js';
 import { coinGame, blankGame, houseGame } from '../engine/templates.js';
 import { scriptProps } from '../lang/aterascript.js';
 
@@ -173,7 +173,7 @@ async function renameAsset(kind, n) {
 
 // ---------------------------------------------------------------- panels
 const field = (label, ...c) => h('div.f', {}, h('label', { title: label }, label), ...c);
-const check = (label, v, set) => field(label, h('input', { type: 'checkbox', checked: v, 'aria-label': label, onchange: e => set(e.target.checked) }));
+const check = (label, v, set, disabled = false) => field(label, h('input', { type: 'checkbox', checked: v, disabled, 'aria-label': label, onchange: e => set(e.target.checked) }));
 const pickColor = (label, v, set) => field(label, h('div.row', {}, h('input', { type: 'color', value: v, 'aria-label': label, oninput: e => { t.value = e.target.value; set(e.target.value); } }), (() => { t = h('input', { value: v, 'aria-label': label + ' hex', onchange: e => { const x = e.target.value.trim(); if (/^#[0-9a-f]{6}$/i.test(x)) { set(x); e.target.closest('.row').firstChild.value = x; } else e.target.value = v; } }); return t; })())); let t;
 const choose = (label, v, opts, set) => { const s = h('select', { 'aria-label': label, onchange: () => set(s.value) }, opts.map(([k, l]) => h('option', { value: k }, l))); s.value = v; return field(label, s); };
 const sec = (title, ...kids) => { const d = h('details.sec', { open: !closed.has(title) }, h('summary', {}, title), ...kids); d.addEventListener('toggle', () => d.open ? closed.delete(title) : closed.add(title)); return d; }; const closed = new Set();
@@ -192,8 +192,9 @@ function details() {
     o.light ? null : sec('Mesh', choose('Mesh', o.mesh, meshes, v => { o.mesh = v; commit(); }),
       imported ? check('Single color', !!o.overrideColor, v => { o.overrideColor = v; commit(); }) : null,
       !imported || o.overrideColor ? pickColor('Color', o.color, v => put('color', v)) : null,
-      check('Glow (no shading)', !!o.glow, v => put('glow', v)), check('Double-sided', !!o.doubleSided, v => put('doubleSided', v)), o.mobility === 'static' ? check('Casts shadows', o.castShadow !== false, v => put('castShadow', v)) : null, check('Visible', o.visible !== false, v => put('visible', v))),
-    o.light ? null : sec('Gameplay', choose('Mobility', o.mobility, [['static', 'Static (fastest)'], ['movable', 'Movable']], v => put('mobility', v)), check('Solid', !!o.solid, v => put('solid', v)),
+      check('Glow (no shading)', !!o.glow, v => put('glow', v)), check('Double-sided', !!o.doubleSided, v => put('doubleSided', v)), !realTime(o) ? check('Casts shadows', o.castShadow !== false, v => put('castShadow', v)) : null, check('Visible', o.visible !== false, v => put('visible', v))),
+    o.light ? null : sec('Lighting', check('Bake light', !realTime(o), v => { put('bake', v); details(); }, o.mobility === 'movable'), h('div.note', {}, o.mobility === 'movable' ? 'Movable objects are always lit in real time.' : realTime(o) ? 'Lit in real time by where it is and by the lamps near it. It costs more, and casts no baked shadow.' : 'Light and shadows are computed at export and cost nothing in the game. Turn it off to light this object in real time.')),
+    o.light ? null : sec('Gameplay', choose('Mobility', o.mobility, [['static', 'Static (fastest)'], ['movable', 'Movable']], v => { put('mobility', v); details(); }), check('Solid', !!o.solid, v => put('solid', v)),
       field('Tag', h('input', { value: o.tag || '', placeholder: 'e.g. Coin', 'aria-label': 'Tag', onchange: e => put('tag', e.target.value.trim()) })),
       choose('Draw order', String(o.layer ?? 1), [['0', 'Background (floors)'], ['1', 'Normal'], ['2', 'Foreground']], v => put('layer', +v))),
     sec('Scripts', (o.scripts || []).map((s, i) => {

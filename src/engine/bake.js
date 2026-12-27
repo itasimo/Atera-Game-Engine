@@ -5,7 +5,7 @@ import { Lighting, lightTrees, leaves, isClosed } from './light.js';
 import { simplify } from './lod.js';
 import { visibility } from './visibility.js';
 import { bury, tree, hull } from './order.js';
-import { impostors, VIEWS } from './impostor.js';
+import { impostors, VIEWS, TILTS } from './impostor.js';
 import { reach, FALL, INV } from './moving.js';
 
 // A ramp has 20 shades: 1-4 are darker than the ambient light (closed rooms), 5-20 go from ambient to full sun.
@@ -24,7 +24,11 @@ const pack = c => c.reduce((a, v) => a * 256 + Math.max(0, Math.min(255, Math.ro
 const mix = (a, b, t) => a.map((v, k) => v + (b[k] - v) * t);
 const clamp01 = v => Math.max(0, Math.min(1, v));
 const CHUNK = 10; // world units
+const STAMP = 28; // radius on screen, in pixels, below which an object becomes one picture
 const R3 = v => Math.round(v * 1e4) / 1e4;
+
+/** Lit while the game runs: because it moves, or because the user left it out of the baking. */
+export const realTime = o => o.mobility === 'movable' || o.bake === false;
 
 /** Sets of quads on the same plane, where testing the plane once and projecting its corners apart costs less. */
 function coplanar(verts, faces) {
@@ -121,20 +125,39 @@ export class Baker {
 
   /** Objects that walls hide, for each part of the level (see visibility.js). */
   hidden(statics, light) {
-    const L = this.lists, none = { PVS: 0, VENT: 0, VNX: 1, VNY: 1, VNZ: 1, VX0: 0, VY0: 0, VZ0: 0, VCELL: 1 }; L.visRow = []; L.visFlag = [];
+    const L = this.lists, none = { PVS: 0, VNX: 1, VNY: 1, VNZ: 1, VX0: 0, VY0: 0, VZ0: 0, VCELL: 1 }; L.visRow = []; L.visFlag = []; L.visAt = []; L.visIds = []; L.vset = []; L.oSet = [];
     if (!this.hide || !this.set.bake.occlusion) return none;
     const walls = statics.filter(s => s.o.visible !== false && s.verts.length);
-    const key = JSON.stringify([walls.map(s => [s.verts, s.world.map(f => f.v), s.o.doubleSided]), this.records.map(r => [r.id, r.layer, r.faces?.map(f => f.v)])]);
+    const key = JSON.stringify([walls.map(s => [s.verts, s.world.map(f => f.v), s.o.doubleSided]), this.records.map(r => [r.id, r.layer, r.faces?.map(f => f.v), r.units?.faces.map(f => f.v)])]);
     if (Baker.lastSeen?.key !== key) Baker.lastSeen = { key, pvs: visibility(walls.map(s => ({ verts: s.verts, faces: s.world, twoSided: s.o.doubleSided })), this.records, p => light.inside(p)) };
     const v = Baker.lastSeen.pvs; this.pvs = v; if (!v) return none;
     // for each group of cells: is there anything to draw below each entry of the tree, and in each place of tIds?
-    const M = L.tA.length, W = M + L.tIds.length; for (const r of v.row) L.visRow.push(r * W);
+    const M = L.tA.length, W = L.tIds.length, flags = new Map(), from = [], byId = new Map(this.records.map(r => [r.id, r]));
+    // for the objects: which of their faces can be seen from there, as a place in vset (0: none of them)
+    const sets = new Map(), size = new Map(), MOST = 190000;
+    const faceSet = (r, bits) => {
+      const at = v.first.get(r.id), near = r.faces, pieces = r.units?.faces, see = pieces ? new Uint8Array(near.length) : null;
+      const has = k => !bits || bits[at + k]; if (pieces) pieces.forEach((f, k) => { if (has(k)) see[f.i] = 1; });
+      const key = r.id + ':' + (pieces || near).map((_, k) => has(k) ? 1 : 0).join(''); if (sets.has(key)) return sets.get(key);
+      const out = [0], write = (info, on) => { // corners, triangles, quads, then the groups: first face, corners, quads
+        const some = l => l.filter(on).map(f => this.faceAt.get(f)), corners = l => { const c = [...new Set(l.flatMap(f => [L.fa[f - 1], L.fb[f - 1], L.fc[f - 1], L.fd[f - 1]]).filter(Boolean))]; return [c.length, ...c]; };
+        const t = some(info.tri), q = some(info.qd), g = info.planes.map(some).filter(l => l.length);
+        out.push(...corners([...t, ...q]), t.length, ...t, q.length, ...q, g.length, ...g.flatMap(l => [l[0], ...corners(l), l.length, ...l]));
+      };
+      const nearAt = new Map(near.map((f, k) => [f, k])); write(r.near, f => pieces ? see[nearAt.get(f)] : has(nearAt.get(f)));
+      if (r.fine) { const fineAt = pieces && new Map(pieces.map((f, k) => [f, k])), here = out.length; write(r.fine, f => has(pieces ? fineAt.get(f) : f.i)); out[0] = here; }
+      if (bits && L.vset.length + out.length > MOST) return faceSet(r, null); // too many different ones: draw all of it
+      const p = L.vset.length + 1; if (out[0]) out[0] += p - 1; for (const x of out) L.vset.push(x); sets.set(key, p); return p;
+    };
+    for (const r of this.records) if (r.faces) faceSet(r, null); // first, so that there is always room for these
     for (const r of v.rows) {
-      const on = new Set(r), at = L.visFlag.length, ids = L.tIds.map(id => on.has(id) ? 1 : 0), f = new Array(M).fill(0);
-      for (let i = M - 1; i >= 0; i--) f[i] = L.tA[i] ? f[L.tA[i] - 1] | f[L.tB[i] - 1] : ids.slice(L.tFrom[i], L.tFrom[i] + L.tCount[i]).includes(1) ? 1 : 0; // children come after their parent
-      for (const x of f) L.visFlag.push(x); for (const x of ids) L.visFlag.push(x);
+      const on = new Set(r), i0 = from.length, ids = L.tIds.map(id => on.has(id) ? faceSet(byId.get(id), v.bits[i0]) : 0), f = new Array(M).fill(0);
+      for (let i = M - 1; i >= 0; i--) f[i] = L.tA[i] ? f[L.tA[i] - 1] | f[L.tB[i] - 1] : ids.slice(L.tFrom[i], L.tFrom[i] + L.tCount[i]).some(Boolean) ? 1 : 0; // children come after their parent
+      const key = f.join(''); if (!flags.has(key)) { flags.set(key, L.visFlag.length); for (const x of f) L.visFlag.push(x); }
+      from.push(flags.get(key)); for (const x of ids) L.visIds.push(x);
     }
-    return { PVS: 1, VENT: M, VNX: v.n[0], VNY: v.n[1], VNZ: v.n[2], VX0: v.lo[0], VY0: v.lo[1], VZ0: v.lo[2], VCELL: v.cell };
+    for (const r of v.row) { L.visRow.push(from[r]); L.visAt.push(r * W); } L.oSet = new Array(L.oR.length).fill(0);
+    return { PVS: 1, VNX: v.n[0], VNY: v.n[1], VNZ: v.n[2], VX0: v.lo[0], VY0: v.lo[1], VZ0: v.lo[2], VCELL: v.cell };
   }
 
   /** Size of the pieces that moving lamps light: small lamps need smaller ones. */
@@ -161,14 +184,14 @@ export class Baker {
 
   bake(promoted = new Set()) {
     const objs = this.scene.objects;
-    this.lamps = objs.map((o, i) => i).filter(i => objs[i].light && (objs[i].mobility === 'movable' || promoted.has(i + 1)));
+    this.lamps = objs.map((o, i) => i).filter(i => objs[i].light && (realTime(objs[i]) || promoted.has(i + 1)));
     const L = this.lists = {}; const add = (k, v) => (L[k] ||= []).push(v);
     for (const k of ['vx', 'vy', 'vz', 'fa', 'fb', 'fc', 'fd', 'fnx', 'fny', 'fnz', 'fnd', 'fmat', 'shade', 'solids']) L[k] = [];
     const sun = this.sun(), { buckets: NB, maxFace, lod } = this.set.render, chunks = [];
     const layers = Math.max(1, ...objs.map(o => 1 + (o.layer ?? 1)));
     // ---- 1. geometry
     const items = objs.map((o, idx) => {
-      const dyn = o.mobility === 'movable' || promoted.has(idx + 1), src = meshOf(this.scene, o.mesh), mesh = mergeQuads(src);
+      const dyn = realTime(o) || promoted.has(idx + 1), src = meshOf(this.scene, o.mesh), mesh = mergeQuads(src);
       const pos = [o.x || 0, o.y || 0, o.z || 0], scale = [o.sx ?? 1, o.sy ?? 1, o.sz ?? 1].map(v => v || 0.001);
       const rot = rotation(o.rx || 0, o.ry || 0, o.rz || 0), flip = !dyn && scale[0] * scale[1] * scale[2] < 0;
       const place = m => {
@@ -191,6 +214,7 @@ export class Baker {
     const F0 = 240 / Math.tan(this.set.camera.fov * Math.PI / 360), extra = [], solid = [], distant = [];
     L.pQ0 = []; L.pQN = []; L.pV0 = []; L.pVN = [];
     const GEO = ['oT0', 'oTN', 'oQ0', 'oQN', 'oV0', 'oVN', 'oP0', 'oPN'], geo = Object.fromEntries(GEO.map(k => [k, []]));
+    this.faceAt = new Map();
     const emit = (o, dyn, verts, faces, to, view) => {
       const V0 = L.vx.length, used = new Map();
       const at = i => { if (!used.has(i)) { used.set(i, L.vx.length + 1); const v = verts[i]; add('vx', R3(v[0])); add('vy', R3(v[1])); add('vz', R3(v[2])); } return used.get(i); };
@@ -198,7 +222,7 @@ export class Baker {
         const n = normal(verts, f.v), c = f.v.map(i => verts[i]).reduce((a, b) => a.map((x, k) => x + b[k] / f.v.length), [0, 0, 0]);
         const hex = f.color && !o.overrideColor ? f.color : o.color || '#c8c8c8';
         const w = f.v.slice().reverse().map(at); // counter-clockwise on screen
-        add('fa', w[0]); add('fb', w[1]); add('fc', w[2]); add('fd', w[3] || 0);
+        add('fa', w[0]); add('fb', w[1]); add('fc', w[2]); add('fd', w[3] || 0); this.faceAt.set(f, L.fa.length);
         add('fnx', R3(n[0])); add('fny', R3(n[1])); add('fnz', R3(n[2])); add('fnd', R3(dot(n, c)));
         if (dyn) { add('fmat', this.material(hex, o.glow) + this.mid); add('shade', 0); }
         else { const alb = rgb(hex), lit = alb.map((v, k) => v * f.rgb[k]); add('fmat', 0); this.look[L.fa.length] = { lit, alb: o.glow ? [0, 0, 0] : alb }; add('shade', this.lit(lit)); view?.faces.push({ v: f.v, rgb: lit.map(v => Math.min(255, v)), alb: o.glow ? [0, 0, 0] : alb }); }
@@ -208,7 +232,9 @@ export class Baker {
       to('oV0', V0 + 1); to('oVN', L.vx.length - V0);
       to('oP0', L.pQ0.length + 1); to('oPN', planes.length);
       for (const g of planes) { used.clear(); L.pQ0.push(L.fa.length + 1); L.pQN.push(g.length); const at0 = L.vx.length; g.forEach(put); L.pV0.push(at0 + 1); L.pVN.push(L.vx.length - at0); }
+      return { tri, qd, planes };
     };
+    const drawAs = new Map(); // by object: how its faces were written
     const flat = (trees, min) => trees.flatMap(t => leaves(t, min)).map(n => ({ ...n.f, v: n.v, rgb: n.rgb }));
     items.forEach((it, idx) => {
       const { o, dyn, pos, scale, verts } = it;
@@ -223,7 +249,7 @@ export class Baker {
         if (span > CHUNK) { it.trees.forEach(put); if (cells.size > 1) own.push(...cells.values()); }
       }
       if (own.length) { emit(o, dyn, verts, [], (k, v) => geo[k].push(v)); chunks.push({ it, own, view }); }
-      else emit(o, dyn, verts, near, (k, v) => geo[k].push(v), view);
+      else drawAs.set(idx + 1, emit(o, dyn, verts, near, (k, v) => geo[k].push(v), view));
       const ref = dyn ? [0, 0, 0] : pos, R = Math.max(0.01, ...verts.map(v => Math.hypot(v[0] - ref[0], v[1] - ref[1], v[2] - ref[2])));
       if (dyn ? near.length : near.length && !own.length) this.records.push(dyn ? { id: idx + 1 } : { id: idx + 1, layer: o.layer ?? 1, verts, faces: near, twoSided: o.doubleSided });
       if (!dyn && near.length && !own.length) solid.push({ id: idx + 1, o, verts, near });
@@ -239,9 +265,13 @@ export class Baker {
         if (ff.length > count * 0.75 || count - ff.length < 3) return; count = ff.length; chain.push({ d, fv, ff });
       });
       // far enough: the whole object becomes one stamp
-      if (!dyn && lod > 0 && this.set.render.stamps && !own.length && near.length > 3 && o.visible !== false && R < 12) {
-        const by = Math.max(...scale.map(Math.abs)), hexOf = f => rgb(f.color && !o.overrideColor ? f.color : o.color || '#c8c8c8');
-        distant.push({ id: idx + 1, d: R * F0 / 20 * lod, key: JSON.stringify([o.mesh, o.color, o.overrideColor, o.glow, o.doubleSided, scale.map(v => (v / by).toFixed(1)), [o.rx, o.ry, o.rz].map(v => Math.round((v || 0) / 15))]), R, verts: verts.map(v => v.map((c, k) => c - pos[k])), faces: it.trees.map(t => ({ v: t.v, rgb: hexOf(t.f).map((v, k) => v * t.rgb[k]) })) });
+      if (lod > 0 && this.set.render.stamps && !own.length && near.length > 3 && (dyn || o.visible !== false) && size < 12) {
+        const by = Math.max(...scale.map(Math.abs)), hexOf = f => f.color && !o.overrideColor ? f.color : o.color || '#c8c8c8', name = o.name.replace(/[ _-]?\d+$/, '');
+        if (dyn) { // drawn with its starting tilt, in even light: the game turns it by choosing another picture, and sets the brightness
+          const m = rotation(o.rx || 0, 0, o.rz || 0), vs = verts.map(v => apply(m, v.map((c, k) => c * scale[k])));
+          distant.push({ id: idx + 1, dyn, name, glow: o.glow, d: size * F0 / STAMP * lod, unit: F0 / STAMP * lod, R: size, verts: vs, key: JSON.stringify(['live', o.mesh, o.color, o.overrideColor, o.glow, o.doubleSided, scale, o.rx, o.rz]),
+            faces: near.map(f => ({ v: f.v, rgb: this.tone(rgb(hexOf(f)), o.glow, this.mid - 1 + normal(vs, f.v)[1] * sun[1] * this.half) })) });
+        } else distant.push({ id: idx + 1, name, d: R * F0 / STAMP * lod, key: JSON.stringify([o.mesh, o.color, o.overrideColor, o.glow, o.doubleSided, scale.map(v => (v / by).toFixed(1)), [o.rx, o.ry, o.rz].map(v => Math.round((v || 0) / 15))]), R, verts: verts.map(v => v.map((c, k) => c - pos[k])), faces: it.trees.map(t => ({ v: t.v, rgb: rgb(hexOf(t.f)).map((v, k) => v * t.rgb[k]) })) });
       }
       add('oFar1', chain[0] ? R3(chain[0].d) : 1e9); add('oFar2', chain[1] ? R3(chain[1].d) : 1e9); add('oLod', 0);
       if (chain.length) extra.push({ idx, o, dyn, chain });
@@ -264,7 +294,7 @@ export class Baker {
       const used = [...new Set(near.flatMap(f => f.v))].map(i => it.verts[i]), lo = [0, 1, 2].map(k => Math.min(...used.map(v => v[k]))), hi = [0, 1, 2].map(k => Math.max(...used.map(v => v[k])));
       const c = lo.map((v, k) => (v + hi[k]) / 2), R = Math.max(...used.map(v => Math.hypot(...v.map((x, k) => x - c[k])))), idx = geo.oT0.length;
       solid.push({ id: idx + 1, o: it.o, verts: it.verts, near }); this.records.push({ id: idx + 1, layer: it.o.layer ?? 1, verts: it.verts, faces: near, twoSided: it.o.doubleSided });
-      emit(it.o, false, it.verts, near, (k, v) => geo[k].push(v), view);
+      drawAs.set(idx + 1, emit(it.o, false, it.verts, near, (k, v) => geo[k].push(v), view));
       ['iX', 'iY', 'iZ'].forEach((k, i) => add(k, R3(c[i]))); for (const k of ['iRX', 'iRY', 'iRZ']) add(k, 0); for (const k of ['iSX', 'iSY', 'iSZ']) add(k, 1);
       add('iVis', it.o.visible === false ? 0 : 1); add('oDyn', 0); add('oLayer', (it.o.layer ?? 1) + 1); add('oHull', !it.o.doubleSided && hull(it.verts, near, 0.01) ? 1 : 0); add('oR', R3(R));
       const chain = []; let count = near.length;
@@ -274,25 +304,28 @@ export class Baker {
     }
     const NDRAW = geo.oT0.length, T = tree(this.records.filter(r => r.faces), layers); Object.assign(L, T); const TN = T.tA.length;
     L.mov = this.records.filter(r => !r.faces).map(r => r.id); L.tHas = new Array(TN).fill(0); L.tHead = new Array(TN).fill(0); L.mNext = new Array(NDRAW).fill(0); L.oFront = new Array(NDRAW).fill(0); L.stack = new Array(TN + 2).fill(0); L.todo = new Array(NDRAW * 3 + 9).fill(0);
-    const pvs = this.hidden(statics, light);
+    for (const r of this.records) r.near = drawAs.get(r.id);
     this.nearFaces = L.fa.length;
     for (const { idx, o, dyn, chain } of extra) { L.oLod[idx] = geo.oT0.length + 1; for (const { fv, ff } of chain) emit(o, dyn, fv, ff, (k, v) => geo[k].push(v)); }
     // finer versions of static objects, used only while a moving lamp is near them
     const lit = [], fine = this.piece(); L.oFine = new Array(NDRAW).fill(0);
+    const coarse = solid.reduce((s, { verts, near }) => s + tessellate({ verts, faces: near }, fine).faces.length, 0) > 1500; // too many to look at one by one
     if (this.lamps.length) for (const { id, o, verts, near } of solid) {
-      const m = tessellate({ verts, faces: near }, fine), f0 = L.fa.length;
-      L.oFine[id - 1] = geo.oT0.length + 1; emit(o, false, m.verts, m.faces, (k, v) => geo[k].push(v));
+      near.forEach((f, i) => { f.i = i; });
+      const m = tessellate({ verts, faces: near.map(f => ({ ...f })) }, fine), f0 = L.fa.length, rec = this.records.find(r => r.id === id); if (!coarse) rec.units = m;
+      L.oFine[id - 1] = geo.oT0.length + 1; rec.fine = emit(o, false, m.verts, m.faces, (k, v) => geo[k].push(v));
       if (!o.glow) for (let f = f0; f < L.fa.length; f++) { const q = [L.fa[f], L.fb[f], L.fc[f], L.fd[f]].filter(Boolean).map(i => [L.vx[i - 1], L.vy[i - 1], L.vz[i - 1]]); lit.push({ id: f + 1, rec: id, c: [0, 1, 2].map(k => R3(q.reduce((a, p) => a + p[k], 0) / q.length)), n: [L.fnx[f], L.fny[f], L.fnz[f]], d: L.fnd[f] }); }
     }
     for (const k of GEO) L[k] = geo[k];
+    const pvs = this.hidden(statics, light);
     const moving = this.moving(light, lit);
     const DN = this.lamps.length ? L.fa.length : 0; this.lampStride = DN;
     L.fcx = new Array(DN).fill(0); L.fcy = new Array(DN).fill(0); L.fcz = new Array(DN).fill(0); for (const f of lit) { L.fcx[f.id - 1] = f.c[0]; L.fcy[f.id - 1] = f.c[1]; L.fcz[f.id - 1] = f.c[2]; }
     L.oHot = new Array(NDRAW).fill(0); L.oPow = L.iX.map((_, i) => objs[i]?.light ? objs[i].light.intensity ?? DEFAULT_LIGHT.intensity : 0); L.iPow = L.oPow.slice();
     L.oLC = L.iX.map((_, i) => this.lamps.includes(i) ? this.lampColor(objs[i].light.color || DEFAULT_LIGHT.color) : 0); L.iLC = L.oLC.slice();
     const span = Math.hypot(...[L.iX, L.iY, L.iZ].map(a => a.reduce((m, v) => Math.max(m, v), -1e9) - a.reduce((m, v) => Math.min(m, v), 1e9)));
-    const imp = impostors(distant.filter(f => f.d < Math.min(this.set.camera.far, span) * 0.8)); this.costumes = imp.costumes; L.impAt = imp.table; L.oImp = new Array(NDRAW).fill(0); L.oImpD = new Array(NDRAW).fill(0); L.oImpS = new Array(NDRAW).fill(0);
-    for (const f of distant) if (imp.at.has(f.id)) { L.oImp[f.id - 1] = imp.at.get(f.id) + 1; L.oImpD[f.id - 1] = R3(f.d); L.oImpS[f.id - 1] = R3(f.R * 2); }
+    const imp = impostors(distant.filter(f => f.d < Math.min(this.set.camera.far, span) * 0.8 && f.R > 0)); this.costumes = imp.costumes; L.impAt = imp.table; L.oImp = new Array(NDRAW).fill(0); L.oImpD = new Array(NDRAW).fill(0); L.oImpB = new Array(NDRAW).fill(0);
+    for (const f of distant) if (imp.at.has(f.id)) { L.oImp[f.id - 1] = imp.at.get(f.id) + 1; L.oImpD[f.id - 1] = R3(f.unit || f.d); L.oImpB[f.id - 1] = f.dyn && !f.glow ? 2.5 : 0; }
     for (const [k, i] of [['oPO', 0], ['oPX', 1], ['oPY', 2], ['oPZ', 3]]) L[k] = L.iX.map(() => i ? sun[i - 1] * this.half : 0);
     const NV = L.vx.length, NF = L.fa.length, SV = 400 + (imp.at.size), SF = 250 + imp.at.size;
     const zeros = n => new Array(n).fill(0);
@@ -321,24 +354,28 @@ export class Baker {
       NOBJ: NDRAW, NSOLID: L.solids.length, NV, NF, VMAX: NV + SV, FMAX: NF + SF, NB, NEAR, SAFE_NEAR,
       DEPTH1, DEPTH3: DEPTH1 / 3, DEPTH4: DEPTH1 / 4, GROUPS: L.pQ0.length ? 1 : 0,
       LAYERS: layers, GROUPED: L.tR.some(r => r > 0) ? 1 : 0, MOVERS: L.mov.length, FOG: this.fogs > 1 ? 1 : 0, FOGZ,
-      ...probes, ...pvs, ...moving, STAMPS: imp.at.size ? 1 : 0, VIEWS, TOP: LEVELS + 0.98 - this.mid, HALFL: this.half, FOGK: LEVELS * Math.max(1, this.fogs - 1), LODS: extra.length ? 1 : 0,
+      ...probes, ...pvs, ...moving, STAMPS: imp.at.size ? 1 : 0, LIVE_STAMPS: distant.some(f => f.dyn && imp.at.has(f.id)) ? 1 : 0, VIEWS, TILT1: Math.tan((TILTS[0] + TILTS[1]) * Math.PI / 360) ** 2, TILT2: Math.tan((TILTS[1] + TILTS[2]) * Math.PI / 360) ** 2, TOP: LEVELS + 0.98 - this.mid, HALFL: this.half, FOGK: LEVELS * Math.max(1, this.fogs - 1), LODS: extra.length ? 1 : 0,
       SKY: this.set.sky.enabled ? 1 : 0, SKY_BANDS: 12, SKY_STEP: 36
     };
     this.sunHalf = sun.map(v => v * this.half);
     return this;
   }
+  /** Color of a movable object at a place of its ramp, 0 to LEVELS - 1. */
+  tone(c, glow, l) {
+    if (glow) return c; const { sun, bake } = this.set, sc = rgb(sun.color), t = clamp01((l - DARK) / (LEVELS - DARK - 1));
+    const lit = (1 - sun.ambient) * t ** 1.4, dark = l < DARK ? bake.indoor + (1 - bake.indoor) * Math.max(0, l) / DARK : 1;
+    return c.map((v, k) => v * dark * (sun.ambient + lit * sc[k] / 255));
+  }
   /** Colors as plain decimals: Scratch parses those faster than "#rrggbb" text. */
   finish() {
-    const { sky, sun, bake } = this.set, L = this.lists;
-    const hz = rgb(sky.horizon), top = rgb(sky.top), sc = rgb(sun.color).map(v => v / 255);
+    const { sky } = this.set, L = this.lists;
+    const hz = rgb(sky.horizon), top = rgb(sky.top);
     L.ramp = [];
     for (const key of this.mats.keys()) {
       if (key[0] === '@') { const cs = this.mats.get(key); for (let f = 0; f < this.fogs; f++) for (let l = 0; l < LEVELS; l++) L.ramp.push(pack(mix(cs[l] || [0, 0, 0], hz, this.fogs > 1 ? f / (this.fogs - 1) : 0))); continue; }
       const glow = key.endsWith('*'), c = rgb(key);
       for (let f = 0; f < this.fogs; f++) for (let l = 0; l < LEVELS; l++) {
-        const t = Math.max(0, l - DARK) / (LEVELS - DARK - 1), lit = sun.ambient + (1 - sun.ambient) * t ** 1.4, dark = l < DARK ? bake.indoor + (1 - bake.indoor) * l / DARK : 1;
-        const col = glow ? c : c.map((v, k) => v * dark * (sun.ambient + (lit - sun.ambient) * sc[k]));
-        L.ramp.push(pack(mix(col, hz, this.fogs > 1 ? f / (this.fogs - 1) : 0)));
+        L.ramp.push(pack(mix(this.tone(c, glow, l), hz, this.fogs > 1 ? f / (this.fogs - 1) : 0)));
       }
     }
     // Moving lamps add packed colors: one step is a color whose channels are small whole numbers, so adding it a whole

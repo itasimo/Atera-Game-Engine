@@ -6,7 +6,7 @@ A desktop 3D game editor that exports to **vanilla Scratch** (not TurboWarp). Bu
 - **Play** runs the exported project in Scratch's own VM and renderer, so what you see is what the exported game does. A meter shows the time per frame against Scratch's 33 ms limit.
 - **[AteraScript](docs/aterascript.md)**: a small text language for games, compiled to Scratch blocks.
 - **Renderer**: pen based; fog, sky, collisions, HUD text, automatic LODs, rooms and objects behind walls skipped, near things drawn over far ones in the right order. OBJ/MTL import.
-- **Lights**: sun, point lights and spotlights, with shadows and dark interiors, baked into static objects at export. Movable objects get lighter or darker from a baked light grid. Lights set to *Movable*, or moved by a script, work in real time: they can move, blink, dim and change color, and walls stop them. Their shadows are approximate, worked out per area of the level, and movable objects do not cast any.
+- **Lights**: sun, point lights and spotlights, with shadows and dark interiors, baked into static objects at export. Movable objects get lighter or darker from a baked light grid, and so does any object with *Bake light* turned off. Lights set to *Movable*, or moved by a script, work in real time: they can move, blink, dim and change color, and walls stop them. Their shadows are approximate, worked out per area of the level, and movable objects do not cast any.
 
 Only *Polygon 3D* projects exist today. *Sector 3D* (Doom-style rooms) is planned.
 
@@ -42,7 +42,11 @@ These figures were taken without baked light. Two more, same PC, scratch-vm 3.0.
 
 Skipping what walls hide, worked out during export (scratch-vm 5.0.300, same PC): 16 furnished rooms 41 → 31 ms, House seen from behind 22 → 11 ms, House seen from the front, where most of it is in view, 22 → 21 ms.
 
-Far static objects drawn as one stamped costume (up to 12 views each, chosen automatically), scratch-vm 5.0.300, same PC: the forest 72 → 27 ms (29 ms since the drawing order became exact), Coin Island 18.8 → 17.3 ms. Near objects stay on the pen: a stamp can only be turned and scaled evenly, so it cannot follow a face in perspective.
+The same check on every single face (scratch-vm 5.0.300, same PC, median of 40-50 frames): for each part of the level the export keeps a list of the faces that can be seen from there, and the game visits only those. House 22.7 → 16.5 ms, inside the House 12 → 9.8 ms. The price is a longer export: about 7 s for the House.
+
+Far objects, static and movable, are drawn as one stamped costume. At export each kind of object is drawn from 16 directions and 3 heights (8°, 35° and 62° from above); similar objects share the pictures. In the game a few blocks work out the direction, the height, the position and the size. Same PC and VM: the forest 72 → 24 ms, Coin Island 18.8 → 16 ms. Near objects stay on the pen: a stamp can only be turned and scaled evenly, so it cannot follow a face in perspective.
+
+The costumes have readable names (`Coin 45° from 35° above`), but the game picks them by number: in a test with 193 costumes, building the name and letting Scratch look for it took 2.9 µs, the number 0.25 µs. Distance is not in the name because the costumes are vectors, so one picture works at every size.
 
 A moving lamp that changes every frame adds roughly 2 to 5 ms, depending on how many faces it reaches (Coin Island 17 → 21 ms). One that stands still costs almost nothing.
 
