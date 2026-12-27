@@ -53,6 +53,13 @@ export const PATTERNS = {
   } }
 };
 /** A texture by name, one of these or an imported one: { size, fps, own, frames: [(x, y) → brightness or color] }. Null if it is a single color. */
+const plains = new WeakMap(), parts = c => [1, 3, 5].map(k => parseInt(c.slice(k, k + 2), 16));
+/** The color of an imported texture that is all of one color, or nearly (a JPG is never exact): the engine then uses a plain color, that costs nothing. */
+export function solidColor(assets, name) {
+  const own = assets?.textures?.[name]; if (!own) return null; if (plains.has(own)) return plains.get(own);
+  const n = new Map(); for (const px of own.frames || [own.pixels]) for (const c of px) n.set(c, (n.get(c) || 0) + 1);
+  const main = [...n].sort((a, b) => b[1] - a[1])[0][0], m = parts(main), r = [...n.keys()].every(c => parts(c).every((v, k) => Math.abs(v - m[k]) <= 10)) ? main : null; plains.set(own, r); return r;
+}
 export function textureOf(assets, name, coarse = false) {
   const own = assets?.textures?.[name]; if (own) return { own, size: own.size || 2, fps: own.fps || 8, frames: (own.frames || [own.pixels]).map(px => (x, y) => px[y * TEXELS + x]) };
   const P = PATTERNS[name]; return P?.at ? { own: null, size: P.size, fps: P.fps || 0, frames: Array.from({ length: P.frames || 1 }, (_, k) => (x, y) => (coarse && P.coarse || P.at)(x, y, k)) } : null;

@@ -12,7 +12,8 @@ async function wrong(scene, eyes) {
   scene.settings.render = { ...scene.settings.render, stamps: false };
   scene.objects.push({ ...structuredClone(scene.objects[0]), id: 'cam', name: 'Cam', tag: '', mesh: 'empty', light: undefined, solid: false, mobility: 'movable', scripts: [{ asset: 'Cam.as', props: {} }] });
   scene.assets.scripts['Cam.as'] = `var k = 0\non update {\n  k += 1\n  if k > ${eyes.length} { k = 1 }\n${eyes.map(([x, y, z, yaw], i) => `  if k == ${i + 1} { camera.pos = (${x}, ${y}, ${z}) camera.yaw = ${yaw} }`).join('\n').replace(/\) camera/g, ')\n camera')}\n  camera.pitch = 0\n}\n`;
-  const vm = await loadVM(exportSb3(scene).data); vm.greenFlag(); const V = {}; for (const v of Object.values(vm.runtime.targets.findLast(t => !t.isStage && t.isOriginal).variables)) V[v.name] = v;
+  const vm = await loadVM(exportSb3(scene).data), P = vm.runtime._primitives, clear = P.pen_clear; P.pen_clear = function (...a) { vm.runtime.requestRedraw(); return clear.apply(this, a); }; // one frame for each step, or some places are never seen
+  for (const t of vm.runtime.targets) t.blocks.resetCache(); vm.greenFlag(); const V = {}; for (const v of Object.values(vm.runtime.targets.findLast(t => !t.isStage && t.isOriginal).variables)) V[v.name] = v;
   const seen = new Map();
   for (let i = 0; i < eyes.length * 6 && seen.size < eyes.length; i++) {
     vm.runtime._step(); const L = n => V[n].value, key = [L('camX'), L('camZ')].join(); if (seen.has(key)) continue;
@@ -30,7 +31,7 @@ async function wrong(scene, eyes) {
     }
     let bad = 0; for (let k = 0; k < W * H; k++) if (zc[k] !== pc[k] && z[k] < 1e8 && z[k] > pz[k] * 1.01) bad++; seen.set(key, bad / W / H * 100);
   }
-  assert.ok(seen.size > eyes.length * 0.6, `only ${seen.size} views`); return [...seen.values()];
+  assert.equal(seen.size, eyes.length, `only ${seen.size} views`); return [...seen.values()];
 }
 const ring = (n, r, x, z) => Array.from({ length: n }, (_, i) => { const a = i * 137.5 * Math.PI / 180, d = r * (0.4 + 0.6 * (i % 5) / 4); return [x + Math.sin(a) * d, 1.2 + (i % 4) * 0.7, z + Math.cos(a) * d, (180 + i * 137.5 + (i * 31) % 50 - 25) % 360].map(v => +v.toFixed(3)); });
 const mean = a => a.reduce((s, v) => s + v, 0) / a.length;

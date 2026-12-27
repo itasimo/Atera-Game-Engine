@@ -26,7 +26,7 @@ test('keep 30 FPS: a slow computer gets simpler objects, a fast one gets them ba
     globalThis.Date = class extends Real { constructor(...a) { super(...(a.length ? a : [t])); } static now() { return t; } };
     patch(vm, 'pen_clear', () => { t += slow; vm.runtime.requestRedraw(); }); vm.greenFlag();
     const run = (ms, n) => { slow = ms; for (let i = 0; i < n; i++) { t += 1; vm.runtime._step(); } return +vars(vm).detail.value; };
-    assert.ok(run(5, 20) <= 1, 'fast from the start'); const d = run(45, 60); assert.ok(d > 1.5, 'slow: ' + d); assert.ok(run(45, 200) < 1.7, 'has a limit'); assert.ok(run(5, 400) <= 1, 'back');
+    assert.ok(run(5, 20) <= 1, 'fast from the start'); const d = run(45, 60); assert.ok(d > 1.5, 'slow: ' + d); assert.ok(run(45, 200) < 2.5, 'has a limit'); assert.ok(run(5, 400) <= 1, 'back');
     assert.ok(run(45, 60) > 1.5); assert.ok(run(21, 230) <= 1, 'also with frames of 21 ms, which are fast enough'); assert.ok(run(25, 100) <= 1, 'near the limit nothing changes');
   } finally { globalThis.Date = Real; }
 });

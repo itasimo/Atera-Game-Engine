@@ -708,7 +708,7 @@ function strokes(first, runs, thick, Px, Py, Pz, Qx, Qy, Qz) {
   let r = first;
   $repeat(runs, () => {
     const wide = thick * $at(rW, r);
-    if (wide > 0.5) {
+    if (wide > $at(rM, r) * grain) {
       dip($at(rC, r)); $size(wide + 0.4);
       let k = $at(rP, r);
       if (wide > 6) { // too thick for a pen, that is round
@@ -724,6 +724,35 @@ function strokes(first, runs, thick, Px, Py, Pz, Qx, Qy, Qz) {
         $goto((ax + $at(kB, k) * Px) / z1, (ay + $at(kB, k) * Py) / z1); $up();
         k += 1;
       });
+    }
+    r += 1;
+  });
+}
+/** The same for a piece so small, or so flat to the camera, that perspective inside it cannot be seen. x, y: its middle; P and Q: one unit on the screen. */
+function strokesFlat(first, runs, thick, x, y, Px, Py, Qx, Qy) {
+  "inline";
+  let r = first;
+  $repeat(runs, () => {
+    const wide = thick * $at(rW, r);
+    if (wide > $at(rM, r) * grain) {
+      dip($at(rC, r));
+      let k = $at(rP, r);
+      if (wide > 6) {
+        const h = $at(rW, r) * 0.5, e = h * 0.9, hx = h * Qx, hy = h * Qy;
+        $repeat($at(rN, r), () => {
+          const q = $at(kQ, k), p0 = $at(kA, k) - e, p1 = $at(kB, k) + e, ax = x + q * Qx, ay = y + q * Qy, X0 = ax + p0 * Px, Y0 = ay + p0 * Py, X1 = ax + p1 * Px, Y1 = ay + p1 * Py;
+          patch(X0 - hx, Y0 - hy, X1 - hx, Y1 - hy, X1 + hx, Y1 + hy, X0 + hx, Y0 + hy);
+          k += 1;
+        });
+      } else {
+        $size(wide + 0.4);
+        $repeat($at(rN, r), () => {
+          const ax = x + $at(kQ, k) * Qx, ay = y + $at(kQ, k) * Qy;
+          $goto(ax + $at(kA, k) * Px, ay + $at(kA, k) * Py); $down();
+          $goto(ax + $at(kB, k) * Px, ay + $at(kB, k) * Py); $up();
+          k += 1;
+        });
+      }
     }
     r += 1;
   });
@@ -748,7 +777,7 @@ function strokesNear(first, runs, Px, Py, Pz, Qx, Qy, Qz) {
             const dx = x1 - x0, dy = y1 - y0, zz = z0 + z1;
             // how thick it looks: how far the other direction goes across the line
             const wide = ((Qx * zz - (x0 * z0 + x1 * z1) * Qz) * dy - (Qy * zz - (y0 * z0 + y1 * z1) * Qz) * dx) * 2 * w / (zz * zz * Math.sqrt(dx * dx + dy * dy)), thick = Math.abs(wide);
-            if (thick < 5) { $size(thick + 0.4); $goto(x0, y0); $down(); $goto(x1, y1); $up(); }
+            if (thick < 5) { if (thick > $at(rM, r) * grain) { $size(thick + 0.4); $goto(x0, y0); $down(); $goto(x1, y1); $up(); } }
             else {
               const h = wide > 0 ? w * -0.5 : w * 0.5, hx = h * Qx, hy = h * Qy, hz = h * Qz;
               if (z0 > 0.151) { p0 -= w * 0.45; z0 = az + p0 * Pz; }
@@ -791,40 +820,66 @@ function tiles(r, f, fog, za, xa, ya, Sx, Sy, Sz, Tx, Ty, Tz, turned, K, far) {
     }
     const A = $at(xA, r), B = $at(xB, r), E = $at(xE, r), G = $at(xG, r), H = $at(xH, r), I = $at(xI, r);
     const Ux = A * Sx + G * Tx, Uy = A * Sy + G * Ty, Uz = A * Sz + G * Tz, Vx = B * Sx + H * Tx, Vy = B * Sy + H * Ty, Vz = B * Sz + H * Tz;
-    const half = $at(xR, r) / 2, R = half * 1.42, one = $at(xT, r) / grain, across = K / (one * one), deep = half * (Math.abs(Uz) + Math.abs(Vz)), near = deep * 1.5 + 0.3, mid = K / 2.89, fine = K / 11.56, side = turned > 0 ? 1 : -1;
-    // the middle of the first tile, so that each one only has to add its place
-    const Ox = xa + E * Sx + I * Tx + half * (Ux + Vx), Oy = ya + E * Sy + I * Ty + half * (Uy + Vy), Oz = za + E * Sz + I * Tz + half * (Uz + Vz);
-    let c = $at(xC, r), frame = 0;
+    const one = $at(xT, r) / grain, across = K / (one * one), mid = K / 2.89, fine = K / 11.56, side = turned > 0 ? 1 : -1, bend = Math.abs(Uz) + Math.abs(Vz);
+    const half = $at(xR, r) / 2, R = half * 1.42, deep = half * bend, near = deep * 1.5 + 0.3, flat = deep * half * F / 2;
+    const halfB = $at(xRB, r) / 2, RB = halfB * 1.42, deepB = halfB * bend, nearB = deepB * 3 + RB + 0.3, flatB = deepB * halfB * F / 2;
+    const Ox = xa + E * Sx + I * Tx, Oy = ya + E * Sy + I * Ty, Oz = za + E * Sz + I * Tz;
+    let b = $at(xC, r), frame = 0;
     if (ANIM) if ($at(xN, r) > 1) frame = Math.floor(time * $at(xFps, r)) % $at(xN, r) * 3;
     $repeat($at(xCN, r), () => {
-      const u = $at(cU, c), v = $at(cV, c), zm = Oz + u * Uz + v * Vz;
-      if (zm > -deep) if (zm * zm * zm < far || zm < near) {
-        const mx = Ox + u * Ux + v * Vx;
-        if (Math.abs(mx) < 240 * zm + R * wideX) {
-          const my = Oy + u * Uy + v * Vy;
-          if (Math.abs(my) < 180 * zm + R * wideY) {
-            ox = mx - half * (Ux + Vx); oy = my - half * (Uy + Vy); oz = zm - half * (Uz + Vz);
-            if (zm < near) {
-              let h = $at(cH, c) + frame;
-              if (grain > 2.5) h += 2; else if (grain > 1.6) h += 1;
-              const n = $at(hU, h);
-              strokesNear($at(hP, h), n, Ux, Uy, Uz, Vx, Vy, Vz); strokesNear($at(hP, h) + n, $at(hV, h), Vx, Vy, Vz, Ux, Uy, Uz);
-            } else {
-              // one unit in both directions on the screen, and the area between them
-              const px = mx / zm, py = my / zm, ux = (Ux - px * Uz) / zm, uy = (Uy - py * Uz) / zm, vx_ = (Vx - px * Vz) / zm, vy_ = (Vy - py * Vz) / zm, z3 = zm * zm * zm, area = across / z3;
-              let h = $at(cH, c) + frame;
-              if (z3 > mid) h += 2; else if (z3 > fine) h += 1;
-              const n = $at(hU, h);
-              hand = side;
-              strokes($at(hP, h), n, area / Math.sqrt(ux * ux + uy * uy), Ux, Uy, Uz, Vx, Vy, Vz);
-              hand = -side;
-              strokes($at(hP, h) + n, $at(hV, h), area / Math.sqrt(vx_ * vx_ + vy_ * vy_), Vx, Vy, Vz, Ux, Uy, Uz);
+      oz = Oz + $at(bU, b) * Uz + $at(bV, b) * Vz;
+      if (oz > -deepB) if ((oz - deepB) * (oz - deepB) * (oz - deepB) < far || oz < near) {
+        ox = Ox + $at(bU, b) * Ux + $at(bV, b) * Vx;
+        if (Math.abs(ox) < 240 * oz + RB * wideX) {
+          oy = Oy + $at(bU, b) * Uy + $at(bV, b) * Vy;
+          if (Math.abs(oy) < 180 * oz + RB * wideY) {
+            const z3 = oz * oz * oz;
+            if ($at(bN, b) > 1 && oz > nearB && z3 > fine) { if (z3 < far) piece($at(bH, b) + frame, z3, mid, fine, across, side, flatB, Ux, Uy, Uz, Vx, Vy, Vz); }
+            else {
+              let c = $at(bC, b);
+              $repeat($at(bN, b), () => {
+                oz = Oz + $at(cU, c) * Uz + $at(cV, c) * Vz;
+                if (oz > -deep) {
+                  const y3 = oz * oz * oz;
+                  if (y3 < far || oz < near) {
+                    ox = Ox + $at(cU, c) * Ux + $at(cV, c) * Vx;
+                    if (Math.abs(ox) < 240 * oz + R * wideX) {
+                      oy = Oy + $at(cU, c) * Uy + $at(cV, c) * Vy;
+                      if (Math.abs(oy) < 180 * oz + R * wideY) {
+                        if (oz < near) {
+                          let h = $at(cH, c) + frame;
+                          if (grain > 2.5) h += 2; else if (grain > 1.6) h += 1;
+                          strokesNear($at(hP, h), $at(hU, h), Ux, Uy, Uz, Vx, Vy, Vz); strokesNear($at(hP, h) + $at(hU, h), $at(hV, h), Vx, Vy, Vz, Ux, Uy, Uz);
+                        } else piece($at(cH, c) + frame, y3, mid, fine, across, side, flat, Ux, Uy, Uz, Vx, Vy, Vz);
+                      }
+                    }
+                  }
+                }
+                c += 1;
+              });
             }
           }
         }
       }
-      c += 1;
+      b += 1;
     });
+  }
+}
+/** One piece of a texture, around (ox, oy, oz). z3: its depth to the third; h: its shape at the frame of now. */
+function piece(shape, z3, mid, fine, across, side, flat, Ux, Uy, Uz, Vx, Vy, Vz) {
+  "inline";
+  // one unit in both directions on the screen, and the area between them
+  const px = ox / oz, py = oy / oz, ux = (Ux - px * Uz) / oz, uy = (Uy - py * Uz) / oz, vx_ = (Vx - px * Vz) / oz, vy_ = (Vy - py * Vz) / oz, area = across / z3;
+  let h = shape;
+  if (z3 > mid) h += 2; else if (z3 > fine) h += 1;
+  if (oz * oz > flat) {
+    if ($at(hU, h)) strokesFlat($at(hP, h), $at(hU, h), area / Math.sqrt(ux * ux + uy * uy), px, py, ux, uy, vx_, vy_);
+    if ($at(hV, h)) strokesFlat($at(hP, h) + $at(hU, h), $at(hV, h), area / Math.sqrt(vx_ * vx_ + vy_ * vy_), px, py, vx_, vy_, ux, uy);
+  } else {
+    hand = side;
+    if ($at(hU, h)) strokes($at(hP, h), $at(hU, h), area / Math.sqrt(ux * ux + uy * uy), Ux, Uy, Uz, Vx, Vy, Vz);
+    hand = -side;
+    if ($at(hV, h)) strokes($at(hP, h) + $at(hU, h), $at(hV, h), area / Math.sqrt(vx_ * vx_ + vy_ * vy_), Vx, Vy, Vz, Ux, Uy, Uz);
   }
 }
 
@@ -962,7 +1017,7 @@ function render() {
       } else $color($at(ramp, $at(shade, f) + fog));
       if ($at(fd, f)) fillQuad($at(sx, $at(fa, f)), $at(sy, $at(fa, f)), $at(sx, $at(fb, f)), $at(sy, $at(fb, f)), $at(sx, $at(fc, f)), $at(sy, $at(fc, f)), $at(sx, $at(fd, f)), $at(sy, $at(fd, f)));
       else fillTri($at(sx, $at(fa, f)), $at(sy, $at(fa, f)), $at(sx, $at(fb, f)), $at(sy, $at(fb, f)), $at(sx, $at(fc, f)), $at(sy, $at(fc, f)));
-      if (TEX) if ($at(tex, f)) texture($at(tex, f), f, fog);
+      if (TEX) if (grain < 8) if ($at(tex, f)) texture($at(tex, f), f, fog);
       }
       i -= 1;
   });

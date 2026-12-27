@@ -13,7 +13,7 @@ import { usesOf, COPIES, MOST } from '../engine/spawn.js';
 import { scriptProps } from '../lang/aterascript.js';
 import { MapView, selectedRoom, pictureUrl, wallLength, uniqueIn } from './mapview.js';
 import { NEW_ROOM, SECTOR_SETTINGS } from '../sector/bake.js';
-import { PATTERNS, PICTURES } from '../sector/textures.js';
+import { PATTERNS, PICTURES, solidColor } from '../sector/textures.js';
 import { texUrl, textures, moving } from './textures.js';
 import { readImage } from './images.js';
 import { vaultGame, blankLevel } from '../sector/levels.js';
@@ -195,7 +195,10 @@ async function importList(list) {
     try {
       if (['png', 'jpg', 'jpeg', 'gif'].includes(k)) {
         const a = !sector() ? 'Wall texture' : await dialog(`Use ${f.name} as`, h('p', {}, 'A wall texture becomes 32 x 32 pixels with 12 colors. A picture is for things: enemies, objects, trees. Animated GIFs keep moving, and so does a texture made of square pictures in a row.'), ['Cancel', 'Picture of a thing', 'Wall texture']); if (!a || a === 'Cancel') continue;
-        if (a === 'Wall texture') A.textures[PATTERNS[base] ? base + ' texture' : base] = await readImage(f.bytes, 'texture'); else A.images[PICTURES[base] || ['none', 'button'].includes(base) ? base + ' picture' : base] = await readImage(f.bytes, 'picture');
+        if (a === 'Wall texture') {
+          const n = PATTERNS[base] ? base + ' texture' : base; A.textures[n] = await readImage(f.bytes, 'texture'); const one = solidColor(A, n);
+          if (one) { const t = `${n} is all one color (${one}): it is drawn as a single color, which costs nothing.`; toast(t); log('info', t); }
+        } else A.images[PICTURES[base] || ['none', 'button'].includes(base) ? base + ' picture' : base] = await readImage(f.bytes, 'picture');
       } else if (k === 'obj' && !sector()) {
         const m = list.find(x => x.name.toLowerCase() === base.toLowerCase() + '.mtl') || list.find(x => /\.mtl$/i.test(x.name));
         const mesh = parseObj(text(f), m ? text(m) : ''); const n = PRIMITIVES[base] || base === 'empty' ? base + ' mesh' : base; A.meshes[n] = mesh; ed.view.geo.delete(n);

@@ -1,7 +1,7 @@
 // A map of rooms and the things in it → the lists that sector/runtime.js reads.
 
 import { buildCells } from './map.js';
-import { TEXELS, pictureOf, PICTURES, textureOf } from './textures.js';
+import { TEXELS, pictureOf, PICTURES, textureOf, solidColor } from './textures.js';
 
 export const SECTOR_SETTINGS = {
   sky: { top: '#27324f', horizon: '#c0705a' },
@@ -30,6 +30,7 @@ export class SectorBaker {
     // walls
     list('mFr', 'mFps', 'mCol', 'mSize', 'mFlat', 'mCols', 'mLine', 'mLineN', 'lAt', 'lH', 'lCol', 'tCols', 'tEnd', 'tCol'); const runs = new Map(), hexOf = c => '#' + pack(c).toString(16).padStart(6, '0');
     const material = (name, hex) => {
+      const one = solidColor(scene.assets, name); if (one) return material('plain', one);
       const T = textureOf(scene.assets, name), key = T?.own ? name : name + hex; if (this.mats.has(key)) return this.mats.get(key); const id = L.mSize.length + 1, frames = T?.frames || [null]; this.mats.set(key, id); let flat = 0;
       frames.forEach((at, frame) => { const P = { size: T?.size || 2, at }; L.mFr.push(frames.length); L.mFps.push(T?.fps || 0);
       const base = rgb(hex), tint = k => typeof k === 'string' ? k.toLowerCase() : hexOf(base.map(v => Math.min(255, v * k)));
@@ -91,8 +92,8 @@ export class SectorBaker {
     // a cell can be seen from the camera and again through each portal
     const views = portals.length ? VIEWS : 1, seen = Math.min(4000, cells.length * views + 2), parts = Math.min(8000, edges.length * views + 2);
     for (const [n, k] of [['cLo', 999], ['cHi', -999], ['cT', 0], ['cB', 0], ['seq', 0]]) L[n] = new Array(cells.length + 1).fill(k);
-    for (const n of ['vCell', 'vLo', 'vHi', 'vNear', 'vFrom', 'vT', 'vB', 'vKid', 'vFirst']) L[n] = new Array(seen).fill(0);
-    for (const n of ['gE', 'gX0', 'gX1', 'gS', 'gD', 'gU', 'gV', 'gP', 'skirt']) L[n] = new Array(parts).fill(0);
+    for (const n of ['vCell', 'vLo', 'vHi', 'vNear', 'vSmall', 'vFrom', 'vT', 'vB', 'vKid', 'vFirst']) L[n] = new Array(seen).fill(0);
+    for (const n of ['gE', 'gX0', 'gX1', 'gL0', 'gL1', 'gS', 'gD', 'gU', 'gV', 'gP', 'skirt']) L[n] = new Array(parts).fill(0);
     for (const n of ['wX', 'wY', 'wZ', 'wC', 'wS', 'wLo', 'wHi', 'wT', 'wB', 'wP', 'wNext', 'wFrom', 'wTo', 'wCur']) L[n] = new Array(views + 1).fill(0);
     for (const n of ['tO', 'tZ', 'tNext']) L[n] = new Array(scene.objects.length * views + 1).fill(0);
     L.stack = new Array(nodes.length + 4 + views).fill(0);

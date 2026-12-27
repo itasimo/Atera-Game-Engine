@@ -111,3 +111,7 @@ test('walls and things that move: the pictures follow the time', async () => {
   assert.deepEqual([...g.V('mFr')].map(Number), [3, 3, 3]); assert.equal(g.V('mSize').length, 3); assert.equal(new Set(g.V('mFlat').map(String)).size, 1, 'far away it keeps one color');
   for (let i = 0; i < 40; i++) { clock.s += 1 / 20; g.run(1); } assert.ok(T); assert.deepEqual([...names].filter(n => n.startsWith('thing torch')).sort(), ['thing torch', 'thing torch 2', 'thing torch 3', 'thing torch 4']);
 });
+test('a wall texture of one color is a plain wall of that color', async () => {
+  const walls = (o, textures) => { const g = game({ rooms: [room('A', 0, 0, 4, 4, o)] }, [thing('X', 2, 3)]); g.assets.textures = textures; return g; }, pixels = Array(1024).fill('#3060a0');
+  const a = await play(walls({ wall: 'mine' }, { mine: { size: 2, pixels } }), 3), b = await play(walls({ wall: 'plain', wallColor: '#3060a0' }, {}), 3); assert.equal(a.V('tCols').length, 0); assert.deepEqual(a.V('mFlat'), b.V('mFlat'));
+});

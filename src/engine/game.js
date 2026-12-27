@@ -319,9 +319,12 @@ function compileOnce(scene, promoted, hide, { pools, mortal }) {
   const shared = [...cx.globals.values()].filter(b => b.name.startsWith('game.') && b.v).map(b => B.set(b.v, b.t === 'str' ? '' : 0));
   const keyNow = [...S.keys].flatMap(k => [B.set('key was ' + k, B.V('key ' + k)), B.set('key ' + k, B.add(B.reporter('sensing_keypressed', { KEY_OPTION: k }, {}), 0))]);
   cx.variable('clock');
-  const simpler = [B.ifElse(B.lt(B.V('detail'), 1.6), [B.change('detail', 0.04)])], richer = [B.ifElse(B.and(B.lt(B.V('load'), 23), B.gt(B.V('detail'), 1)), [B.change('detail', -0.004)])];
-  // textures are the first thing to become simpler, and the last one to come back: the further from the goal, the faster, so that it stops where there is just enough time
-  const slower = baker.consts.TEX ? [B.ifElse(B.lt(B.V('grain'), 4), [B.change('grain', B.mul(B.sub(B.V('load'), 26), 0.004))], simpler)] : simpler, faster = baker.consts.TEX ? [B.ifElse(B.lt(B.V('load'), 25), [B.ifElse(B.gt(B.V('detail'), 1), [B.change('detail', -0.004)], [B.ifElse(B.gt(B.V('grain'), 1), [B.change('grain', B.mul(B.sub(B.V('load'), 26), 0.0025))])])])] : richer;
+  // the further from the goal, the bigger the step, so that it stops where there is just enough time, in any game
+  const step = (v, by) => B.change(v, B.mul(B.sub(B.V('load'), 26), by));
+  const simpler = [B.ifElse(B.lt(B.V('detail'), baker.consts.NSEC ? 3 : 2.4), [step('detail', 0.003)])], richer = [B.ifElse(B.and(B.lt(B.V('load'), 23), B.gt(B.V('detail'), 1)), [step('detail', 0.002)])];
+  // textures are the first thing to become simpler, down to none at all (8), and the last one to come back
+  const slower = baker.consts.TEX ? [B.ifElse(B.lt(B.V('grain'), 8), [step('grain', B.mul(B.V('grain'), 0.003))], simpler)] : simpler;
+  const faster = baker.consts.TEX ? [B.ifElse(B.gt(B.V('detail'), 1), richer, [B.ifElse(B.and(B.lt(B.V('load'), 25), B.gt(B.V('grain'), 1)), [step('grain', B.mul(B.V('grain'), 0.002))])])] : richer;
   const frame = [
     B.set('dt', B.mul(B.sub(days, B.V('clock')), 86400)), B.set('clock', days),
     B.ifElse(B.gt(B.V('dt'), 0.1), [B.set('dt', 0.1)]),

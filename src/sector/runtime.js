@@ -103,7 +103,7 @@ function visit(c) {
   $put(vCell, nvis, c); $put(vFrom, nvis, ns); $put(vLo, nvis, lo); $put(vHi, nvis, hi); $put(vKid, nvis, 0); $put(vFirst, nvis, 0);
   const yt = $at(cT, c), yb = $at(cB, c);
   $put(vT, nvis, yt); $put(vB, nvis, yb);
-  let e = $at(cE, c), close = 1e9;
+  let e = $at(cE, c), close = 1e9, small = 1e9;
   let px = $at(eX, e + n) - eyeX, pz = $at(eZ, e + n) - eyeZ;
   // the corner where the last edge begins; every edge ends where the next one begins
   let ax = 0, az = 0, bx = cy * px - sy_ * pz, bz = sy_ * px + cy * pz;
@@ -128,6 +128,11 @@ function visit(c) {
         const d = (sb - sa) / (xb - xa), v = (ub * sb - ua * sa) / (xb - xa);
         ns += 1;
         $put(gE, ns, e); $put(gX0, ns, x0); $put(gX1, ns, x1); $put(gS, ns, sa - xa * d); $put(gD, ns, d); $put(gU, ns, ua * sa - xa * v); $put(gV, ns, v); $put(gP, ns, 0);
+        // how big a unit looks at the two ends: walls, floors and openings all start from these
+        const l0 = sa + d * (x0 - xa), l1 = sa + d * (x1 - xa);
+        $put(gL0, ns, l0); $put(gL1, ns, l1);
+        if (l0 < small) small = l0;
+        if (l1 < small) small = l1;
         const to = $at(eTo, e), p = $at(eP, e);
         if (to > 0 || p > 0) {
           let top = $at(sC, s), low = $at(sF, s);
@@ -141,7 +146,6 @@ function visit(c) {
           } else top = low;
           if (top > low) {
             // the opening is also a window from bottom to top: beyond it, what is above or below cannot be seen
-            const l0 = sa + d * (x0 - xa), l1 = sa + d * (x1 - xa);
             let y0 = hor + (low - eyeY) * l0, y1 = hor + (top - eyeY) * l0;
             const y2 = hor + (low - eyeY) * l1, y3 = hor + (top - eyeY) * l1;
             if (y2 < y0) y0 = y2;
@@ -156,7 +160,7 @@ function visit(c) {
     ax = bx; az = bz;
   });
   if (close < NEAR) close = NEAR;
-  $put(vNear, nvis, close);
+  $put(vNear, nvis, close); $put(vSmall, nvis, small);
 }
 function look() {
   "inline";
@@ -196,13 +200,8 @@ function jump(x, a, b, r0, r1) {
 /** side: 1 for the floor, -1 for the ceiling, which is the same thing upside down. h: distance from the eye, up or down. */
 function plane(v, side, h, color, light, sky) {
   const H = side * hor, lo = $at(vLo, v), hi = $at(vHi, v), first = $at(vFrom, v), n = $at(vFrom, v + 1) - first, s = $at(cS, $at(vCell, v));
-  let top = -999, g = first;
-  $repeat(n, () => {
-    g += 1;
-    const y0 = H - h * ($at(gS, g) + $at(gD, g) * $at(gX0, g)), y1 = H - h * ($at(gS, g) + $at(gD, g) * $at(gX1, g));
-    if (y0 > top) top = y0;
-    if (y1 > top) top = y1;
-  });
+  const top = H - h * $at(vSmall, v);
+  let g = first;
   let r0 = Math.floor((180 - top) / RH) + 1, r1 = Math.ceil((180 - H + h * F / $at(vNear, v)) / RH);
   // only the rows inside the window through which this cell is seen
   let a0 = Math.floor((180 - $at(vT, v)) / RH), a1 = Math.ceil((180 - $at(vB, v)) / RH) + 1;
@@ -218,13 +217,14 @@ function plane(v, side, h, color, light, sky) {
     g = first;
     $repeat(n, () => {
       g += 1;
-      const x0 = $at(gX0, g), x1 = $at(gX1, g), y0 = H - h * ($at(gS, g) + $at(gD, g) * x0), y1 = H - h * ($at(gS, g) + $at(gD, g) * x1), to = $at(eTo, $at(gE, g));
+      const x0 = $at(gX0, g), x1 = $at(gX1, g), y0 = H - h * $at(gL0, g), y1 = H - h * $at(gL1, g), to = $at(eTo, $at(gE, g));
       // a wall or a step will cover what sticks out of the border; where the other side is lower, stay inside and follow the border with a line
       let k = -HALF;
       if (to > 0) {
         const q = $at(cS, to);
         let gap = 0;
-        if (side > 0) { if ($at(sF, q) < $at(sF, s)) gap = 1; else if ($at(sF, q) == $at(sF, s)) if (!($at(sFM, q) == color && $at(sL, q) == $at(sL, s))) gap = 1; }
+        if (q == s) gap = 0; // the same room goes on
+        else if (side > 0) { if ($at(sF, q) < $at(sF, s)) gap = 1; else if ($at(sF, q) == $at(sF, s)) if (!($at(sFM, q) == color && $at(sL, q) == $at(sL, s))) gap = 1; }
         else if ($at(sC, q) > $at(sC, s)) gap = 1; else if ($at(sC, q) == $at(sC, s)) if (!($at(sCM, q) == color && $at(sL, q) == $at(sL, s))) gap = 1;
         if (gap) if (sky == 0 || $at(sSky, q) == 0) { k = HALF; skirts += 1; $put(skirt, skirts, g); }
       } else if ($at(gP, g) > 0) {
@@ -282,7 +282,7 @@ function plane(v, side, h, color, light, sky) {
       let i = 0;
       $repeat(skirts, () => {
         i += 1;
-        const f = $at(skirt, i), x0 = $at(gX0, f), x1 = $at(gX1, f), y0 = H - h * ($at(gS, f) + $at(gD, f) * x0), y1 = H - h * ($at(gS, f) + $at(gD, f) * x1);
+        const f = $at(skirt, i), x0 = $at(gX0, f), x1 = $at(gX1, f), y0 = H - h * $at(gL0, f), y1 = H - h * $at(gL1, f);
         const dx = x1 - x0, dy = y1 - y0, l = Math.sqrt(dx * dx + dy * dy), nx = dy / l * HALF, ny = -dx / l * HALF;
         if (sky) skyColor(-(y0 + y1) / 2); else shadeAt(color, light, H - (y0 + y1) / 2, deep);
         $goto(x0 + nx, side * (y0 + ny)); $down(); $goto(x1 + nx, side * (y1 + ny)); $up();
@@ -309,7 +309,7 @@ function shadeAt(color, light, down, deep) {
 let yT = 180, yB = -180;
 /** A piece of wall between two heights measured from the eye. */
 function wall(g, top, low, kind, light) {
-  const a = $at(gS, g) + $at(gD, g) * $at(gX0, g), b = $at(gS, g) + $at(gD, g) * $at(gX1, g);
+  const a = $at(gL0, g), b = $at(gL1, g);
   if (hor + top * a > yB || hor + top * b > yB) if (hor + low * a < yT || hor + low * b < yT) {
     let mat = kind;
     if (MOVING) if ($at(mFr, kind) > 1) mat += Math.floor(time * $at(mFps, kind)) % $at(mFr, kind); // its frames are one after the other

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { buildGame, exportSb3 } from '../src/engine/game.js';
 import { blankGame, lavaGame } from '../src/engine/templates.js';
 import { rectangles, prepare, Texturer } from '../src/engine/texture.js';
-import { PATTERNS, TEXELS } from '../src/sector/textures.js';
+import { PATTERNS, TEXELS, solidColor } from '../src/sector/textures.js';
 import { cells, fewColors } from '../src/editor/images.js';
 import { loadVM } from './helpers.js';
 
@@ -68,4 +68,11 @@ test('baked light cuts textured faces only between one tile and the next', () =>
   const add = Texturer.prototype.add, faces = []; Texturer.prototype.add = function (f, uv, ...a) { faces.push(uv); return add.call(this, f, uv, ...a); };
   try { buildGame({ ...scene([box({ sx: 12, sy: 3, sz: 9, texture: 'tiles', textureSize: 1.5 }), box({ id: 'p', name: 'Post', x: 1.3, y: 3, z: 0.7, sx: 1, sy: 3, sz: 1 })]), settings: { ...scene([]).settings, bake: { shadows: true } } }, { quick: true }); } finally { Texturer.prototype.add = add; }
   assert.ok(faces.length > 6, 'the shadow of the post cuts the top'); for (const uv of faces) for (const v of uv.flat()) assert.ok(Math.abs(v / 3 - Math.round(v / 3)) < 1e-3, 'a cut at ' + v);
+});
+test('an imported texture of one color, or nearly, is a single color', async () => {
+  const one = Array(1024).fill('#3060a0'), jpg = one.map((c, i) => i % 7 ? c : '#3463a4'), two = one.map((c, i) => i % 7 ? c : '#d0d020'), T = pixels => ({ one: { size: 2, pixels } });
+  assert.equal(solidColor({ textures: T(one) }, 'one'), '#3060a0'); assert.equal(solidColor({ textures: T(jpg) }, 'one'), '#3060a0'); assert.equal(solidColor({ textures: T(two) }, 'one'), null);
+  assert.equal(solidColor({ textures: { one: { size: 2, pixels: one, frames: [one, two] } } }, 'one'), null, 'one frame is different'); assert.equal(solidColor({ textures: {} }, 'brick'), null);
+  // exactly the same picture as the same object with that color, and no more work
+  const a = (await play(scene([box({ texture: 'one' })], T(jpg))))(4), b = (await play(scene([box({ color: '#3060a0' })])))(4); assert.ok(b.length); assert.deepEqual(a, b);
 });

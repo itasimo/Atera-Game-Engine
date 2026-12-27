@@ -8,6 +8,7 @@ import { bury, tree, hull } from './order.js';
 import { svgAsset } from '../compiler/sb3.js';
 import { impostors, packs, roundShadows, FLATS, VIEWS, TILTS } from './impostor.js';
 import { reach, FALL, INV } from './moving.js';
+import { solidColor } from '../sector/textures.js';
 import { Texturer, prepare, mapper, unplace } from './texture.js';
 
 // A ramp has 20 shades: 1-4 are darker than the ambient light (closed rooms), 5-20 go from ambient to full sun.
@@ -188,7 +189,7 @@ export class Baker {
 
   bake(promoted = new Set()) {
     // a textured object is the main color of its texture, wherever the strokes are not drawn
-    const objs = this.scene.objects.map(o => { const tex = o.texture && o.mesh !== 'empty' && prepare(this.scene, o.texture, o.color || '#c8c8c8'); if (o.texture && !tex && o.texture !== 'plain') this.warnings.push(`${o.name}: there is no texture called "${o.texture}"`); return tex ? { ...o, tex, color: tex.main, overrideColor: true } : o; });
+    const objs = this.scene.objects.map(o => { const one = o.texture && o.mesh !== 'empty' && solidColor(this.scene.assets, o.texture); if (one) return { ...o, texture: undefined, color: one, overrideColor: true }; const tex = o.texture && o.mesh !== 'empty' && prepare(this.scene, o.texture, o.color || '#c8c8c8'); if (o.texture && !tex && o.texture !== 'plain') this.warnings.push(`${o.name}: there is no texture called "${o.texture}"`); return tex ? { ...o, tex, color: tex.main, overrideColor: true } : o; });
     this.lamps = objs.map((o, i) => i).filter(i => objs[i].light && (realTime(objs[i]) || promoted.has(i + 1)));
     const L = this.lists = {}; const add = (k, v) => (L[k] ||= []).push(v);
     for (const k of ['vx', 'vy', 'vz', 'fa', 'fb', 'fc', 'fd', 'fnx', 'fny', 'fnz', 'fnd', 'fmat', 'shade', 'solids', 'qX', 'qY', 'qZ', 'qD']) L[k] = [];

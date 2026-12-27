@@ -76,20 +76,32 @@ Big static objects are cut into blocks, so that the parts out of view are skippe
 The pen cannot put a picture on a surface, and painting it pixel by pixel would take thousands of dots per face. So:
 - The face is filled with the main color of the texture, as before. Only what differs is drawn on top: rectangles of one color, found at export, each one a straight line of the pen. A straight line stays straight in perspective, so only its two ends are projected.
 - The export cuts the texture along the borders of each face. Tiles with the same shape share their lines.
-- Tiles that look smaller use fewer lines: the 44, 14 or 5 that can be seen best (long, and far from the main color). Very far ones only have the main color.
+- Tiles that look smaller use fewer lines: the 44, 14 or 5 that can be seen best (long, and far from the main color). Very far ones only have the main color, and a line close to the main color is left out sooner than one that stands out.
+- Far tiles are drawn in groups of up to 4 x 4, with the lines that continue from one tile to the next joined. Groups out of view are skipped in one go.
+- An imported picture that is all one color, or nearly, becomes a single color: it costs nothing. *None (single color)* is always there for objects, and *Plain* for walls.
 - *Keep 30 FPS* makes textures simpler before anything else, and stops where there is just enough time.
 - An animated texture has its lines for every frame. The game only starts reading from another place, so moving costs the same as standing still.
 
-Same PC, scratch-vm 5.0.300, median ms per frame:
+Two things made most of the difference. How much of the screen a pixel of the texture covers is a constant of the face divided by the cube of the distance, so one comparison tells which faces and tiles need no lines. And baked light cut the faces in the middle of the tiles, so the same lines were drawn again in every piece: now it cuts between one tile and the next. The light on textured objects has larger steps because of this.
 
-| *Keep 30 FPS* off | Single colors | Textures |
-|---|---|---|
-| Lava Temple, textures on almost everything | 17 | 27 |
-| Coin Island with a grass floor | 16 | 26 |
+They are not free. Put them on what is near the player, and leave small or far objects in a single color.
 
-Two things made most of the difference in Lava Temple, which took 41 ms at first. How much of the screen a pixel of the texture covers is a constant of the face divided by the cube of the distance, so one comparison tells which faces and tiles need no lines. And baked light cut the faces in the middle of the tiles, so the same lines were drawn again in every piece: now it cuts between one tile and the next. The light on textured objects has larger steps because of this.
+### How fast is it in *any* game?
+The time of one example says little: that example can be tuned until it looks good. So `bench/variety.mjs` makes random games (fields, rooms, cities, platforms, hills, corridors, clutter, open maps, with built-in and invented textures, 60 to 1000 faces) and puts the camera in 3 random places of each one. These are games that were never looked at while working on the engine, seeds 201 to 212, 36 places for each type of project:
 
-They are not free: on a slower computer less of them is left. Put them on what is near the player, and leave small or far objects in a single color.
+| ms per frame | Median | 90% are under | Worst | Over 33 ms |
+|---|---|---|---|---|
+| Polygon 3D, single colors, *Keep 30 FPS* off | 7 | 12 | 20 | 0% |
+| Polygon 3D, textures, *Keep 30 FPS* off | 22 | 31 | 48 | 6% |
+| Polygon 3D, textures, *Keep 30 FPS* on | 22 | 28 | 29 | 0% |
+| Sector 3D, textures, *Keep 30 FPS* off | 23 | 45 | 51 | 39% |
+| Sector 3D, textures, *Keep 30 FPS* on | 22 | 31 | 36 | 8% |
+
+- The times are estimates: the blocks and pen movements of the real Scratch VM are counted and multiplied by their price on one PC. In the browser the same games were within about 20% of them. A slower computer takes longer.
+- *Keep 30 FPS* works by drawing less: textures lose lines and then disappear, far things get simpler, and in Sector 3D columns and rows get wider.
+- There are limits. Among the games used during development, one with 650 faces of textured hills and one with more than 1000 faces in a small space took 31 to 37 ms even with everything reduced. In Sector 3D the slow maps are those where many small rooms, pillars and platforms are in sight together.
+
+`node bench/variety.mjs 201 212 [adapt] [sector]` does it again, or with other games if you change the numbers.
 
 ## Sector 3D
 ![An endless corridor made with a portal](docs/sector-corridor.png) ![Open sky, a pond and a rock](docs/sector-garden.png)

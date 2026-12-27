@@ -38,7 +38,9 @@ export function prepare(scene, name, hex) {
   });
   // how thick its largest pieces are, in pixels of the texture: wide bands can be seen from further away than thin lines
   const thick = levels.flatMap(l => l[2].map(r => Math.min(r[2] - r[0], r[3] - r[1]) * TEXELS)).sort((a, b) => a - b), wide = Math.min(2, Math.max(1, thick[thick.length >> 1] || 1));
-  const r = { name, size: T.size, fps: T.fps, colors, main, levels, wide }; by.set(key, r); return r;
+  // how thick a line of each color has to look to be worth drawing, in pixels: one that is nearly the main color can hardly be seen
+  const least = colors.map(c => Math.round(Math.min(2.5, Math.max(0.4, 40 / (1 + Math.hypot(...rgb(c).map((v, k) => v - rgb(main)[k]))))) * 100) / 100);
+  const r = { name, least, size: T.size, fps: T.fps, colors, main, levels, wide }; by.set(key, r); return r;
 }
 
 /** Where a texture lies on the faces of an object: verts are in its own axes, in world units. Bricks start at the top left of each side. */
@@ -59,7 +61,7 @@ const area = p => Math.abs(p.reduce((s, [x, y], i) => { const [u, v] = p[(i + 1)
 export class Texturer {
   constructor(L) {
     this.L = L; this.shapes = new Map(); this.pals = new Map(); this.faces = 0; this.full = false;
-    for (const k of ['xF', 'xC', 'xCN', 'xPal', 'xT', 'xW', 'xK', 'xR', 'xN', 'xFps', 'xA', 'xB', 'xE', 'xG', 'xH', 'xI', 'cU', 'cV', 'cH', 'hP', 'hU', 'hV', 'kA', 'kB', 'kQ', 'rP', 'rN', 'rW', 'rC', 'tPal']) L[k] = [];
+    for (const k of ['xF', 'xC', 'xCN', 'xPal', 'xT', 'xW', 'xK', 'xR', 'xN', 'xFps', 'xA', 'xB', 'xE', 'xG', 'xH', 'xI', 'cU', 'cV', 'cH', 'xRB', 'bU', 'bV', 'bH', 'bC', 'bN', 'hP', 'hU', 'hV', 'kA', 'kB', 'kQ', 'rP', 'rN', 'rW', 'rC', 'rM', 'tPal']) L[k] = [];
   }
   /** Colors of a texture in some light, as places in the ramp. */
   palette(key, make) { if (!this.pals.has(key)) { this.pals.set(key, this.L.tPal.length + 1); this.L.tPal.push(...make()); } return this.pals.get(key); }
@@ -67,39 +69,45 @@ export class Texturer {
   add(face, uv, tex, scale, pal) {
     const { L } = this, tile = tex.size * scale, a = uv[0], b = uv[1], d = uv.at(-1), s = [b[0] - a[0], b[1] - a[1]], t = [d[0] - a[0], d[1] - a[1]], det = s[0] * t[1] - s[1] * t[0]; if (Math.abs(det) < 1e-6) return 0;
     const lo = [0, 1].map(k => Math.min(...uv.map(p => p[k]))), hi = [0, 1].map(k => Math.max(...uv.map(p => p[k]))); let many = Math.max(1, Math.round(1.6 / tile)); while (((hi[0] - lo[0]) / tile / many + 1) * ((hi[1] - lo[1]) / tile / many + 1) > 300) many++;
-    const size = tile * many, first = L.cU.length;
-    for (let j = Math.floor(lo[1] / size + 1e-4); j * size < hi[1] - 1e-3; j++) for (let i = Math.floor(lo[0] / size + 1e-4); i * size < hi[0] - 1e-3; i++) {
-      let p = uv.map(q => [q[0] / tile - i * many, q[1] / tile - j * many]); for (const [x, y, c] of [[1, 0, 0], [-1, 0, many], [0, 1, 0], [0, -1, many]]) p = cut(p, x, y, c); if (p.length < 3 || area(p) < 2e-3) continue;
-      L.cU.push(R4(i * size)); L.cV.push(R4(j * size)); L.cH.push(this.shape(tex, tile, many, p));
+    const size = tile * many, first = L.bU.length;
+    // two sizes of pieces: the big ones, up to 4 x 4 small ones, are drawn in one go when they are far, and out of view they are skipped in one go
+    const K = Math.max(1, Math.min(4, Math.ceil(Math.max(hi[0] - lo[0], hi[1] - lo[1]) / size - 1e-3))), big = size * K, i0 = Math.floor(lo[0] / size + 1e-4), j0 = Math.floor(lo[1] / size + 1e-4);
+    const piece = (i, j, m) => { let p = uv.map(q => [q[0] / tile - i * many, q[1] / tile - j * many]); for (const [x, y, c] of [[1, 0, 0], [-1, 0, m], [0, 1, 0], [0, -1, m]]) p = cut(p, x, y, c); return p.length < 3 || area(p) < 2e-3 ? null : p; };
+    for (let J = j0; J * size < hi[1] - 1e-3; J += K) for (let I = i0; I * size < hi[0] - 1e-3; I += K) {
+      const whole = piece(I, J, many * K); if (!whole) continue; const at = L.cU.length;
+      for (let j = J; j < J + K; j++) for (let i = I; i < I + K; i++) { const p = piece(i, j, many); if (p) { L.cU.push(R4((i + 0.5) * size)); L.cV.push(R4((j + 0.5) * size)); L.cH.push(this.shape(tex, tile, many, p)); } }
+      const n = L.cU.length - at; if (!n) continue; L.bU.push(R4(I * size + big / 2)); L.bV.push(R4(J * size + big / 2)); L.bC.push(at + 1); L.bN.push(n); L.bH.push(n > 1 ? this.shape(tex, tile, many * K, whole, true) : 0);
     }
-    if (L.cU.length === first) return 0;
+    if (L.bU.length === first) return 0;
     // corner a + s * side + t * other side, from a place on the texture
-    L.xF.push(face); L.xC.push(first + 1); L.xCN.push(L.cU.length - first); L.xPal.push(pal); L.xT.push(tile / TEXELS); L.xW.push(tex.wide); L.xR.push(size); L.xN.push(tex.levels.length); L.xFps.push(tex.fps);
+    L.xF.push(face); L.xC.push(first + 1); L.xCN.push(L.bU.length - first); L.xPal.push(pal); L.xT.push(tile / TEXELS); L.xW.push(tex.wide); L.xR.push(size); L.xRB.push(big); L.xN.push(tex.levels.length); L.xFps.push(tex.fps);
     const A = t[1] / det, B = -t[0] / det, C = -s[1] / det, D = s[0] / det; [A, B, -(A * a[0] + B * a[1]), C, D, -(C * a[0] + D * a[1])].forEach((v, k) => L['x' + 'ABEGHI'[k]].push(Math.round(v * 1e6) / 1e6));
     L.xK.push((A * D - B * C) * (tile / TEXELS) ** 2); return ++this.faces;
   }
-  /** Strokes of some tiles inside a polygon; returns where they are listed. */
-  shape(tex, tile, many, poly) {
-    const { L } = this, whole = area(poly) > many * many - 1e-3, key = [tex.name, tex.size, tile.toFixed(4), many, tex.colors.length, whole ? 'all' : poly.map(p => p.map(v => v.toFixed(2))).join()].join('|'); if (this.shapes.has(key)) return this.shapes.get(key);
+  /** Strokes of some tiles inside a polygon, from the middle of them; returns where they are listed. far: only the two simpler versions. */
+  shape(tex, tile, many, poly, far = false) {
+    const { L } = this, mid = many / 2, whole = area(poly) > many * many - 1e-3, key = [tex.name, tex.size, tile.toFixed(4), many, tex.colors.length, far, whole ? 'all' : poly.map(p => p.map(v => v.toFixed(2))).join()].join('|'); if (this.shapes.has(key)) return this.shapes.get(key);
     const at = L.hP.length + 1; this.shapes.set(key, at);
     const lo = [0, 1].map(k => Math.min(...poly.map(p => p[k]))), hi = [0, 1].map(k => Math.max(...poly.map(p => p[k]))), box = area(poly) > (hi[0] - lo[0]) * (hi[1] - lo[1]) - 2e-3;
     const turn = Math.sign(poly.reduce((s, [x, y], i) => { const [u, v] = poly[(i + 1) % poly.length]; return s + x * v - u * y; }, 0)), sides = poly.map((p, i) => { const q = poly[(i + 1) % poly.length], nx = -(q[1] - p[1]) * turn, ny = (q[0] - p[0]) * turn; return [nx, ny, -(nx * p[0] + ny * p[1])]; }).filter(s => Math.hypot(s[0], s[1]) > 1e-6);
     for (const levels of tex.levels) {
       let last = null;
       for (let l = 0; l < 3; l++) {
-        const rects = levels[this.full && l < 2 ? 2 : l], from = L.rP.length + 1; if (last && last.rects === rects) { L.hP.push(last.from); L.hU.push(last.u); L.hV.push(last.v); continue; }
+        const rects = levels[this.full && l < 2 ? 2 : far && !l ? 1 : l], from = L.rP.length + 1; if (last && last.rects === rects) { L.hP.push(last.from); L.hU.push(last.u); L.hV.push(last.v); continue; }
         const list = [[], []], stroke = (dir, p0, p1, q0, q1, c) => { // dir 0: along u
           if (!box) for (const [nx, ny, k] of sides) for (const q of [q0, q1]) { const g = dir ? ny : nx, h = (dir ? nx : ny) * q + k; if (Math.abs(g) < 1e-9) { if (h < -1e-6) return; continue; } const z = -h / g; if (g > 0) p0 = Math.max(p0, z); else p1 = Math.min(p1, z); }
           if (p1 - p0 > (q1 - q0) * 0.3) list[dir].push([p0, p1, (q0 + q1) / 2, q1 - q0, c]);
         };
-        const joined = new Map(); for (let j = 0; j < many; j++) for (let i = 0; i < many; i++) for (const [x0, y0, x1, y1, c] of rects) { const k = [y0 + j, y1 + j, c].join(), o = joined.get(k); if (o && x0 === 0 && o.at(-1)[1] === i) o.at(-1)[1] = x1 + i; else if (o) o.push([x0 + i, x1 + i]); else joined.set(k, [[x0 + i, x1 + i]]); }
-        for (const [k, spans] of joined) { const [y0, y1, c] = k.split(',').map(Number); for (const [x0, x1] of spans) {
-          const a = Math.max(x0, lo[0]), b = Math.min(x1, hi[0]), e = Math.max(y0, lo[1]), f = Math.min(y1, hi[1]); if (b - a < 4e-3 || f - e < 4e-3) continue; const dir = b - a >= f - e ? 0 : 1, [p0, p1, q0, q1] = dir ? [e, f, a, b] : [a, b, e, f];
+        // the same line in tiles next to each other is one line
+        const joined = new Map(), join = (dir, side, from, to, c) => { const k = [dir, ...side, c].join(), o = joined.get(k); if (!o) joined.set(k, [[from, to]]); else if (Math.abs(o.at(-1)[1] - from) < 1e-6) o.at(-1)[1] = to; else o.push([from, to]); };
+        for (const [x0, y0, x1, y1, c] of rects) { const tall = x1 - x0 < y1 - y0; for (let a = 0; a < many; a++) for (let b = 0; b < many; b++) if (tall) join(1, [x0 + a, x1 + a], y0 + b, y1 + b, c); else join(0, [y0 + a, y1 + a], x0 + b, x1 + b, c); }
+        for (const [k, spans] of joined) { const [dir_, s0, s1, c] = k.split(',').map(Number); for (const [r0, r1] of spans) {
+          const [x0, y0, x1, y1] = dir_ ? [s0, r0, s1, r1] : [r0, s0, r1, s1], a = Math.max(x0, lo[0]), b = Math.min(x1, hi[0]), e = Math.max(y0, lo[1]), f = Math.min(y1, hi[1]); if (b - a < 4e-3 || f - e < 4e-3) continue; const dir = b - a >= f - e ? 0 : 1, [p0, p1, q0, q1] = dir ? [e, f, a, b] : [a, b, e, f];
           const strips = box ? 1 : Math.max(1, Math.ceil((q1 - q0) * 16)); for (let s = 0; s < strips; s++) stroke(dir, p0, p1, q0 + (q1 - q0) * s / strips, q0 + (q1 - q0) * (s + 1) / strips, c);
         } }
         // strokes of the same color and thickness go together, so that the pen is changed once. Their round ends stay inside
         const runs = list.map(d => { let n = 0, was = null; for (const [p0, p1, q, w, c] of d.map(s => { s[3] = R4(s[3]); return s; }).sort((a, b) => a[4] - b[4] || a[3] - b[3])) {
-          const k = c + '_' + w; if (k !== was) { was = k; n++; L.rP.push(L.kA.length + 1); L.rN.push(0); L.rW.push(R4(w * tile)); L.rC.push(c); } L.rN[L.rN.length - 1]++; const e = Math.min(w, p1 - p0) * 0.45; L.kA.push(R4((p0 + e) * tile)); L.kB.push(R4((p1 - e) * tile)); L.kQ.push(R4(q * tile)); } return n; });
+          const k = c + '_' + w; if (k !== was) { was = k; n++; L.rP.push(L.kA.length + 1); L.rN.push(0); L.rW.push(R4(w * tile)); L.rC.push(c); L.rM.push(tex.least[c]); } L.rN[L.rN.length - 1]++; const e = Math.min(w, p1 - p0) * 0.45; L.kA.push(R4((p0 + e - mid) * tile)); L.kB.push(R4((p1 - e - mid) * tile)); L.kQ.push(R4((q - mid) * tile)); } return n; });
         last = { rects, from, u: runs[0], v: runs[1] }; L.hP.push(from); L.hU.push(last.u); L.hV.push(last.v);
       }
     }
