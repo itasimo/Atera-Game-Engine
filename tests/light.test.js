@@ -36,3 +36,43 @@ test('LOD: simplified meshes keep their size, far objects draw fewer faces', asy
   const [a, b] = [await faces(0), await faces(1)]; assert.ok(b < a * 0.6, `${b} vs ${a}`); assert.ok(b > 15);
 });
 test('the house example compiles and runs', async () => { const { data, stats } = exportSb3(houseGame()); console.log(stats, data.length); const vm = await loadVM(data); vm.greenFlag(); for (let i = 0; i < 5; i++) vm.runtime._step(); assert.ok(+read(vm, 'drawn') > 30); assert.equal(vm.runtime.threads.length, 1); });
+
+// ---- lamps that move
+const list = (vm, n) => Object.values(vm.runtime.targets.find(t => !t.isStage).variables).find(v => v.name === n).value.map(Number);
+const lampRoom = (script, light = {}, extra = {}, more = box) => { const g = room(...more, cube('Lamp', [-3, 2, 0], [1, 1, 1], { mesh: 'empty', mobility: 'movable', scripts: script ? [{ asset: 'L.as', props: {} }] : [], light: { type: 'point', color: '#ffffff', intensity: 1, range: 6, ...light }, ...extra })); g.assets.scripts['L.as'] = script; g.settings.camera = { x: 0, y: 2, z: -4, yaw: 0, pitch: -20, fov: 75, far: 60 }; return g; };
+/** Light on the floor, as { x, z, rgb } of every lit piece that looks up. */
+const floorLight = vm => { const [d, x, y, z, ny] = ['dyn', 'fcx', 'fcy', 'fcz', 'fny'].map(n => list(vm, n)); return x.map((_, i) => ({ x: x[i], z: z[i], rgb: [d[i] >> 16, d[i] >> 8 & 255, d[i] & 255], ok: ny[i] > 0.9 && Math.abs(y[i]) < 0.1 })).filter(f => f.ok); };
+const run = async (g, frames = 4) => { const r = exportSb3(g), vm = await loadVM(r.data); vm.greenFlag(); for (let i = 0; i < frames; i++) vm.runtime._step(); return { vm, ...r }; };
+const sum = f => f.rgb[0] + f.rgb[1] + f.rgb[2], brightest = t => t.reduce((a, b) => sum(b) > sum(a) ? b : a);
+
+test('moving lamp: its light follows it', async () => {
+  const still = await run(lampRoom('')); assert.ok(brightest(floorLight(still.vm)).x < 0); assert.ok(sum(brightest(floorLight(still.vm))) > 60);
+  const moved = await run(lampRoom('on update { self.x = 3 }')); assert.ok(brightest(floorLight(moved.vm)).x > 0);
+});
+test('moving lamp: a static lamp that a script moves becomes a moving one, without warnings', async () => {
+  const { vm, stats } = await run(lampRoom('on update { self.x = 3 }', {}, { mobility: 'static' })); assert.deepEqual(stats.lamps, ['Lamp']); assert.deepEqual(stats.warnings, []); assert.ok(brightest(floorLight(vm)).x > 0);
+});
+test('moving lamp: can be switched off, dimmed and recolored', async () => {
+  const total = async s => floorLight((await run(lampRoom(s))).vm).reduce((a, f) => a + sum(f), 0), full = await total('');
+  assert.equal(await total('on update { self.hide() }'), 0); assert.equal(await total('on update { self.intensity = 0 }'), 0);
+  const half = await total('on update { self.intensity = 0.5 }'); assert.ok(half > full * 0.3 && half < full * 0.7, `${half} of ${full}`);
+  const red = brightest(floorLight((await run(lampRoom('on update { self.color = #ff0000 }'))).vm)).rgb; assert.ok(red[0] > 20 && red[1] === 0 && red[2] === 0, red.join());
+});
+test('moving lamp: walls stop it and spotlights keep to their cone', async () => {
+  const wall = [...box, cube('Middle', [0, 2, 0], [0.3, 6, 12])], t = floorLight((await run(lampRoom('', { range: 12, intensity: 2 }, {}, wall))).vm);
+  assert.ok(Math.max(...t.filter(f => f.x < -0.5).map(sum)) > 60); assert.equal(Math.max(0, ...t.filter(f => f.x > 1).map(sum)), 0);
+  const s = floorLight((await run(lampRoom('', { type: 'spot', angle: 50, range: 8, intensity: 2 }, { rx: -90 }))).vm); assert.ok(sum(brightest(s)) > 30); assert.ok(s.filter(f => f.x > 1).every(f => sum(f) === 0));
+});
+test('moving lamp: several strong lamps never overflow a color channel', async () => {
+  const g = lampRoom('', { intensity: 9 }); for (const [i, c] of ['#ff0000', '#00ff00', '#ffffff'].entries()) g.objects.push({ ...structuredClone(g.objects.at(-1)), id: 'X' + i, name: 'X' + i, x: i - 1, light: { type: 'point', color: c, intensity: 9, range: 9 } });
+  const { vm } = await run(g), ramp = list(vm, 'ramp'), shade = list(vm, 'shade'), dyn = list(vm, 'dyn'); let lit = 0;
+  for (let f = 0; f < dyn.length; f++) if (dyn[f]) { lit++; const a = ramp[Math.floor(shade[f]) - 1], b = a + dyn[f]; for (const s of [65536, 256, 1]) assert.ok(Math.floor(b / s) % 256 >= Math.floor(a / s) % 256 && b < 16777216, `face ${f}`); }
+  assert.ok(lit > 10);
+});
+test('stamps: a far object is one stamp, a near one is drawn in full', async () => {
+  const far = async (z, stamps) => { const g = room(...[-6, 0, 6].map(x => cube('S' + x, [x, 1, z], [2, 2, 2], { mesh: 'sphere' }))); g.settings.render = { stamps, lod: 1 }; g.settings.camera = { x: 0, y: 2, z: -20, yaw: 0, pitch: 0, fov: 75, far: 90 }; const { vm, stats } = await run(g); return [+read(vm, 'drawn'), stats.stamps]; };
+  const [a] = await far(55, false), [b, n] = await far(55, true), [c] = await far(-10, true); assert.ok(n >= 1); assert.ok(b <= a / 2, `${b} vs ${a}`); assert.ok(c > b * 2, `${c} near`);
+});
+test('moving lamp: very fine detail still fits in a Scratch list', () => {
+  const g = houseGame(); g.settings.bake = { ...g.settings.bake, moving: 1 }; assert.ok(exportSb3(g).data.length > 0); // throws when a list is too long
+});

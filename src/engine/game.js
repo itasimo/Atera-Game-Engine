@@ -10,6 +10,8 @@ import runtime from './runtime.js';
 
 export { CompileError };
 const pen = (op, i) => B.stack('pen_' + op, i);
+const HUGE = B.reporter('operator_divide', { NUM1: 1, NUM2: 0 }, {}); // infinite size: no stage fencing
+const LATE = ['ramp', 'sky', 'lStep', 'lGain', 'lMax']; // filled once every color used by scripts is known
 const at = (l, i) => B.item(l, i);
 const KEYS = { left: 'left arrow', right: 'right arrow', up: 'up arrow', down: 'down arrow', arrowleft: 'left arrow', arrowright: 'right arrow', arrowup: 'up arrow', arrowdown: 'down arrow' };
 
@@ -55,10 +57,11 @@ function makeApi(scene, baker, S) {
     const v = cx.expr(n);
     if (typeof v !== 'string' || !/^#[0-9a-f]{6}$/i.test(v)) cx.fail('Colors must be written directly, like #ff8800 (or come from a prop): the engine prepares their shades in advance', n);
     move(cx, o);
+    if (typeof o === 'number' && scene.objects[o - 1]?.light) return cx.emit(B.setItem('oLC', o, baker.lampColor(v)));
     cx.emit(B.setItem('oMat', o, baker.material(v) + baker.mid));
   };
   const intrinsics = {
-    $at: { fn: (cx, a) => { const L = cx.listOf(a[0]); return at(L.list, cx.expr(a[1])); } },
+    $at: { fn: (cx, a) => { const L = cx.listOf(a[0]); if (!L) cx.fail('Not a list: ' + a[0].name, a[0]); return at(L.list, cx.expr(a[1])); } },
     $put: { fn: (cx, a) => { const L = cx.listOf(a[0]); const [i, v] = cx.many([a[1], a[2]]); cx.emit(B.setItem(L.list, i, v)); } },
     $sin: trig('sin'), $cos: trig('cos'), $tan: trig('tan'),
     $atan2: { fn: (cx, a) => cx.atan2(a) },
@@ -67,6 +70,10 @@ function makeApi(scene, baker, S) {
     $size: { fn: (cx, a) => { cx.emit(pen('setPenSizeTo', { SIZE: cx.expr(a[0]) })); } },
     // the "set pen color to" block fed with a reporter: takes a decimal RGB number
     $color: { fn: (cx, a) => { cx.emit(pen('setPenColorToColor', { COLOR: cx.expr(a[0]) })); } },
+    $costume: { fn: (cx, a) => { cx.emit(B.stack('looks_switchcostumeto', { COSTUME: cx.expr(a[0]) })); } },
+    $scale: { fn: (cx, a) => { cx.emit(B.stack('looks_setsizeto', { SIZE: a[0].type === 'BinaryExpression' && a[0].right.value === 0 ? HUGE : cx.expr(a[0]) })); } },
+    $ghost: { fn: (cx, a) => { cx.emit(B.stack('looks_seteffectto', { VALUE: cx.expr(a[0]) }, { EFFECT: 'GHOST' })); } },
+    $stamp: { fn: cx => { cx.emit(pen('stamp')); } },
     $len: { fn: (cx, a) => B.strlen(cx.expr(a[0])) },
     $letter: { type: 'str', fn: (cx, a) => { const [s, i] = cx.many(a); return B.letter(s, i); } },
     $indexOf: { fn: (cx, a) => B.listIndex(cx.listOf(a[0]).list, cx.expr(a[1])) }
@@ -122,6 +129,7 @@ function makeApi(scene, baker, S) {
         rx: prop('oRX', { moves: 1 }), ry: prop('oRY', { moves: 1 }), rz: prop('oRZ', { moves: 1 }), yaw: prop('oRY', { moves: 1 }), pitch: prop('oRX', { moves: 1 }), roll: prop('oRZ', { moves: 1 }),
         sx: prop('oSX', { moves: 1 }), sy: prop('oSY', { moves: 1 }), sz: prop('oSZ', { moves: 1 }),
         scale: { type: 'num', list: 'oSX', set(cx, o, v) { move(cx, o); if (!B.isLit(v) && v.op !== 'var') v = cx.spill(v); for (const l of ['oSX', 'oSY', 'oSZ']) cx.emit(B.setItem(l, o, v)); } },
+        intensity: prop('oPow', { moves: 1 }),
         visible: prop('oVis', { type: 'bool', moves: 1 }), grounded: prop('oGround', { type: 'bool', readonly: true }),
         color: { type: 'str', list: 'oMat', setNode: (cx, o, n) => setColor(cx, o, n) }
       },
@@ -187,7 +195,7 @@ function compileOnce(scene, promoted, hide) {
   cx.api = { values: {}, calls: api.runtime.calls, props: {}, methods: {} };
   for (const k in baker.consts) cx.globalConst(k, baker.consts[k]);
   for (const k in baker.lists) cx.globalList(k, baker.lists[k]);
-  cx.globalList('ramp', []); cx.globalList('sky', []);
+  for (const k of LATE) cx.globalList(k, []);
   const font = buildFont();
   cx.globalList('glyphs', font.glyphs, 'str'); cx.globalList('glyphAt', font.at); cx.globalList('strokeX', font.x); cx.globalList('strokeY', font.y);
   const cam = baker.set.camera;
@@ -252,7 +260,7 @@ function compileOnce(scene, promoted, hide) {
     ])
   ];
   Object.assign(baker.finish());
-  for (const k of ['ramp', 'sky']) cx.lists.set(k, baker.lists[k]);
+  for (const k of LATE) cx.lists.set(k, baker.lists[k]);
   return { cx, baker, main, S };
 }
 
@@ -273,12 +281,12 @@ export function buildGame(scene, { quick = false } = {}) {
   const backdrop = svgAsset('sky', `<svg version="1.1" width="480" height="360" viewBox="0 0 480 360" xmlns="http://www.w3.org/2000/svg"><rect width="480" height="360" fill="${sky.horizon}"/></svg>`, 240, 180);
   const blank = svgAsset('blank', '<svg version="1.1" width="0" height="0" viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"></svg>');
   const sounds = Object.entries(scene.assets?.sounds || {}).map(([name, s]) => ({ name, data: Uint8Array.from(atob(s.data), c => c.charCodeAt(0)), format: s.format, rate: s.rate, samples: s.samples }));
-  const p = buildProject({ vars: cx.vars, lists: cx.lists, procs: cx.procs, scripts: [{ op: 'event_whenflagclicked', body: main }] }, { costumes: [blank], sounds, backdrop },
+  const p = buildProject({ vars: cx.vars, lists: cx.lists, procs: cx.procs, scripts: [{ op: 'event_whenflagclicked', body: main }] }, { costumes: [blank, ...baker.costumes], sounds, backdrop },
     { spriteName: 'Game', comment: `${scene.name || 'Game'}\n\nMade with Atera Game Engine.\nThe blocks on the right are generated: edit the game in Atera and export it again.` });
   p.stats = { blocks: p.blockCount, faces: baker.nearFaces, lodFaces: baker.consts.NF - baker.nearFaces, vertices: baker.consts.NV, objects: scene.objects.length, materials: baker.mats.size, promoted: [...promoted].map(i => scene.objects[i - 1].name), hidden: baker.pvs ? 1 - baker.pvs.drawn : 0 };
   p.pvs = baker.pvs; p.records = baker.records;
   p.baked = baker.view;
-  p.stats.warnings = [...promoted].map(i => scene.objects[i - 1]).filter(o => o.light).map(o => `${o.name} is moved by a script, but its light stays where it was baked`);
+  p.stats.warnings = []; p.stats.stamps = baker.costumes.length; p.stats.lamps = baker.lamps.map(i => scene.objects[i].name);
   return p;
 }
 export const exportSb3 = (scene, opt) => { const p = buildGame(scene, opt); return { data: packSb3(p), stats: p.stats, baked: p.baked }; };

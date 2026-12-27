@@ -58,6 +58,16 @@ x is right, y is up, z is forward. Angles are in degrees; `yaw` turns clockwise,
 - **Static** objects cost far less than **Movable** ones. An object that a script moves, hides or recolors is made movable automatically.
 - Visible faces are the budget. Watch the frame meter while playing: Scratch needs each frame under 33 ms, and slower computers need headroom.
 - Light and shadows on static objects are calculated during export. Lamps cost nothing by themselves; the extra faces that show their edges do. Set how many under *World Settings > Baked light*.
+- A lamp whose Mobility is *Movable*, or that a script moves or changes, is worked out during the game instead. Besides `pos`, `rot`, `visible`, `hide()` and `show()` it has `intensity` (0 is off) and `color` (written directly, like `#ff8800`):
+
+  ```
+  on update {
+    self.x = sin(time * 90) * 4
+    self.intensity = 1 + sin(time * 600) * 0.2
+  }
+  ```
+
+  Its range, cone and shadows setting are fixed at export. It costs time only in frames where some movable lamp changes, in proportion to the faces it reaches: keep the range small. *World Settings > Baked light > Moving light detail* sets how finely faces are cut near it. It changes the brightness of movable objects, not their color, and walls do not shade them from it.
 - Objects that look small on screen switch to simpler meshes automatically, and static objects larger than 10 units are culled in blocks.
 - Static objects behind walls are skipped. Only static objects hide things, and movable objects are never hidden this way, so keep walls static. Build rooms from several objects: an object is skipped only when no part of it is in view.
 - Large floors: draw order **Background**. They are then always drawn before everything else, so they never sort in front of objects standing on them.

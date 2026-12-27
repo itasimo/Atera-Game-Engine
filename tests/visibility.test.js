@@ -45,6 +45,6 @@ test('visibility: a wall in the way means fewer faces', async () => {
   const from = () => { const g = houseGame(); Object.assign(g.objects[0], { x: 10, z: 8, ry: -129 }); return g; };
   const off = await frame(from(), false), on = await frame(from(), true); console.log({ off, on }); assert.ok(on < off * 0.85); assert.ok(on > 15);
 });
-test('visibility: only the rooms in view are drawn', async () => { const off = await frame(rooms(), false), on = await frame(rooms(), true); console.log({ off, on }); assert.ok(on < off * 0.7); assert.ok(on > 15); });
+test('visibility: only the rooms in view are drawn', async () => { const g = () => { const r = rooms(); r.settings.render = { ...r.settings.render, stamps: false }; return r; }, off = await frame(g(), false), on = await frame(g(), true); console.log({ off, on }); assert.ok(on < off * 0.7); assert.ok(on > 15); });
 test('visibility: nothing in view is skipped between rooms', () => { const r = check(rooms(3), [[0.4, 17.6], [0.8, 2.6], [0.4, 17.6]]); console.log(r); assert.ok(r.total > 5000); assert.ok(r.missed / r.total < 0.0005); });
 test('visibility: open scenes still work', async () => { const vm = await loadVM(exportSb3(coinGame()).data); vm.greenFlag(); for (let i = 0; i < 4; i++) vm.runtime._step(); assert.ok(+read(vm, 'drawn') > 30); });

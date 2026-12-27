@@ -126,6 +126,25 @@ on update {
   self.yaw += speed * dt
 }
 `;
+const PATROL = `prop side = 4
+prop front = 1.5
+prop speed = 40
+
+var x = 0
+var z = 0
+
+on start {
+  x = self.x
+  z = self.z
+}
+
+// Walks in an oval around the place where it was put, and flickers a little
+on update {
+  self.x = x + sin(time * speed) * side
+  self.z = z + cos(time * speed) * front
+  self.intensity = 1.2 + sin(time * 500) * 0.1
+}
+`;
 /** A house at dusk: a lamp in each room and a spotlight over the door. */
 export function houseGame() {
   n = 0; const S = { solid: true }, W = '#e6d8c0', lamp = (name, pos, light, extra = {}) => obj(name, 'empty', pos, [1, 1, 1], '#ffffff', { light: { type: 'point', color: '#ffd9a0', intensity: 1, range: 8, angle: 60, shadows: true, ...light }, ...extra });
@@ -146,11 +165,12 @@ export function houseGame() {
       obj('Bed', 'cube', [3.2, 0.3, 4.7], [2.6, 0.6, 1.8], '#5d6fc4', S),
       obj('Bulb', 'lowsphere', [0.5, 2.55, -1], [0.35, 0.35, 0.35], '#fff2c0', { glow: true }), lamp('Lamp', [0.5, 2.5, -1], { range: 9 }),
       lamp('Bedroom lamp', [2, 2.4, 4], { color: '#8fb4ff', intensity: 0.8, range: 6 }),
+      lamp('Moving lantern', [0, 1.4, -7.5], { color: '#ff7a3a', intensity: 1.2, range: 7 }, { mobility: 'movable', scripts: [{ asset: 'Patrol.as', props: {} }] }),
       lamp('Door spotlight', [0, 2.9, -4.4], { type: 'spot', color: '#ffe2b0', intensity: 1.3, range: 11, angle: 75 }, { rx: -55, ry: 180 }),
       obj('Trunk', 'cylinder', [-9, 1, -6], [0.7, 2, 0.7], '#5e4128', S), obj('Leaves', 'sphere', [-9, 3.2, -6], [4, 3.4, 4], '#39733f'),
       obj('Trunk 2', 'cylinder', [10, 1, -3], [0.7, 2, 0.7], '#5e4128', S), obj('Leaves 2', 'sphere', [10, 3.2, -3], [4.4, 3.6, 4.4], '#39733f')
     ],
-    assets: { meshes: {}, sounds: {}, scripts: { 'Walker.as': WALKER, 'Spin.as': SPIN } }
+    assets: { meshes: {}, sounds: {}, scripts: { 'Walker.as': WALKER, 'Spin.as': SPIN, 'Patrol.as': PATROL } }
   };
 }
 export function blankGame() {

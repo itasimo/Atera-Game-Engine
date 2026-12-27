@@ -6,15 +6,17 @@
 //
 // Pipeline, per frame:
 //   1. bounding-sphere frustum culling per object
-//   2. back-face culling with precomputed planes in object space
-//   3. visible faces go straight into logarithmic depth buckets (linked lists) - no comparison sort at all
+//   2. back-face culling with precomputed planes in object space (once per group of coplanar faces)
+//   3. visible faces go straight into logarithmic depth buckets (linked lists, depth read from a table) - no sorting
 //   4. buckets are walked far → near and filled with concentric pen rings
 export default String.raw`
 let F = 0, near = 0;
 let m1 = 0, m3 = 0, m4 = 0, m5 = 0, m6 = 0, m7 = 0, m8 = 0, m9 = 0;
 let a1 = 0, a2 = 0, a3 = 0, a4 = 0, a5 = 0, a6 = 0, a7 = 0, a8 = 0, a9 = 0, b1 = 0, b2 = 0, b3 = 0;
-let ex = 0, ey = 0, ez = 0, lx = 0, ly = 0, lz = 0, mat = 0, lo = 0, glo = 0;
+let ex = 0, ey = 0, ez = 0, lx = 0, ly = 0, lz = 0, mat = 0, lo = 0, ls = 1, glo = 0;
+let w1 = 0, w2 = 0, w3 = 0;
 let nv = 0, nf = 0, b = 0, drawn = 0;
+let lampKey = '';
 let polyX = [], polyY = [], polyZ = [], polyU = [], polyV = [], polyW = [];
 let near_ids = [];
 
@@ -24,8 +26,10 @@ function reset() {
     $put(oRX, i, $at(iRX, i)); $put(oRY, i, $at(iRY, i)); $put(oRZ, i, $at(iRZ, i));
     $put(oSX, i, $at(iSX, i)); $put(oSY, i, $at(iSY, i)); $put(oSZ, i, $at(iSZ, i));
     $put(oVis, i, $at(iVis, i)); $put(oMat, i, 0); $put(oGround, i, 0);
+    if (DYN) { $put(oPow, i, $at(iPow, i)); $put(oLC, i, $at(iLC, i)); }
   }
   for (let i = 1; i <= NBUCKETS; i++) $put(bucket, i, 0);
+  lampKey = 'new';
 }
 
 // ------------------------------------------------------------------ polygon filling
@@ -50,7 +54,7 @@ function fillTri(x1, y1, x2, y2, x3, y3) {
     const k = 0.5 - 0.5 * r / Math.sqrt(t);
     t = k;
     $size(2 * r); $goto(ix, iy); $down();
-    $repeat(Math.log(1.05 / r) / Math.log(k) - 0.55, () => {
+    $until(r * t < 1.1, () => {
       $size(2 * r * t + 1);
       const px = x1 + t * dx1, py = y1 + t * dy1;
       $goto(px, py);
@@ -90,36 +94,39 @@ function fillQuad(x1, y1, x2, y2, x3, y3, x4, y4) {
     const c1 = ux4 * uy1 - uy4 * ux1, c2 = ux1 * uy2 - uy1 * ux2, c3 = ux2 * uy3 - uy2 * ux3, c4 = ux3 * uy4 - uy3 * ux4;
     let ok = 0;
     if (c1 > 0.05) if (c2 > 0.05) if (c3 > 0.05) if (c4 > 0.05) {
-      // cotangent of the half angle at each corner: how fast the two edges shorten while insetting
-      const q1 = (1 - ux4 * ux1 - uy4 * uy1) / c1, q2 = (1 - ux1 * ux2 - uy1 * uy2) / c2;
-      const q3 = (1 - ux2 * ux3 - uy2 * uy3) / c3, q4 = (1 - ux3 * ux4 - uy3 * uy4) / c4;
+      // how the corners move when the outline is inset by 1; along an edge that is the cotangent of the half angle
+      const vx1 = (ux1 - ux4) / c1, vy1 = (uy1 - uy4) / c1, vx2 = (ux2 - ux1) / c2, vy2 = (uy2 - uy1) / c2;
+      const vx3 = (ux3 - ux2) / c3, vy3 = (uy3 - uy2) / c3, vx4 = (ux4 - ux3) / c4, vy4 = (uy4 - uy3) / c4;
+      const q1 = vx1 * ux1 + vy1 * uy1, q2 = vx2 * ux2 + vy2 * uy2, q3 = vx3 * ux3 + vy3 * uy3, q4 = vx4 * ux4 + vy4 * uy4;
       if (L1 > d * (q1 + q2)) if (L2 > d * (q2 + q3)) if (L3 > d * (q3 + q4)) if (L4 > d * (q4 + q1)) {
         ok = 1;
-        let q = q1;
-        if (q2 > q) q = q2;
-        if (q3 > q) q = q3;
-        if (q4 > q) q = q4;
-        const k = 0.5 - 0.5 / Math.sqrt(1 + q * q);
-        const vx1 = (ux1 - ux4) / c1, vy1 = (uy1 - uy4) / c1, vx2 = (ux2 - ux1) / c2, vy2 = (uy2 - uy1) / c2;
-        const vx3 = (ux3 - ux2) / c3, vy3 = (uy3 - uy2) / c3, vx4 = (ux4 - ux3) / c4, vy4 = (uy4 - uy3) / c4;
+        if (d > 1.45) {
+          let q = q1;
+          if (q2 > q) q = q2;
+          if (q3 > q) q = q3;
+          if (q4 > q) q = q4;
+          const k = 0.5 - 0.5 / Math.sqrt(1 + q * q);
+          $until(d < 1.45, () => {
+            $size(2 * d + 1);
+            const px = x1 + d * vx1, py = y1 + d * vy1;
+            $goto(px, py); $down();
+            $goto(x2 + d * vx2, y2 + d * vy2);
+            $goto(x3 + d * vx3, y3 + d * vy3);
+            $goto(x4 + d * vx4, y4 + d * vy4);
+            $goto(px, py);
+            d *= k;
+          });
+          if (d < 1) d = 1;
+        }
+        // last ring: 0.9 px over the border, and as wide as what is left inside
         $size(2 * d + 1);
-        $goto(x1 + d * vx1, y1 + d * vy1); $down();
-        $repeat(Math.log(1.05 / d) / Math.log(k) + 0.45, () => {
-          $size(2 * d + 1);
-          const px = x1 + d * vx1, py = y1 + d * vy1;
-          $goto(px, py);
-          $goto(x2 + d * vx2, y2 + d * vy2);
-          $goto(x3 + d * vx3, y3 + d * vy3);
-          $goto(x4 + d * vx4, y4 + d * vy4);
-          $goto(px, py);
-          d *= k;
-        });
-        $size(3);
-        $goto(x1 + 0.6 * vx1, y1 + 0.6 * vy1);
-        $goto(x2 + 0.6 * vx2, y2 + 0.6 * vy2);
-        $goto(x3 + 0.6 * vx3, y3 + 0.6 * vy3);
-        $goto(x4 + 0.6 * vx4, y4 + 0.6 * vy4);
-        $goto(x1 + 0.6 * vx1, y1 + 0.6 * vy1);
+        d -= 0.4;
+        const px = x1 + d * vx1, py = y1 + d * vy1;
+        $goto(px, py); $down();
+        $goto(x2 + d * vx2, y2 + d * vy2);
+        $goto(x3 + d * vx3, y3 + d * vy3);
+        $goto(x4 + d * vx4, y4 + d * vy4);
+        $goto(px, py);
         $up();
       }
     }
@@ -178,15 +185,14 @@ function clipFace(f) {
         $put(sx, nv + i, $at(polyU, i) / $at(polyW, i));
         $put(sy, nv + i, $at(polyV, i) / $at(polyW, i));
       }
-      b = lo + BUCKET_A - BUCKET_B * Math.log(z / n);
-      if (b > lo + NB) b = lo + NB;
-      if (b < lo + 1) b = lo + 1;
+      b = lo + ls * $at(depth, z / n * DEPTH1 + 1);
       let i = 2;
       while (i < n) {
         nf += 1;
         $put(fa, nf, nv + 1); $put(fb, nf, nv + i); $put(fc, nf, nv + i + 1);
         if (i + 1 < n) $put(fd, nf, nv + i + 2); else $put(fd, nf, 0);
         $put(shade, nf, $at(shade, f));
+        if (DYN) $put(dyn, nf, $at(dyn, f));
         $put(next, nf, $at(bucket, b)); $put(bucket, b, nf);
         i += 2;
       }
@@ -216,12 +222,12 @@ function light(f, moving) {
 }
 function insertTri(f, va, vb, vc) {
   "inline";
-  b = lo + BUCKET_A3 - BUCKET_B * Math.log($at(cz, va) + $at(cz, vb) + $at(cz, vc));
+  b = lo + ls * $at(depth, ($at(cz, va) + $at(cz, vb) + $at(cz, vc)) * DEPTH3);
   $put(next, f, $at(bucket, b)); $put(bucket, b, f);
 }
 function insertQuad(f, va, vb, vc, vd) {
   "inline";
-  b = lo + BUCKET_A4 - BUCKET_B * Math.log($at(cz, va) + $at(cz, vb) + $at(cz, vc) + $at(cz, vd));
+  b = lo + ls * $at(depth, ($at(cz, va) + $at(cz, vb) + $at(cz, vc) + $at(cz, vd)) * DEPTH4);
   $put(next, f, $at(bucket, b)); $put(bucket, b, f);
 }
 /** Light the face and drop it into its depth bucket unless it is completely off screen. */
@@ -233,11 +239,11 @@ function submitChecked(f, va, vb, vc, vd, isQuad, moving) {
       if (isQuad) insertQuad(f, va, vb, vc, vd); else insertTri(f, va, vb, vc);
     }
 }
-function faces(first, count, isQuad, moving, edge) {
+function faces(first, count, isQuad, moving, edge, seen) {
   "inline";
   let f = first;
   $repeat(count, () => {
-    if ($at(fnx, f) * ex + $at(fny, f) * ey + $at(fnz, f) * ez > $at(fnd, f)) {
+    if (seen || $at(fnx, f) * ex + $at(fny, f) * ey + $at(fnz, f) * ez > $at(fnd, f)) {
       if (edge) {
         const va = $at(fa, f), vb = $at(fb, f), vc = $at(fc, f), vd = $at(fd, f);
         submitChecked(f, va, vb, vc, vd, isQuad, moving);
@@ -255,11 +261,11 @@ function safeCorner(v) {
   else if (Math.abs($at(sx, v)) > 900) near = 1;
   else if (Math.abs($at(sy, v)) > 900) near = 1;
 }
-function facesNear(first, count, isQuad, moving) {
+function facesNear(first, count, isQuad, moving, seen) {
   "inline";
   let f = first;
   $repeat(count, () => {
-    if ($at(fnx, f) * ex + $at(fny, f) * ey + $at(fnz, f) * ez > $at(fnd, f)) {
+    if (seen || $at(fnx, f) * ex + $at(fny, f) * ey + $at(fnz, f) * ez > $at(fnd, f)) {
       near = 0;
       const va = $at(fa, f), vb = $at(fb, f), vc = $at(fc, f), vd = $at(fd, f);
       safeCorner(va); safeCorner(vb); safeCorner(vc);
@@ -281,13 +287,26 @@ function transform(first, count, r1, r2, r3, r4, r5, r6, r7, r8, r9, tx, ty, tz)
     i += 1;
   });
 }
+/** Faces on the same plane: one test for all of them, and if they look away their corners are not even projected. */
+function groups(g, border, close) {
+  "inline";
+  let p = $at(oP0, g);
+  $repeat($at(oPN, g), () => {
+    const f0 = $at(pQ0, p);
+    if ($at(fnx, f0) * camX + $at(fny, f0) * camY + $at(fnz, f0) * camZ > $at(fnd, f0)) {
+      transform($at(pV0, p), $at(pVN, p), m1, 0, m3, m4, m5, m6, m7, m8, m9, w1, w2, w3);
+      if (close) facesNear(f0, $at(pQN, p), true, false, true); else faces(f0, $at(pQN, p), true, false, border, true);
+    }
+    p += 1;
+  });
+}
 function emitFaces(g, moving, zc, R, border) {
   "inline";
   // g: which version of the mesh to draw (far objects use simpler ones)
   if (zc - R > SAFE_NEAR) {
-    if (border) { faces($at(oT0, g), $at(oTN, g), false, moving, true); faces($at(oQ0, g), $at(oQN, g), true, moving, true); }
-    else { faces($at(oT0, g), $at(oTN, g), false, moving, false); faces($at(oQ0, g), $at(oQN, g), true, moving, false); }
-  } else { facesNear($at(oT0, g), $at(oTN, g), false, moving); facesNear($at(oQ0, g), $at(oQN, g), true, moving); }
+    if (border) { faces($at(oT0, g), $at(oTN, g), false, moving, true, false); faces($at(oQ0, g), $at(oQN, g), true, moving, true, false); if (GROUPS) if (!moving) groups(g, true, false); }
+    else { faces($at(oT0, g), $at(oTN, g), false, moving, false, false); faces($at(oQ0, g), $at(oQN, g), true, moving, false, false); if (GROUPS) if (!moving) groups(g, false, false); }
+  } else { facesNear($at(oT0, g), $at(oTN, g), false, moving, false); facesNear($at(oQ0, g), $at(oQN, g), true, moving, false); if (GROUPS) if (!moving) groups(g, true, true); }
 }
 
 /** Ease the light on a movable object towards what the baked light grid says about the place where it is. */
@@ -306,7 +325,97 @@ function probe(o) {
   $put(oPZ, o, $at(oPZ, o) + ($at(pZ, p) - $at(oPZ, o)) * k);
 }
 
+/**
+ * Lamps that move. Only the faces that the lamp can reach from where it is are visited, and only when some lamp changed.
+ * dyn holds the light added to each face as a packed color, to be summed to the baked one.
+ */
+function lamps() {
+  let key = 0;
+  for (let i = 1; i <= DYN; i++) {
+    const o = $at(dL, i);
+    if ($at(oVis, o)) key += i + $at(oX, o) * 1.37 + $at(oY, o) * 7.13 + $at(oZ, o) * 31.7 + $at(oRX, o) * 0.0191 + $at(oRY, o) * 0.0733 + $at(oPow, o) * 113.3 + $at(oLC, o) * 3.1;
+  }
+  if (key != lampKey) {
+    lampKey = key;
+    for (let i = 1; i <= hotF.length; i++) { $put(dyn, $at(hotF, i), 0); $put(room, $at(hotF, i), 1); }
+    for (let i = 1; i <= hotO.length; i++) $put(oHot, $at(hotO, i), 0);
+    hotF.length = 0; hotO.length = 0;
+    for (let i = 1; i <= DYN; i++) {
+      const o = $at(dL, i);
+      if ($at(oVis, o)) if ($at(oPow, o) > 0) {
+        const X = $at(oX, o), Y = $at(oY, o), Z = $at(oZ, o), r2 = $at(dR2, i), scale = $at(dFall, i), power = $at(oPow, o) * $at(dPow, i), color = $at(oLC, o), cone = $at(dCone, i);
+        const cp = $cos($at(oRX, o)), ax = $sin($at(oRY, o)) * cp, ay = $sin($at(oRX, o)), az = $cos($at(oRY, o)) * cp;
+        let ix = Math.floor((X - GX0) / GCELL), iy = Math.floor((Y - GY0) / GCELL), iz = Math.floor((Z - GZ0) / GCELL);
+        if (ix < 0) ix = 0; else if (ix > GX - 1) ix = GX - 1;
+        if (iy < 0) iy = 0; else if (iy > GY - 1) iy = GY - 1;
+        if (iz < 0) iz = 0; else if (iz > GZ - 1) iz = GZ - 1;
+        const cell = (iy * GZ + iz) * GX + ix + 1;
+        let e = $at(litOAt, cell);
+        $repeat($at(litON, cell), () => {
+          e += 1;
+          const q = $at(litO, e);
+          if ($at(oHot, q) == 0) { $put(oHot, q, $at(oFine, q)); hotO.push(q); }
+        });
+        e = $at(litAt, cell);
+        $repeat($at(litN, cell), () => {
+          e += 1;
+          const f = $at(litF, e); // face number, plus how much of the lamp it sees as decimals (list blocks ignore those)
+          const up = $at(fnx, f) * X + $at(fny, f) * Y + $at(fnz, f) * Z - $at(fnd, f);
+          if (up > 0) {
+            const dx = $at(fcx, f) - X, dy = $at(fcy, f) - Y, dz = $at(fcz, f) - Z, d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 < r2) {
+              let k = up * power * $at(fall, d2 * scale + 1) * (f % 1) * 1.111;
+              if (cone > -1.5) {
+                // how much of the piece the cone covers: a thin beam must not fall between the centres of two pieces
+                const along = dx * ax + dy * ay + dz * az;
+                const c = along > 0 ? (along * $at(dTan, i) - Math.sqrt(d2 - along * along + 0.0001)) / PIECE + 0.5 : 0;
+                if (c < 1) { if (c > 0) k *= c; else k = 0; }
+              }
+              const q = color + Math.floor(f);
+              k *= $at(lGain, q);
+              if (k > 0.5) {
+                const most = $at(lMax, q) * $at(room, f);
+                if (k > most) k = most;
+                k = Math.floor(k + 0.5 * (k < most));
+                if (k > 0) {
+                  if ($at(room, f) == 1) hotF.push(f);
+                  $put(dyn, f, $at(dyn, f) + k * $at(lStep, q));
+                  $put(room, f, $at(room, f) - k / $at(lMax, q) - 0.0001);
+                }
+              }
+            }
+          }
+        });
+      }
+    }
+  }
+}
+/** Brightness that moving lamps add to a movable object: into glo and the direction (lx, ly, lz), in world space. */
+function lampsOn(o) {
+  "inline";
+  for (let i = 1; i <= DYN; i++) {
+    const l = $at(dL, i);
+    if ($at(oVis, l)) if (l != o) {
+      const dx = $at(oX, l) - $at(oX, o), dy = $at(oY, l) - $at(oY, o), dz = $at(oZ, l) - $at(oZ, o), d2 = dx * dx + dy * dy + dz * dz + 0.01;
+      if (d2 < $at(dR2, i)) {
+        const v = $at(inv, d2 * $at(dFall, i) + 1) * $at(dPow, i);
+        let k = $at(oPow, l) * $at(fall, d2 * $at(dFall, i) + 1) / $at(inv, d2 * $at(dFall, i) + 1) * HALFL;
+        if ($at(dCone, i) > -1.5) {
+          const cp = $cos($at(oRX, l)), c = (-(dx * $sin($at(oRY, l)) * cp + dy * $sin($at(oRX, l)) + dz * $cos($at(oRY, l)) * cp) * v - $at(dCone, i)) * $at(dConeK, i);
+          if (c < 1) { if (c > 0) k *= c; else k = 0; }
+        }
+        glo += k; lx += dx * v * k; ly += dy * v * k; lz += dz * v * k;
+      }
+    }
+  }
+  // stay inside the shades of the material
+  if (glo > TOP - 0.5) glo = TOP - 0.5;
+  const len = Math.sqrt(lx * lx + ly * ly + lz * lz);
+  if (glo + len > TOP) { const k = (TOP - glo) / len; lx *= k; ly *= k; lz *= k; }
+}
+
 function render() {
+  if (DYN) lamps();
   // camera matrix, rows already multiplied by the focal length
   F = 240 / $tan(camFov / 2);
   const cp = $cos(camPitch), sp = $sin(camPitch), cy = $cos(camYaw), sy_ = $sin(camYaw);
@@ -314,7 +423,7 @@ function render() {
   m4 = -sy_ * sp * F; m5 = cp * F; m6 = -cy * sp * F;
   m7 = sy_ * cp; m8 = sp; m9 = cy * cp;
   const kx = Math.sqrt(F * F + 57600), ky = Math.sqrt(F * F + 32400);
-  const w1 = -(m1 * camX + m3 * camZ), w2 = -(m4 * camX + m5 * camY + m6 * camZ), w3 = -(m7 * camX + m8 * camY + m9 * camZ);
+  w1 = -(m1 * camX + m3 * camZ); w2 = -(m4 * camX + m5 * camY + m6 * camZ); w3 = -(m7 * camX + m8 * camY + m9 * camZ);
   nv = NV; nf = NF; drawn = 0;
 
   let count = NOBJ, from = 0, o = 0;
@@ -343,14 +452,19 @@ function render() {
           const yc = Math.abs(m4 * px + m5 * py + m6 * pz);
           if (yc - R * ky < 180 * zc) {
             const border = xc + R * kx > 240 * zc || yc + R * ky > 180 * zc;
-            lo = $at(oLayer, o);
+            lo = $at(oLayer, o); ls = $at(oLayerK, o);
             let g = o;
             if (LODS) if (zc > $at(oFar1, o)) { g = $at(oLod, o); if (zc > $at(oFar2, o)) g += 1; }
             if ($at(oDyn, o)) {
-              const cx1 = $cos($at(oRX, o)), sx1 = $sin($at(oRX, o)), cy1 = $cos($at(oRY, o)), sy1 = $sin($at(oRY, o)), cz1 = $cos($at(oRZ, o)), sz1 = $sin($at(oRZ, o));
-              const r1 = cy1 * cz1 - sy1 * sx1 * sz1, r2 = -cy1 * sz1 - sy1 * sx1 * cz1, r3 = sy1 * cx1;
-              const r4 = cx1 * sz1, r5 = cx1 * cz1, r6 = sx1;
-              const r7 = -sy1 * cz1 - cy1 * sx1 * sz1, r8 = sy1 * sz1 - cy1 * sx1 * cz1, r9 = cy1 * cx1;
+              const cy1 = $cos($at(oRY, o)), sy1 = $sin($at(oRY, o));
+              let r1 = cy1, r2 = 0, r3 = sy1, r4 = 0, r5 = 1, r6 = 0, r7 = -sy1, r8 = 0, r9 = cy1;
+              if (Math.abs($at(oRX, o)) + Math.abs($at(oRZ, o)) > 0) {
+                const cx1 = $cos($at(oRX, o)), sx1 = $sin($at(oRX, o)), cz1 = $cos($at(oRZ, o)), sz1 = $sin($at(oRZ, o));
+                const c1 = cy1 * sx1, c2 = sy1 * sx1;
+                r1 = cy1 * cz1 - c2 * sz1; r2 = -cy1 * sz1 - c2 * cz1; r3 = sy1 * cx1;
+                r4 = cx1 * sz1; r5 = cx1 * cz1; r6 = sx1;
+                r7 = -sy1 * cz1 - c1 * sz1; r8 = sy1 * sz1 - c1 * cz1; r9 = cy1 * cx1;
+              }
               const s1 = $at(oSX, o), s2 = $at(oSY, o), s3 = $at(oSZ, o);
               a1 = (m1 * r1 + m3 * r7) * s1; a2 = (m1 * r2 + m3 * r8) * s2; a3 = (m1 * r3 + m3 * r9) * s3;
               a4 = (m4 * r1 + m5 * r4 + m6 * r7) * s1; a5 = (m4 * r2 + m5 * r5 + m6 * r8) * s2; a6 = (m4 * r3 + m5 * r6 + m6 * r9) * s3;
@@ -358,21 +472,30 @@ function render() {
               b1 = m1 * px + m3 * pz; b2 = m4 * px + m5 * py + m6 * pz; b3 = zc;
               // eye and sun in object space: every face test becomes a single dot product
               ex = -(px * r1 + py * r4 + pz * r7) / s1; ey = -(px * r2 + py * r5 + pz * r8) / s2; ez = -(px * r3 + py * r6 + pz * r9) / s3;
-              if (PROBES) {
-                probe(o);
-                lx = $at(oPX, o) * r1 + $at(oPY, o) * r4 + $at(oPZ, o) * r7; ly = $at(oPX, o) * r2 + $at(oPY, o) * r5 + $at(oPZ, o) * r8; lz = $at(oPX, o) * r3 + $at(oPY, o) * r6 + $at(oPZ, o) * r9;
-                glo = $at(oPO, o);
-              } else {
-              lx = sunX * r1 + sunY * r4 + sunZ * r7; ly = sunX * r2 + sunY * r5 + sunZ * r8; lz = sunX * r3 + sunY * r6 + sunZ * r9;
-              }
+              if (PROBES) { probe(o); lx = $at(oPX, o); ly = $at(oPY, o); lz = $at(oPZ, o); glo = $at(oPO, o); }
+              else { lx = sunX; ly = sunY; lz = sunZ; glo = 0; }
+              if (DYN) lampsOn(o);
+              const wx = lx, wy = ly, wz = lz;
+              lx = wx * r1 + wy * r4 + wz * r7; ly = wx * r2 + wy * r5 + wz * r8; lz = wx * r3 + wy * r6 + wz * r9;
               mat = $at(oMat, o);
               transform($at(oV0, g), $at(oVN, g), a1, a2, a3, a4, a5, a6, a7, a8, a9, b1, b2, b3);
               emitFaces(g, true, zc, R, border);
             } else {
-              ex = camX; ey = camY; ez = camZ;
-              // already in world space: the camera matrix is enough (and it never tilts, so x ignores height)
-              transform($at(oV0, g), $at(oVN, g), m1, 0, m3, m4, m5, m6, m7, m8, m9, w1, w2, w3);
-              emitFaces(g, false, zc, R, border);
+              let hot = 0;
+              if (DYN) { hot = $at(oHot, o); if (hot) g = hot; }
+              if (STAMPS && hot == 0 && $at(oImp, o) > 0 && zc > $at(oImpD, o)) {
+                // one stamp: the picture of the object from the nearest of the directions prepared at export
+                nf += 1; nv += 1;
+                $put(sx, nv, (m1 * px + m3 * pz) / zc); $put(sy, nv, (m4 * px + m5 * py + m6 * pz) / zc);
+                $put(fa, nf, nv); $put(fb, nf, $at(impAt, $at(oImp, o) + Math.floor($atan2(px, pz) / (360 / VIEWS) + 0.5) % VIEWS)); $put(fc, nf, $at(oImpS, o) * F / zc); $put(fd, nf, -1);
+                b = lo + ls * $at(depth, zc * DEPTH1 + 1);
+                $put(next, nf, $at(bucket, b)); $put(bucket, b, nf);
+              } else {
+                ex = camX; ey = camY; ez = camZ;
+                // already in world space: the camera matrix is enough (and it never tilts, so x ignores height)
+                transform($at(oV0, g), $at(oVN, g), m1, 0, m3, m4, m5, m6, m7, m8, m9, w1, w2, w3);
+                emitFaces(g, false, zc, R, border);
+              }
             }
           }
         }
@@ -395,9 +518,21 @@ function render() {
     f = $at(bucket, i); $put(bucket, i, 0);
     fog = $at(fogOf, i);
     $until(f < 1, () => {
-      $color($at(ramp, $at(shade, f) + fog));
+      if (STAMPS && $at(fd, f) < 0) {
+        $goto($at(sx, $at(fa, f)), $at(sy, $at(fa, f))); // moved first: a sprite of infinite size is never stopped at the border
+        $costume($at(fb, f)); $scale($at(fc, f)); $ghost(fog * (100 / FOGK)); $stamp();
+        $costume(1); $scale(1 / 0);
+      } else {
+      if (DYN && $at(dyn, f) > 0) {
+        if (fog == 0) $color($at(ramp, $at(shade, f)) + $at(dyn, f));
+        else {
+          const v = $at(dyn, f), k = 1 - fog / FOGK, r = Math.floor(v / 65536), g = Math.floor(v / 256) % 256;
+          $color($at(ramp, $at(shade, f) + fog) + Math.floor(r * k) * 65536 + Math.floor(g * k) * 256 + Math.floor((v % 256) * k));
+        }
+      } else $color($at(ramp, $at(shade, f) + fog));
       if ($at(fd, f)) fillQuad($at(sx, $at(fa, f)), $at(sy, $at(fa, f)), $at(sx, $at(fb, f)), $at(sy, $at(fb, f)), $at(sx, $at(fc, f)), $at(sy, $at(fc, f)), $at(sx, $at(fd, f)), $at(sy, $at(fd, f)));
       else fillTri($at(sx, $at(fa, f)), $at(sy, $at(fa, f)), $at(sx, $at(fb, f)), $at(sy, $at(fb, f)), $at(sx, $at(fc, f)), $at(sy, $at(fc, f)));
+      }
       drawn += 1;
       f = $at(next, f);
     });
