@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { exportSb3 } from '../src/engine/game.js';
+import { exportSb3, buildGame } from '../src/engine/game.js';
 import { blankGame, coinGame } from '../src/engine/templates.js';
 import { loadVM } from './helpers.js';
 
@@ -65,4 +65,12 @@ test('watch: a Scratch variable box with the value', async () => {
   const vm = await hudGame('var n = 0\non update {\n  n += 2\n  watch("Level", n, 100, 170)\n  watch("Other", 7)\n}\n'); vm.greenFlag(); for (let i = 0; i < 4; i++) vm.runtime._step();
   const m = [...vm.runtime.getMonitorState().values()].map(m => [Object.values(m.get('params'))[0], m.get('visible'), m.get('x'), m.get('y')]); assert.deepEqual(m, [['Level', true, 340, 10], ['Other', true, 5, 32]]);
   const V = Object.values(vm.runtime.getTargetForStage().variables); assert.equal(+V.find(v => v.name === 'Level').value, 8); assert.equal(+V.find(v => v.name === 'Other').value, 7);
+});
+test('a big imported model is not cut into hundreds of blocks, whatever its scale', () => {
+  const verts = [], faces = []; for (let z = 0; z <= 24; z++) for (let x = 0; x <= 24; x++) verts.push([x, Math.sin(x * 2) * Math.cos(z * 3), z]);
+  for (let z = 0; z < 24; z++) for (let x = 0; x < 24; x++) { const a = z * 25 + x; faces.push({ v: [a, a + 25, a + 26] }, { v: [a, a + 26, a + 1] }); }
+  for (const s of [1, 10, 100]) {
+    const g = blankGame(); g.assets.meshes = { hills: { verts, faces } }; g.objects = [cube('Hills', [0, 0, 0], [s, s, s], { mesh: 'hills' })]; g.settings.render = { maxFace: 0 };
+    const p = buildGame(g, { quick: true }), n = Object.values(p.json.targets[1].lists).find(l => l[0] === 'oR')[1].length; assert.ok(n > 1 && n < 200, `scale ${s}: ${n} entries`);
+  }
 });

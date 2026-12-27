@@ -24,7 +24,7 @@ export const rgb = h => [1, 3, 5].map(k => parseInt(h.slice(k, k + 2), 16));
 const pack = c => c.reduce((a, v) => a * 256 + Math.max(0, Math.min(255, Math.round(v))), 0);
 const mix = (a, b, t) => a.map((v, k) => v + (b[k] - v) * t);
 const clamp01 = v => Math.max(0, Math.min(1, v));
-const CHUNK = 10; // world units
+const CHUNK = 10, BLOCKS = 48; // big static objects are cut into blocks of this size in world units, or bigger to have at most so many
 const STAMP = 28; // radius on screen, in pixels, below which an object becomes one picture
 const R3 = v => Math.round(v * 1e4) / 1e4;
 
@@ -242,12 +242,17 @@ export class Baker {
       const near = dyn ? it.faces : flat(it.trees, 0), view = dyn ? null : { id: o.id, verts, faces: [] }; if (view) this.view.push(view);
       // big static objects are cut into blocks: each one is culled and simplified on its own
       const own = []; if (!dyn && near.length > 6 && verts.length) {
-        const cells = new Map(), put = t => {
-          if (t.kids && t.size > CHUNK) return t.kids.forEach(put);
-          const c = [0, 1, 2].map(k => t.v.reduce((a, i) => a + verts[i][k], 0) / t.v.length), key = c.map(v => Math.floor(v / CHUNK)).join(); if (!cells.has(key)) cells.set(key, []); cells.get(key).push(t);
-        };
-        const span = Math.max(...[0, 1, 2].map(k => Math.max(...verts.map(v => v[k])) - Math.min(...verts.map(v => v[k]))));
-        if (span > CHUNK) { it.trees.forEach(put); if (cells.size > 1) own.push(...cells.values()); }
+        const span = Math.max(...[0, 1, 2].map(k => verts.reduce((m, v) => Math.max(m, v[k]), -1e9) - verts.reduce((m, v) => Math.min(m, v[k]), 1e9)));
+        for (let block = CHUNK; block < span; block *= 1.5) {
+          const cells = new Map();
+          const put = t => {
+            if (t.kids && t.size > block) return t.kids.forEach(put);
+            const key = [0, 1, 2].map(k => Math.floor(t.v.reduce((a, i) => a + verts[i][k], 0) / t.v.length / block)).join(); if (!cells.has(key)) cells.set(key, []); cells.get(key).push(t);
+          };
+          it.trees.forEach(put);
+          if (cells.size > BLOCKS) continue; // imported models can be of any size: hundreds of blocks cost more than the faces they skip
+          if (cells.size > 1) own.push(...cells.values()); break;
+        }
       }
       if (own.length) { emit(o, dyn, verts, [], (k, v) => geo[k].push(v)); chunks.push({ it, own, view }); }
       else drawAs.set(idx + 1, emit(o, dyn, verts, near, (k, v) => geo[k].push(v), view));

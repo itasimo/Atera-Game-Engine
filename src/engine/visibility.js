@@ -31,7 +31,7 @@ export function visibility(occluders, records, inside) {
   const fixed = records.filter(r => r.faces), always = records.filter(r => !r.faces).map(r => r.id); if (fixed.length < 4) return null;
   const bvh = new Bvh(occluders.flatMap(({ verts, faces, twoSided }) => faces.flatMap(({ v }) => v.slice(2).map((_, i) => [verts[v[0]], verts[v[i + 1]], verts[v[i + 2]], twoSided]))));
   const all = occluders.flatMap(o => o.verts), lo = [0, 1, 2].map(k => all.reduce((a, v) => Math.min(a, v[k]), 1e9)), hi = [0, 1, 2].map(k => all.reduce((a, v) => Math.max(a, v[k]), -1e9)); hi[1] += 2;
-  const cap = Math.min(900, 120000 / records.length); let cell = 1.25, n;
+  const cap = Math.min(900, 120000 / records.length, 400000 / fixed.reduce((n, r) => n + (r.units || r).faces.length, 0)); let cell = 1.25, n;
   for (;; cell *= 1.05) { n = lo.map((v, k) => Math.max(1, Math.ceil((hi[k] - v) / cell))); if (n[0] * n[1] * n[2] <= cap) break; }
   // the same directions from every point, spread evenly over a sphere: they find big faces, of which only a corner may be in view
   const DIRS = Array.from({ length: 400 }, (_, i) => { const y = 1 - (2 * i + 1) / 400, a = i * 2.399963, w = Math.sqrt(1 - y * y); return [w * Math.cos(a), y, w * Math.sin(a)]; });

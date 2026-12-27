@@ -33,10 +33,11 @@ It is still approximate, sorted by the distance of each face, for:
 ## Speed
 Median ms per frame, same mesh and camera, measured with `bench/` on one PC in the Scratch VM. Lower is better; numbers vary by computer and scene.
 
-| Scene | Reference engine | Atera (movable) | Atera (static) |
+| Same geometry and camera | Other engine | Atera (movable) | Atera (static) |
 |---|---|---|---|
-| 644 triangles, scratch-vm 5.0.300 | Lunar 37.5 | 20.1 | 19.1 |
-| 644 triangles, scratch-vm 3.0.0 | Lunar 50.3 | 27.3 | 25.6 |
+| Lunar 3D, its demo mesh, 644 triangles, scratch-vm 5.0.300 | 37.5 | 20.4 | 18.1 |
+| Interstellar 3D, its island, scratch-vm 5.0.300 | 25.0 | not measured | 19.7 |
+| Lunar 3D, its demo mesh, scratch-vm 3.0.0 (older measure) | 50.3 | 27.3 | 25.6 |
 
 These figures were taken without baked light. Two more, same PC, scratch-vm 3.0.0: a forest of 120 trees takes 220 ms without LODs and 97 ms with them; the House example takes 15 ms with flat light and 30 ms with lamps and shadows, because of the extra faces.
 
@@ -56,9 +57,39 @@ A moving lamp that changes every frame adds roughly 2 to 5 ms, depending on how 
 
 Not used: several sprites drawing in parallel. Scratch runs them one after another, so the same work took 172 ms with one sprite and 174 ms with eight.
 
-How: whole-object culling, back faces rejected in object space before projection, a prepared tree for the drawing order instead of sorting every face, colors precomputed per material, and fewer pen strokes per polygon.
+Big static objects are cut into blocks, so that the parts out of view are skipped: 10 units wide, or wider to have at most 48 per object. Without that limit an imported model in a large scale became hundreds of tiny blocks: the Lunar mesh took 32.5 ms instead of 18.1.
+
+## Compared with the projects studied
+What each project does, read from its blocks, and what Atera does instead. Scratch spends most of the time on the number of blocks run, so nearly every change moves work from the game to the export.
+
+**[Lunar 3D Engine](https://scratch.mit.edu/projects/701357596)** (TheGoodGuy8000) and **[Interstellar 3D Engine](https://scratch.mit.edu/projects/923196031)** (TheGoodGuy2000)
+
+| Step | Lunar | Interstellar | Atera |
+|---|---|---|---|
+| Corners of the faces | turned into the world, then towards the camera, into lists emptied and refilled for each mesh | one combined matrix | one matrix; static objects are already in place |
+| Faces looking away | dropped after projecting | dropped after projecting | dropped before, with one test in the object's own space; coplanar faces share the test |
+| Drawing order | quicksort of objects, then of the faces of each one, by distance | the same | static objects: a tree of planes made at export, no sorting; the rest goes into distance buckets without comparisons |
+| Color | material found by name, light worked out for each face and frame | material by number, light worked out for each face and frame | ready made for static objects, one lookup for the others |
+| Shapes | triangles | triangles and quads | triangles and quads, and flat neighbouring triangles joined at export |
+| Filling a face | rings towards the centre, then an outline | fewer rings (one logarithm per face), then an outline | wider rings, fewer strokes: 1,687 instead of 3,198 on Lunar's mesh, 1,256 instead of 1,705 on Interstellar's |
+| Out of sight | faces off screen, after projecting every corner | the same | whole objects first, with a sphere around each; then what is behind walls, object by object and face by face |
+| Far away | full detail | full detail | simpler meshes, then one stamped picture |
+| Light | sun | sun | sun, lamps and shadows baked at export, plus moving lamps |
+
+**[Crystal Seeker](https://scratch.mit.edu/projects/463553665)** (ggenije) is a game, not an engine, so there is no measure on the same geometry.
+
+| In the project | In Atera |
+|---|---|
+| Asks at the start if the PC is slow or fast, and sets the quality | measures its own frames and adapts while playing (*Keep 30 FPS*) |
+| Keeps lists of active objects and collision boxes around the camera | lists of solid objects by area, made at export, around each moving object |
+| Letters of the HUD stamped as costumes | clones of a separate sprite, which run no blocks while nothing changes |
+| Sky made of images | one stamped gradient that follows the horizon |
+| Quads drawn as two triangles, sorted every frame | quads filled in one go, order from the tree |
+| Coarser filling for far faces, with an outline to hide the gaps | not used: far objects are stamps, and near ones have no gaps |
+
+What those projects have and Atera does not, yet: flat sprites inside the 3D scene (all three), 3D sound (Lunar and Interstellar), textured faces (Interstellar) and a round shadow under the player (Crystal Seeker).
 
 ## Credits
-The design was informed by studying [Lunar 3D Engine](https://scratch.mit.edu/projects/701357596) and its successors by TheGoodGuy8000. No code or assets from them are included. Play uses Scratch's BSD-3 packages by the Scratch Foundation; Atera is not affiliated with Scratch.
+The design was informed by studying [Lunar 3D Engine](https://scratch.mit.edu/projects/701357596) by TheGoodGuy8000, [Interstellar 3D Engine](https://scratch.mit.edu/projects/923196031) by TheGoodGuy2000 and [Crystal Seeker](https://scratch.mit.edu/projects/463553665) by ggenije. No code or assets from them are included. Play uses Scratch's BSD-3 packages by the Scratch Foundation; Atera is not affiliated with Scratch.
 
 MIT licence.
