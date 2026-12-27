@@ -20,7 +20,7 @@ export class Player {
       resize(img, w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(img, 0, 0, w, h); return c; },
       convertResolution1Bitmap: (uri, done) => done(null, uri)
     });
-    if (window.AudioEngine) vm.attachAudioEngine(new window.AudioEngine());
+    try { const A = pick(await import('scratch-audio')); vm.attachAudioEngine(this.audio = new (A.AudioEngine || A)()); } catch (e) { console.warn('No sound:', e); }
     vm.setCompatibilityMode?.(true); // Scratch runs at 30 frames per second
     await vm.loadProject(sb3);
     return this;
@@ -45,6 +45,7 @@ export class Player {
     for (const [t, n, f] of this.on || []) t.removeEventListener(n, f);
     if (this.vm) { this.vm.stopAll(); this.vm.quit?.(); clearInterval(this.vm.runtime._steppingInterval); this.vm.runtime._steppingInterval = null; }
     this.renderer?._gl?.getExtension('WEBGL_lose_context')?.loseContext();
-    this.vm = this.renderer = null;
+    this.audio?.audioContext?.close?.();
+    this.vm = this.renderer = this.audio = null;
   }
 }

@@ -1,2 +1,35 @@
-# Atera-Game-Engine
-Atera is a Game engin for ctaring 3D gmanes in Scratch
+# Atera Game Engine
+
+A desktop 3D game editor that exports to **vanilla Scratch** (not TurboWarp). Build a scene, script it in AteraScript, press Play, export an `.sb3` and upload it to scratch.mit.edu.
+
+- **Editor**: viewport with gizmos, outliner, details, content browser, code editor with completion and live errors.
+- **Play** runs the exported project in Scratch's own VM and renderer, so what you see is what the exported game does. A meter shows the time per frame against Scratch's 33 ms limit.
+- **[AteraScript](docs/aterascript.md)**: a small text language for games, compiled to Scratch blocks.
+- **Renderer**: pen based; lighting, fog, sky, collisions, HUD text. OBJ/MTL import.
+
+Only *Polygon 3D* projects exist today. *Sector 3D* (Doom-style rooms) is planned.
+
+## Run
+```
+npm install --ignore-scripts
+npm run dev            # editor in a browser, http://localhost:5173
+npm run tauri dev      # desktop app (needs Rust)
+npm run tauri build    # builds the .exe
+npm test
+```
+On Windows without Visual Studio, use the GNU toolchain: `RUSTUP_TOOLCHAIN=stable-x86_64-pc-windows-gnu` with a MinGW gcc on PATH.
+
+## Speed
+Median ms per frame, same mesh and camera, measured with `bench/` on one PC in the Scratch VM. Lower is better; numbers vary by computer and scene.
+
+| Scene | Reference engine | Atera (movable) | Atera (static) |
+|---|---|---|---|
+| 644 triangles, scratch-vm 5.0.300 | Lunar 37.5 | 20.1 | 19.1 |
+| 644 triangles, scratch-vm 3.0.0 | Lunar 50.3 | 27.3 | 25.6 |
+
+How: whole-object culling, back faces rejected in object space before projection, linked-list depth buckets instead of a comparison sort, colors precomputed per material, and fewer pen strokes per polygon.
+
+## Credits
+The design was informed by studying [Lunar 3D Engine](https://scratch.mit.edu/projects/701357596) and its successors by TheGoodGuy8000. No code or assets from them are included. Play uses Scratch's BSD-3 packages by the Scratch Foundation; Atera is not affiliated with Scratch.
+
+MIT licence.

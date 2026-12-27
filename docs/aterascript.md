@@ -1,0 +1,60 @@
+# AteraScript
+
+Scripts are `.as` files attached to objects. Inside a script, `self` is the object it is attached to.
+Every script is compiled to Scratch blocks, one specialised copy per object, so `self.x` costs one list lookup.
+
+```
+prop speed = 7          // editable per object in the Details panel
+var fall = 0            // private to this object
+const home = self.pos
+
+on start { game.lives = 3 }
+
+on update {             // every frame; dt = seconds since the last one
+  if key("w") { self.forward(speed * dt) }
+  if self.y < -10 { self.pos = home }
+}
+
+on touch "Coin" {       // a tag, or an object: on touch $Door
+  other.hide()
+  game.score += 1       // game.* is shared by every script
+  send "coin"
+}
+
+on message "coin" { log("score: {game.score}") }
+
+on gui { text("SCORE {game.score}", -228, 158, 13, #ffffff) }
+```
+
+## Values
+Numbers, `"text with {expressions}"`, `true`/`false`, `#ff8800` colors, `(x, y, z)` vectors.
+`$Player` or `$"Block A"` refers to an object of the scene. Vectors work with `.pos`, `.rot`, `.size` and `camera.pos`: `self.pos += (0, 1, 0) * dt`.
+
+## Control flow
+`if / else`, `while`, `repeat 5 { }`, `for i in 0..10 { }` (0 to 9), `for i in 1..=10 { }`, `for c in all("Coin") { }`, `break`, `continue`, `return`, `fn name(a, b) { }`, `and`, `or`, `not`.
+
+## Time and states
+```
+every 2 { game.wave += 1 }
+
+on key "space" { after 0.5 { self.show() } }
+
+state Idle  { on update { if self.distanceTo($Player) < 6 { become Chase } } }
+state Chase {
+  on enter  { self.color = #ff3333 }
+  on update {
+    self.lookAt($Player.pos)
+    self.forward(3 * dt)
+  }
+}
+```
+
+The full list of functions is next to the code editor, and in [`src/lang/api.js`](../src/lang/api.js).
+
+## Coordinates
+x is right, y is up, z is forward. Angles are in degrees; `yaw` turns clockwise, positive `pitch` looks up. `text`, `rect` and `bar` use Scratch stage coordinates (-240…240, -180…180).
+
+## Performance
+- **Static** objects cost far less than **Movable** ones. An object that a script moves is made movable automatically.
+- Visible faces are the budget. Watch the frame meter while playing: Scratch needs each frame under 33 ms, and slower computers need headroom.
+- Large floors: draw order **Background**. They are then always drawn before everything else, so they never sort in front of objects standing on them.

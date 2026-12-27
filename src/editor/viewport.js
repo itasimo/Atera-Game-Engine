@@ -1,0 +1,131 @@
+// WebGL scene view. World space is Atera's (y up, z forward); three.js gets it with z mirrored.
+import * as THREE from 'three';
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
+import { meshOf, DEFAULT_SETTINGS } from '../engine/bake.js';
+import { normal } from '../engine/meshes.js';
+import { S, on, select, commit, emit } from './state.js';
+
+const D = Math.PI / 180;
+export class Viewport {
+  constructor(host) {
+    this.host = host;
+    const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); r.setPixelRatio(devicePixelRatio);
+    r.outputColorSpace = THREE.LinearSRGBColorSpace; THREE.ColorManagement.enabled = false;
+    host.append(r.domElement); r.domElement.tabIndex = 0;
+    this.scene = new THREE.Scene(); this.cam = new THREE.PerspectiveCamera(60, 1, 0.05, 2000);
+    this.yaw = 25; this.pitch = -24; this.pos = new THREE.Vector3(-9, 10, 22);
+    const g = this.grid = new THREE.GridHelper(200, 200, 0x5a5a5a, 0x3c3c3c); g.material.transparent = true; g.material.opacity = 0.28; g.position.y = 0.002; this.scene.add(g);
+    this.uniforms = { sun: { value: new THREE.Vector3() }, amb: { value: 0.35 }, sunColor: { value: new THREE.Color(1, 1, 1) } };
+    this.items = new Map(); this.geo = new Map();
+    this.camIcon = this.makeCamIcon(); this.scene.add(this.camIcon);
+    const t = this.gizmo = new TransformControls(this.cam, r.domElement); t.setSize(0.85); this.scene.add(t.getHelper());
+    t.addEventListener('dragging-changed', e => { this.dragging = e.value; if (!e.value) this.applyGizmo(true); });
+    t.addEventListener('objectChange', () => this.applyGizmo(false));
+    this.controls(); new ResizeObserver(() => this.resize()).observe(host);
+    on('open', () => { const c = this.settings().camera; this.pos.set(c.x - 7, c.y + 6, -(c.z - 4)); this.yaw = 25; this.pitch = -24; this.geo.clear(); });
+    on('scene', () => this.sync()); on('select', () => this.pick()); on('tool', () => this.tool());
+    this.tool(); this.resize(); this.loop();
+  }
+  settings() { const s = S.scene?.settings || {}; return Object.fromEntries(Object.entries(DEFAULT_SETTINGS).map(([k, v]) => [k, { ...v, ...s[k] }])); }
+  makeCamIcon() {
+    const g = new THREE.Group(), m = new THREE.LineBasicMaterial({ color: 0x4fc3ff }); const w = 0.8, k = 0.6, d = -1.1;
+    const p = [[0, 0, 0, w, k, d], [0, 0, 0, -w, k, d], [0, 0, 0, w, -k, d], [0, 0, 0, -w, -k, d], [w, k, d, -w, k, d], [-w, k, d, -w, -k, d], [-w, -k, d, w, -k, d], [w, -k, d, w, k, d]].flat();
+    const ge = new THREE.BufferGeometry(); ge.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.add(new THREE.LineSegments(ge, m)); return g;
+  }
+  geometry(o) {
+    const key = o.mesh; if (this.geo.has(key)) return this.geo.get(key);
+    let m; try { m = meshOf(S.scene, o.mesh); } catch { m = meshOf(S.scene, 'cube'); }
+    const pos = [], nor = [], col = [], own = []; const c = new THREE.Color();
+    for (const f of m.faces) { const n = normal(m.verts, f.v); if (f.color) c.set(f.color); else c.set(1, 1, 1);
+      for (let i = 1; i + 1 < f.v.length; i++) for (const k of [f.v[0], f.v[i + 1], f.v[i]]) { const v = m.verts[k]; pos.push(v[0], v[1], -v[2]); nor.push(n[0], n[1], -n[2]); col.push(c.r, c.g, c.b); own.push(f.color ? 1 : 0); } }
+    const g = new THREE.BufferGeometry();
+    if (!pos.length) { this.geo.set(key, g); g.empty = true; return g; }
+    for (const [n, a, s] of [['position', pos, 3], ['normal', nor, 3], ['tint', col, 3], ['own', own, 1]]) g.setAttribute(n, new THREE.Float32BufferAttribute(a, s));
+    g.computeBoundingSphere(); // three keeps it reversed-winding safe because normals are explicit
+    this.geo.set(key, g); return g;
+  }
+  material() { // same shading formula as the baked color ramps, so the view matches the exported game
+    return new THREE.ShaderMaterial({
+      uniforms: { ...this.uniforms, color: { value: new THREE.Color() }, over: { value: 0 }, glow: { value: 0 } },
+      vertexShader: 'attribute vec3 tint; attribute float own; varying vec3 n, t; varying float w; void main(){ n = normalize(mat3(transpose(inverse(modelMatrix))) * normal); t = tint; w = own; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+      fragmentShader: 'uniform vec3 sun, color, sunColor; uniform float amb, over, glow; varying vec3 n, t; varying float w; void main(){ vec3 c = w > .5 && over < .5 ? t : color; float d = dot(normalize(n), sun) * .5 + .5; float l = (1. - amb) * pow(d, 1.4); gl_FragColor = vec4(glow > .5 ? c : c * (amb + l * sunColor), 1.); }'
+    });
+  }
+  sync() {
+    if (!S.scene) return;
+    const st = this.settings(), sun = st.sun;
+    this.uniforms.sun.value.set(Math.sin(sun.yaw * D) * Math.cos(sun.pitch * D), Math.sin(sun.pitch * D), -Math.cos(sun.yaw * D) * Math.cos(sun.pitch * D));
+    this.uniforms.amb.value = sun.ambient; this.uniforms.sunColor.value.set(sun.color);
+    this.scene.background = this.skyTexture(st.sky);
+    const seen = new Set();
+    for (const o of S.scene.objects) {
+      seen.add(o.id); let it = this.items.get(o.id);
+      if (!it) { it = new THREE.Mesh(undefined, this.material()); it.userData.id = o.id; it.rotation.order = 'YXZ'; this.items.set(o.id, it); this.scene.add(it); }
+      const g = this.geometry(o);
+      if (it.geometry !== g || it.userData.empty !== !!g.empty) { it.geometry = g; it.userData.empty = !!g.empty; it.getObjectByName('mark')?.removeFromParent(); if (g.empty) { const s = this.emptyMark(); it.add(s); } this.outline(it); }
+      if (!this.dragging || this.gizmo.object !== it) { it.position.set(o.x, o.y, -o.z); it.rotation.set(o.rx * D, -o.ry * D, o.rz * D); it.scale.set(o.sx || 0.001, o.sy || 0.001, o.sz || 0.001); }
+      const u = it.material.uniforms; u.color.value.set(o.color || '#c8c8c8'); u.over.value = o.overrideColor ? 1 : 0; u.glow.value = o.glow ? 1 : 0;
+      it.material.side = o.doubleSided ? THREE.DoubleSide : THREE.FrontSide; it.visible = !o.hiddenInEditor;
+    }
+    for (const [id, it] of this.items) if (!seen.has(id)) { if (this.gizmo.object === it) this.gizmo.detach(); it.removeFromParent(); this.items.delete(id); }
+    const c = st.camera; this.camIcon.position.set(c.x, c.y, -c.z); this.camIcon.rotation.set(c.pitch * D, -c.yaw * D, 0, 'YXZ');
+    this.pick();
+  }
+  emptyMark() { const g = new THREE.BufferGeometry(); const a = 0.35; g.setAttribute('position', new THREE.Float32BufferAttribute([-a, 0, 0, a, 0, 0, 0, -a, 0, 0, a, 0, 0, 0, -a, 0, 0, a], 3)); const l = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xffd23f })); l.name = 'mark'; return l; }
+  outline(it) { it.getObjectByName('sel')?.removeFromParent(); if (it.userData.empty) return; const e = new THREE.LineSegments(new THREE.EdgesGeometry(it.geometry, 10), new THREE.LineBasicMaterial({ color: 0xffa31a })); e.name = 'sel'; e.visible = false; it.add(e); }
+  skyTexture(s) { const k = s.enabled + s.top + s.horizon; if (this.skyKey === k) return this.scene.background; this.skyKey = k; const c = document.createElement('canvas'); c.width = 2; c.height = 256; const x = c.getContext('2d'), g = x.createLinearGradient(0, 0, 0, 256); g.addColorStop(0, s.enabled ? s.top : s.horizon); g.addColorStop(0.6, s.horizon); x.fillStyle = g; x.fillRect(0, 0, 2, 256); return new THREE.CanvasTexture(c); }
+  pick() { for (const [id, it] of this.items) { const l = it.getObjectByName('sel'); if (l) l.visible = id === S.sel; } const it = this.items.get(S.sel); if (it) this.gizmo.attach(it); else this.gizmo.detach(); }
+  tool() { const g = this.gizmo; g.enabled = S.tool !== 'select'; g.getHelper().visible = S.tool !== 'select'; if (S.tool !== 'select') g.setMode(S.tool); g.setSpace(S.tool === 'translate' ? 'world' : 'local'); g.setTranslationSnap(S.snap ? 0.25 : null); g.setRotationSnap(S.snap ? 15 * D : null); g.setScaleSnap(S.snap ? 0.25 : null); }
+  applyGizmo(done) {
+    const it = this.gizmo.object, o = it && S.scene.objects.find(x => x.id === it.userData.id); if (!o) return; const r = v => +v.toFixed(4);
+    if (S.tool === 'translate') { o.x = r(it.position.x); o.y = r(it.position.y); o.z = r(-it.position.z); }
+    if (S.tool === 'rotate') { const e = new THREE.Euler().setFromQuaternion(it.quaternion, 'YXZ'); o.rx = r(e.x / D); o.ry = r(-e.y / D); o.rz = r(e.z / D); }
+    if (S.tool === 'scale') { o.sx = r(it.scale.x); o.sy = r(it.scale.y); o.sz = r(it.scale.z); }
+    emit('transform'); if (done) commit();
+  }
+  focus() { const it = this.items.get(S.sel); if (!it) return; const s = new THREE.Box3().setFromObject(it).getBoundingSphere(new THREE.Sphere()); const f = new THREE.Vector3(); this.cam.getWorldDirection(f); this.pos.copy(s.center).addScaledVector(f, -Math.max(2, s.radius * 2.6)); }
+  /** A point in front of the camera, on the floor if possible: where new objects go. */
+  dropPoint() { const f = new THREE.Vector3(); this.cam.getWorldDirection(f); const t = f.y < -0.05 ? Math.min(25, this.pos.y / -f.y) : 8; const p = this.pos.clone().addScaledVector(f, Math.max(3, t)); const q = v => Math.round(v * 2) / 2; return [q(p.x), Math.max(0, q(p.y)), q(-p.z)]; }
+  controls() {
+    const el = this.renderer.domElement, keys = this.keys = new Set(); let mode = null, down = null;
+    el.addEventListener('contextmenu', e => e.preventDefault());
+    el.addEventListener('pointerdown', e => {
+      el.focus(); down = [e.clientX, e.clientY]; if (this.gizmo.axis && e.button === 0) { down = null; return; }
+      mode = e.button === 2 ? 'fly' : e.button === 1 ? 'pan' : e.altKey ? 'orbit' : 'click'; this.mode = mode; el.setPointerCapture(e.pointerId); if (e.button === 1) e.preventDefault();
+    });
+    el.addEventListener('pointermove', e => {
+      if (!mode || mode === 'click') return; const dx = e.movementX, dy = e.movementY;
+      if (mode === 'pan') { const r = new THREE.Vector3(1, 0, 0).applyQuaternion(this.cam.quaternion), u = new THREE.Vector3(0, 1, 0).applyQuaternion(this.cam.quaternion); this.pos.addScaledVector(r, -dx * 0.02).addScaledVector(u, dy * 0.02); return; }
+      const it = this.items.get(S.sel); const c = mode === 'orbit' ? (it ? it.position.clone() : new THREE.Vector3()) : null; const dist = c && this.pos.distanceTo(c);
+      this.yaw += dx * 0.2; this.pitch = Math.max(-89, Math.min(89, this.pitch - dy * 0.2)); this.orient();
+      if (c) { const f = new THREE.Vector3(); this.cam.getWorldDirection(f); this.pos.copy(c).addScaledVector(f, -dist); }
+    });
+    el.addEventListener('pointerup', e => {
+      if (mode === 'click' && down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 4) this.click(e); mode = this.mode = null;
+    });
+    el.addEventListener('wheel', e => { e.preventDefault(); const f = new THREE.Vector3(); this.cam.getWorldDirection(f); this.pos.addScaledVector(f, -Math.sign(e.deltaY) * 1.2); }, { passive: false });
+    el.addEventListener('keydown', e => { keys.add(e.code); }); addEventListener('keyup', e => keys.delete(e.code)); addEventListener('blur', () => keys.clear());
+  }
+  /** What is under the mouse: { id, point } with the point in Atera space. */
+  hit(e) {
+    const r = this.renderer.domElement.getBoundingClientRect(); const ray = new THREE.Raycaster(); ray.params.Line.threshold = 0.15;
+    ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), this.cam);
+    const x = ray.intersectObjects([...this.items.values()].filter(i => i.visible), true).find(x => x.object.name !== 'sel');
+    const q = v => S.snap ? Math.round(v * 4) / 4 : +v.toFixed(3);
+    if (x) return { id: x.object.userData.id || x.object.parent.userData.id, point: [q(x.point.x), q(x.point.y), q(-x.point.z)] };
+    const p = ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
+    return p && p.distanceTo(this.pos) < 200 ? { id: null, point: [q(p.x), 0, q(-p.z)] } : null;
+  }
+  click(e) { select(this.hit(e)?.id || null); }
+  orient() { this.cam.rotation.set(this.pitch * D, -this.yaw * D, 0, 'YXZ'); }
+  resize() { const w = this.host.clientWidth, k = this.host.clientHeight; if (!w || !k) return; this.renderer.setSize(w, k, false); this.cam.aspect = w / k; this.cam.updateProjectionMatrix(); }
+  loop() {
+    let t0 = performance.now();
+    const step = t => { requestAnimationFrame(step); const dt = Math.min(0.1, (t - t0) / 1000); t0 = t; if (this.paused || !this.host.offsetParent) return;
+      if (this.mode === 'fly') { const k = this.keys, v = new THREE.Vector3((k.has('KeyD') - k.has('KeyA')), (k.has('KeyE') - k.has('KeyQ')), (k.has('KeyS') - k.has('KeyW'))); v.applyQuaternion(this.cam.quaternion); this.pos.addScaledVector(v, dt * (k.has('ShiftLeft') ? 30 : 11)); }
+      this.orient(); this.cam.position.copy(this.pos); this.renderer.render(this.scene, this.cam); };
+    requestAnimationFrame(step);
+  }
+  view() { return { x: +this.pos.x.toFixed(2), y: +this.pos.y.toFixed(2), z: +(-this.pos.z).toFixed(2), yaw: +this.yaw.toFixed(1), pitch: +this.pitch.toFixed(1) }; }
+  refreshMesh(name) { this.geo.delete(name); this.sync(); }
+}

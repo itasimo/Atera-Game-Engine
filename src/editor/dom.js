@@ -1,0 +1,52 @@
+export function h(tag, attrs = {}, ...kids) {
+  const [t, ...cls] = tag.split('.'); const e = document.createElement(t || 'div');
+  if (cls.length) e.className = cls.join(' ');
+  for (const k in attrs) {
+    const v = attrs[k];
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (k === 'class') e.className += ' ' + v; else if (k === 'html') e.innerHTML = v;
+    else if (k in e && k !== 'list') e[k] = v; else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  e.append(...kids.flat(3).filter(k => k != null && k !== false)); return e;
+}
+const P = {
+  save: 'M4 3h11l4 4v13H4zM8 3v5h7V3M8 20v-7h8v7', play: 'M7 4l13 8-13 8z', stop: 'M6 6h12v12H6z', export: 'M12 3v12M7 8l5-5 5 5M4 15v5h16v-5', plus: 'M12 5v14M5 12h14',
+  move: 'M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3', rotate: 'M20 12a8 8 0 1 1-3-6.2M20 3v5h-5', scale: 'M4 20h7M4 20v-7M4 20L20 4M20 4h-7M20 4v7',
+  magnet: 'M5 4v8a7 7 0 0 0 14 0V4h-4v8a3 3 0 0 1-6 0V4zM5 8h4M15 8h4', cube: 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9', eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z', eyeoff: 'M3 12s4-6 9-6 9 6 9 6M4 20L20 4',
+  code: 'M8 7l-5 5 5 5M16 7l5 5-5 5M13 4l-2 16', sound: 'M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11', empty: 'M12 4v16M4 12h16M6 6l12 12M18 6L6 18', x: 'M6 6l12 12M18 6L6 18', search: 'M10 4a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM15 15l5 5', gear: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v4M12 18v4M2 12h4M18 12h4M5 5l3 3M16 16l3 3M19 5l-3 3M8 16l-3 3', camera: 'M3 7h12v10H3zM15 11l6-4v10l-6-4', undo: 'M9 5L4 10l5 5M4 10h10a6 6 0 0 1 0 12h-3', folder: 'M3 6h6l2 2h10v11H3z', rooms: 'M3 4h18v16H3zM3 12h7M14 12h7M12 4v5M12 15v5'
+};
+export const icon = (n, size = 16) => { const s = document.createElement('span'); s.className = 'ic'; s.innerHTML = `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${P[n]}"/></svg>`; return s; };
+export function menu(x, y, items) {
+  document.querySelector('.menu')?.remove();
+  const m = h('div.menu', { role: 'menu' }, items.map(i => i === '-' ? h('hr') : i.title ? h('div.mt', {}, i.title) : h('button', { role: 'menuitem', disabled: !!i.off, onclick: () => { m.remove(); i.run(); } }, i.icon ? icon(i.icon, 14) : h('span.ic'), h('span', {}, i.label), i.key ? h('kbd', {}, i.key) : null)));
+  document.body.append(m);
+  m.style.left = Math.min(x, innerWidth - m.offsetWidth - 6) + 'px'; m.style.top = Math.min(y, innerHeight - m.offsetHeight - 6) + 'px';
+  setTimeout(() => { const off = e => { if (!m.contains(e.target)) { m.remove(); removeEventListener('pointerdown', off, true); } }; addEventListener('pointerdown', off, true); });
+  return m;
+}
+export function dialog(title, body, buttons) {
+  return new Promise(ok => {
+    const d = h('dialog', {}, h('h3', {}, title), body, h('div.row.end', {}, buttons.map((b, i) => h('button.btn' + (i === buttons.length - 1 ? '.primary' : ''), { onclick: () => { d.close(b); } }, b))));
+    d.addEventListener('close', () => { d.remove(); ok(d.returnValue || null); }); document.body.append(d); d.showModal();
+  });
+}
+export async function ask(title, value = '') {
+  const i = h('input.field', { value }); i.addEventListener('keydown', e => { if (e.key === 'Enter') i.closest('dialog').close('OK'); });
+  const p = dialog(title, i, ['Cancel', 'OK']); i.select(); return (await p) === 'OK' ? i.value.trim() : null;
+}
+export function toast(text, bad) { const t = h('div.toast' + (bad ? '.bad' : ''), { role: 'status' }, text); document.body.append(t); setTimeout(() => t.remove(), bad ? 6000 : 3200); }
+/** Number field: type, or drag sideways on the label/field like in Unreal. */
+export function num(value, set, { step = 0.1, axis = '', min = -Infinity, max = Infinity, label = 'Value' } = {}) {
+  const show = v => String(+(+v).toFixed(3));
+  const i = h('input.num' + (axis ? '.' + axis : ''), { value: show(value), 'aria-label': label, spellcheck: false });
+  const put = v => { v = Math.min(max, Math.max(min, v)); i.value = show(v); set(v); };
+  i.addEventListener('change', () => { const v = Number(i.value.replace(',', '.')); if (isNaN(v)) i.value = show(value); else put(v); });
+  i.addEventListener('keydown', e => { if (e.key === 'Enter') i.blur(); if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); put(+i.value + (e.key === 'ArrowUp' ? step : -step) * (e.shiftKey ? 10 : 1)); } });
+  i.addEventListener('pointerdown', e => {
+    if (document.activeElement === i) return; e.preventDefault(); const x0 = e.clientX, v0 = +i.value; let moved = false; i.setPointerCapture(e.pointerId);
+    const mv = m => { const d = m.clientX - x0; if (Math.abs(d) > 3) moved = true; if (moved) put(Math.round((v0 + d * step * 0.25) / step * 4) * step / 4); };
+    const up = () => { i.removeEventListener('pointermove', mv); if (!moved) { i.focus(); i.select(); } };
+    i.addEventListener('pointermove', mv); i.addEventListener('pointerup', up, { once: true });
+  });
+  i.refresh = v => { if (document.activeElement !== i) i.value = show(v); };
+  return i;
+}

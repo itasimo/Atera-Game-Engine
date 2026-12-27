@@ -1,0 +1,70 @@
+// AteraScript editor: highlighting, completion that knows the scene, and live compile errors.
+import { basicSetup, EditorView } from 'codemirror';
+import { EditorState } from '@codemirror/state';
+import { keymap } from '@codemirror/view';
+import { indentWithTab } from '@codemirror/commands';
+import { StreamLanguage, HighlightStyle, syntaxHighlighting, indentUnit, indentService } from '@codemirror/language';
+import { autocompletion, snippetCompletion as snip } from '@codemirror/autocomplete';
+import { setDiagnostics } from '@codemirror/lint';
+import { tags as T } from '@lezer/highlight';
+import { KEYWORDS, EVENTS } from '../lang/aterascript.js';
+import { API } from '../lang/api.js';
+import { S } from './state.js';
+
+const FN = new Set(API.flatMap(g => g[1].map(a => a[0].split('.')[0])));
+const lang = StreamLanguage.define({
+  name: 'aterascript', startState: () => ({ c: false }),
+  token(s, st) {
+    if (st.c) { if (s.match(/.*?\*\//)) st.c = false; else s.skipToEnd(); return 'comment'; }
+    if (s.eatSpace()) return null;
+    if (s.match('//')) { s.skipToEnd(); return 'comment'; }
+    if (s.match('/*')) { st.c = true; return 'comment'; }
+    if (s.match(/^"([^"\\]|\\.)*"?/) || s.match(/^'([^'\\]|\\.)*'?/)) return 'string';
+    if (s.match(/^#([0-9a-f]{6}|[0-9a-f]{3})\b/i)) return 'atom';
+    if (s.match(/^\$("[^"]*"|\w+)/)) return 'variableName.special';
+    if (s.match(/^\d+(\.(?!\.)\d+)?|^\.\d+/)) return 'number';
+    if (s.match(/^\.(?=[A-Za-z])/)) { st.dot = true; return null; }
+    const w = s.match(/^[A-Za-z_]\w*/);
+    if (w) { const d = st.dot; st.dot = false; if (d) return 'propertyName'; const x = w[0]; if (x === 'self' || x === 'other' || x === 'true' || x === 'false') return 'atom'; if (KEYWORDS.includes(x)) { st.on = x === 'on'; return 'keyword'; } if (st.on && EVENTS.includes(x)) { st.on = false; return 'typeName'; } return FN.has(x) ? 'variableName.standard' : 'variableName'; }
+    s.next(); return 'operator';
+  },
+  languageData: { commentTokens: { line: '//', block: { open: '/*', close: '*/' } }, closeBrackets: { brackets: ['(', '[', '{', '"'] } }
+});
+const style = HighlightStyle.define([{ tag: T.keyword, color: '#ff8f6b' }, { tag: T.typeName, color: '#ffc66d' }, { tag: T.string, color: '#9ecb7a' }, { tag: T.number, color: '#7cc4f5' }, { tag: T.atom, color: '#d9a0f0' }, { tag: T.comment, color: '#6f767f', fontStyle: 'italic' }, { tag: T.propertyName, color: '#a8d1e8' }, { tag: T.special(T.variableName), color: '#ffd84d' }, { tag: T.standard(T.variableName), color: '#82aaff' }, { tag: T.variableName, color: '#e4e6e9' }, { tag: T.operator, color: '#a9afb6' }]);
+const theme = EditorView.theme({
+  '&': { height: '100%', background: '#141416', color: '#e4e6e9', fontSize: '13.5px' }, '.cm-scroller': { fontFamily: '"Cascadia Code", Consolas, ui-monospace, monospace', lineHeight: '1.6' }, '.cm-gutters': { background: '#141416', color: '#5b6068', border: 'none' }, '.cm-activeLine, .cm-activeLineGutter': { background: '#1d1e22' },
+  '.cm-cursor': { borderLeftColor: '#ff8a3d' }, '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': { background: '#37424f !important' }, '.cm-tooltip': { background: '#26272b', border: '1px solid #3c3e44', color: '#e4e6e9' }, '.cm-tooltip-autocomplete ul li[aria-selected]': { background: '#0b63c4', color: '#fff' }, '.cm-lintRange-error': { backgroundImage: 'none', borderBottom: '2px solid #ff5d5d' }, '.cm-diagnostic-error': { borderLeft: '3px solid #ff5d5d' }
+}, { dark: true });
+
+function complete(cx) {
+  const ref = cx.matchBefore(/\$\w*/);
+  if (ref) return { from: ref.from, options: (S.scene?.objects || []).map(o => ({ label: /^[A-Za-z_]\w*$/.test(o.name) ? '$' + o.name : `$"${o.name}"`, type: 'variable', detail: o.mesh })), validFor: /^\$"?[\w ]*"?$/ };
+  const str = cx.matchBefore(/(touch |all\()"\w*/);
+  if (str) { const from = str.from + str.text.indexOf('"') + 1; return { from, options: [...new Set(S.scene.objects.flatMap(o => [o.tag, o.name]).filter(Boolean))].map(label => ({ label, type: 'constant' })) }; }
+  const cam = cx.matchBefore(/\b(camera|mouse)\.\w*/), dot = cx.matchBefore(/\.\w*/), w = cx.matchBefore(/\w+/);
+  const mk = (l, t, info, label = l) => t ? snip(t.replace(/\$(?!\{)/g, '$'), { label, detail: info, type: 'function' }) : { label, detail: info, type: 'property' };
+  if (cam) { const p = cam.text.split('.')[0] + '.'; return { from: cam.from, options: API.flatMap(g => g[1]).filter(a => a[0].startsWith(p)).map(a => mk(a[0], a[1], a[2])) }; }
+  if (dot) return { from: dot.from + 1, options: [...API[1][1].map(a => mk(a[0], a[1], a[2])), ...['x', 'y', 'z', 'rx', 'ry', 'rz', 'yaw', 'pitch', 'scale'].map(label => ({ label, type: 'property' }))] };
+  if (!w && !cx.explicit) return null;
+  const doc = cx.state.doc.toString(); const own = [...new Set([...doc.matchAll(/\b(?:var|const|prop|fn|state)\s+(\w+)/g)].map(m => m[1]))].map(label => ({ label, type: 'variable', boost: 2 }));
+  return { from: w ? w.from : cx.pos, options: [...own, ...API.filter((_, i) => i !== 1).flatMap(g => g[1]).map(a => mk(a[0], a[1], a[2])), ...KEYWORDS.map(label => ({ label, type: 'keyword' }))] };
+}
+
+export class CodeEditor {
+  constructor(host, onChange) { this.host = host; this.onChange = onChange; this.states = new Map(); this.view = null; this.name = null; }
+  make(doc) {
+    return EditorState.create({ doc, extensions: [basicSetup, keymap.of([indentWithTab]), indentUnit.of('  '), lang, indentService.of((cx, pos) => { const l = cx.state.doc.lineAt(pos); let p = l.number > 1 ? cx.state.doc.line(l.number - 1) : null; if (!p) return 0; const ind = /^ */.exec(p.text)[0].length; return Math.max(0, ind + (/\{\s*(\/\/.*)?$/.test(p.text) ? 2 : 0) - (/^\s*\}/.test(l.text) ? 2 : 0)); }), syntaxHighlighting(style), theme, autocompletion({ override: [complete] }), EditorView.updateListener.of(u => { if (u.docChanged && !this.quiet) this.onChange(this.name, u.state.doc.toString()); })] });
+  }
+  open(name, src) {
+    if (this.view && this.name) this.states.set(this.name, this.view.state);
+    let st = this.states.get(name); if (!st || st.doc.toString() !== src) st = this.make(src);
+    this.name = name; if (!this.view) this.view = new EditorView({ state: st, parent: this.host }); else this.view.setState(st);
+  }
+  reset() { this.states.clear(); this.name = null; }
+  diagnose(e) {
+    if (!this.view) return; const len = this.view.state.doc.length;
+    const d = e && e.unit === this.name ? [{ from: Math.min(e.start ?? 0, len), to: Math.min(Math.max(e.end ?? 0, (e.start ?? 0) + 1), len), severity: 'error', message: e.message }] : [];
+    this.view.dispatch(setDiagnostics(this.view.state, d));
+  }
+  goto(line, col = 0) { const l = this.view.state.doc.line(Math.min(line, this.view.state.doc.lines)); const pos = Math.min(l.from + col, l.to); this.view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: 'center' }) }); this.view.focus(); }
+}
