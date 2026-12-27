@@ -20,7 +20,7 @@ const restore = s => {
 export function commit(key = null, what = 'scene') {
   const t = Date.now();
   const s = snap();
-  if (s.core === now.core && ['textures', 'images'].every(k => Object.keys(s[k]).join() === Object.keys(now[k]).join()) && Object.keys(s.meshes).join() === Object.keys(now.meshes).join() && Object.keys(s.sounds).join() === Object.keys(now.sounds).join()) return;
+  if (s.core === now.core && ['textures', 'images'].every(k => Object.keys(s[k]).join() === Object.keys(now[k]).join() && Object.keys(s[k]).every(n => s[k][n] === now[k][n])) && Object.keys(s.meshes).join() === Object.keys(now.meshes).join() && Object.keys(s.sounds).join() === Object.keys(now.sounds).join()) return;
   if (!(key && key === lastKey && t - lastAt < 800)) { past.push(now); if (past.length > 100) past.shift(); }
   now = s; future = []; lastKey = key; lastAt = t; S.dirty = true;
   emit(what); emit('dirty');

@@ -97,6 +97,24 @@ export function coinGame() {
     assets: { meshes: {}, sounds: {}, scripts: { 'Player.as': PLAYER, 'Coin.as': COIN, 'Game.as': GAME, 'Platform.as': PLATFORM } }
   };
 }
+/** Textures on everything, still and animated ones: do not fall in the lava. */
+export function lavaGame() {
+  const g = coinGame(); n = 0; const S = { solid: true }, t = (texture, extra = {}) => ({ ...S, texture, ...extra });
+  const coin = (i, x, y, z) => obj(`Coin ${i}`, 'cylinder', [x, y, z], [0.8, 0.15, 0.8], '#ffd23f', { tag: 'Coin', mobility: 'movable', rx: 90, scripts: [{ asset: 'Coin.as', props: {} }] });
+  return { ...g, name: 'Lava Temple', settings: { ...g.settings, sky: { enabled: true, top: '#2a1c3c', horizon: '#c8603c' }, sun: { yaw: 215, pitch: 50, color: '#ffe2c8', ambient: 0.45 } }, objects: [
+    obj('Player', 'cube', [0, 1.9, -9], [0.9, 1.4, 0.9], '#58b8ff', { mobility: 'movable', scripts: [{ asset: 'Player.as', props: {} }] }),
+    obj('Game', 'empty', [0, 0, 0], [1, 1, 1], '#ffffff', { scripts: [{ asset: 'Game.as', props: {} }] }),
+    obj('Lava', 'cube', [2, -0.5, 0], [30, 1, 26], '#e85a18', { texture: 'lava', textureSize: 5, glow: true, layer: 0 }),
+    obj('Start', 'cube', [0, 0.5, -9], [6, 1, 5], '#a39a8c', t('tiles', { textureSize: 1.5 })), obj('Bridge', 'cube', [0, 0.8, -4], [2, 0.4, 5], '#a8703e', t('wood')),
+    obj('Temple floor', 'cube', [0, 0.5, 3], [12, 1, 9], '#8f8a94', t('tiles', { textureSize: 1.5 })), obj('Temple wall', 'cube', [0, 3, 7.2], [12, 4, 0.6], '#a8583c', t('brick', { textureSize: 1.5 })),
+    obj('Pool', 'cube', [-3.6, 1.04, 2.4], [3, 0.08, 3], '#3f88c8', { texture: 'water', textureSize: 1.5 }), obj('Monitor', 'cube', [2.6, 2.2, 6.6], [2, 2.4, 0.6], '#707a88', t('monitor', { textureSize: 2 })), obj('Energy field', 'cube', [-1.2, 2.2, 6.8], [2, 2.4, 0.3], '#6a4ce0', { texture: 'energy', textureSize: 2, glow: true }),
+    obj('Pillar 1', 'cylinder', [-5.2, 2.6, -0.6], [1, 3.2, 1], '#b0a898', t('stone')), obj('Pillar 2', 'cylinder', [5.2, 2.6, -0.6], [1, 3.2, 1], '#b0a898', t('stone')),
+    obj('Crate 1', 'cube', [3, 1.6, 3], [1.2, 1.2, 1.2], '#b88850', t('crate', { textureSize: 1.2 })), obj('Crate 2', 'cube', [4.3, 2.2, 3.4], [1.2, 2.4, 1.2], '#b88850', t('crate', { textureSize: 1.2 })),
+    obj('Lift', 'cube', [8.6, 0.8, 2], [2.4, 0.4, 2.4], '#46505c', t('arrows', { mobility: 'movable', textureSize: 1.2, scripts: [{ asset: 'Platform.as', props: { distance: 1.6 } }] })),
+    obj('Tower', 'cube', [13, 1, 2], [4, 2, 5], '#8a8078', t('stone')), obj('Danger', 'cube', [13, 2.3, 4.2], [4, 0.6, 0.4], '#e0b82c', t('hazard', { textureSize: 0.6 })),
+    coin(1, 0, 2, -4), coin(2, -3.6, 2, 2.4), coin(3, 4.3, 4.3, 3.4), coin(4, 13, 3, 1), coin(5, 0, 2, 4)
+  ], assets: { ...g.assets, scripts: { ...g.assets.scripts, 'Player.as': PLAYER.replace('self.y < -12', 'self.y < 0.4') } } };
+}
 const WALKER = `// First-person walk. W/S or up/down to walk, A/D or left/right to turn.
 prop speed = 5
 prop turn = 120

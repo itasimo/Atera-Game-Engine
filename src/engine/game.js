@@ -267,7 +267,7 @@ function compileOnce(scene, promoted, hide, { pools, mortal }) {
   const cam = baker.set.camera;
   const camera = { camX: cam.x, camY: cam.y, camZ: cam.z, camYaw: cam.yaw, camPitch: cam.pitch, camFov: cam.fov, camFar: cam.far };
   for (const k in camera) cx.globalVar(k, camera[k]);
-  for (const k of ['dt', 'time', 'fps', 'restart']) cx.globalVar(k, 0); cx.globalVar('detail', 1); cx.globalVar('load', 0);
+  for (const k of ['dt', 'time', 'fps', 'restart']) cx.globalVar(k, 0); cx.globalVar('detail', 1); cx.globalVar('grain', 1); cx.globalVar('load', 0);
   ['sunX', 'sunY', 'sunZ'].forEach((k, i) => cx.globalConst(k, baker.sunHalf[i]));
   const engine = cx.addUnit({ name: 'engine', prefix: '', src: sector ? sectorRuntime : runtime, runtime: true });
 
@@ -319,6 +319,9 @@ function compileOnce(scene, promoted, hide, { pools, mortal }) {
   const shared = [...cx.globals.values()].filter(b => b.name.startsWith('game.') && b.v).map(b => B.set(b.v, b.t === 'str' ? '' : 0));
   const keyNow = [...S.keys].flatMap(k => [B.set('key was ' + k, B.V('key ' + k)), B.set('key ' + k, B.add(B.reporter('sensing_keypressed', { KEY_OPTION: k }, {}), 0))]);
   cx.variable('clock');
+  const simpler = [B.ifElse(B.lt(B.V('detail'), 1.6), [B.change('detail', 0.04)])], richer = [B.ifElse(B.and(B.lt(B.V('load'), 23), B.gt(B.V('detail'), 1)), [B.change('detail', -0.004)])];
+  // textures are the first thing to become simpler, and the last one to come back: the further from the goal, the faster, so that it stops where there is just enough time
+  const slower = baker.consts.TEX ? [B.ifElse(B.lt(B.V('grain'), 4), [B.change('grain', B.mul(B.sub(B.V('load'), 26), 0.004))], simpler)] : simpler, faster = baker.consts.TEX ? [B.ifElse(B.lt(B.V('load'), 25), [B.ifElse(B.gt(B.V('detail'), 1), [B.change('detail', -0.004)], [B.ifElse(B.gt(B.V('grain'), 1), [B.change('grain', B.mul(B.sub(B.V('load'), 26), 0.0025))])])])] : richer;
   const frame = [
     B.set('dt', B.mul(B.sub(days, B.V('clock')), 86400)), B.set('clock', days),
     B.ifElse(B.gt(B.V('dt'), 0.1), [B.set('dt', 0.1)]),
@@ -328,7 +331,7 @@ function compileOnce(scene, promoted, hide, { pools, mortal }) {
     // how long this frame took, in ms: when it gets close to the 33 that Scratch allows, use simpler versions of the objects sooner.
     // Back slowly, and as soon as there is room: one slow moment at the start must not leave the game with less detail
     ...(baker.consts.ADAPT ? [B.set('load', B.add(B.mul(B.V('load'), 0.9), B.mul(B.sub(days, B.V('clock')), 8640000))),
-      B.ifElse(B.gt(B.V('load'), 27), [B.ifElse(B.lt(B.V('detail'), 1.6), [B.change('detail', 0.04)])], [B.ifElse(B.and(B.lt(B.V('load'), 23), B.gt(B.V('detail'), 1)), [B.change('detail', -0.004)])])] : [])
+      B.ifElse(B.gt(B.V('load'), 27), slower, faster)] : [])
   ];
   const main = [
     B.stack('looks_show'),
@@ -374,7 +377,7 @@ export function buildGame(scene, { quick = false } = {}) {
   p.stats = { blocks: p.blockCount, faces: baker.nearFaces, lodFaces: baker.consts.NF - baker.nearFaces, vertices: baker.consts.NV, objects: real, copies: scene.objects.length - real, materials: baker.mats.size, promoted: [...promoted].map(i => scene.objects[i - 1].name), hidden: baker.pvs ? 1 - baker.pvs.drawn : 0 };
   p.pvs = baker.pvs; p.records = baker.records;
   p.baked = baker.view;
-  p.stats.warnings = []; p.stats.stamps = baker.pictures; p.stats.lamps = baker.lamps.map(i => scene.objects[i].name);
+  p.stats.warnings = [...(baker.warnings || [])]; p.stats.stamps = baker.pictures; p.stats.lamps = baker.lamps.map(i => scene.objects[i].name);
   return p;
 }
 export const exportSb3 = (scene, opt) => { const p = buildGame(scene, opt); return { data: packSb3(p), stats: p.stats, baked: p.baked }; };

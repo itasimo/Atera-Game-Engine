@@ -11,6 +11,7 @@ const block = (x, y, w, h, shift, seed) => { const row = Math.floor(y / h), X = 
  * 32 × 32 pixels for each wall texture. at: (column, row from the top) → how bright the color of the wall is there, or another color.
  * Every column becomes a list of strokes, one for each change of color going down, and rows that are the same everywhere are drawn along the whole wall: so big areas
  * of the same color cost less than single pixels. size: how many units it covers.
+ * coarse: the same for 3D objects, where every rectangle is a stroke: diagonal lines become steps.
  */
 export const PATTERNS = {
   plain: { label: 'Plain', size: 2, at: null },
@@ -28,14 +29,34 @@ export const PATTERNS = {
     if (x < 2 || x > 29) return x === 1 || x === 30 ? 0.4 : 0.75; if (x === 15 || x === 16) return x === 15 ? 0.35 : 1.25; if (y === 0) return 1.25; if (y === 31) return 0.4;
     if (y > 13 && y < 18) return (x + y) % 8 < 4 ? '#d8b02c' : '#26262a'; const X = x < 15 ? x - 2 : x - 17, Y = y < 14 ? y : y - 17; return X > 1 && X < 11 && Y > 2 && Y < 12 ? (X === 2 || Y === 3 ? 0.55 : X === 10 || Y === 11 ? 1.2 : 0.82) : 1;
   } },
-  crate: { label: 'Crates', size: 1, at(x, y) { const e = Math.min(x, y, 31 - x, 31 - y); return e === 0 ? 0.4 : e < 4 ? (e === 1 && (x < 16 || y < 16) ? 1.25 : 1.06) : e === 4 ? 0.45 : Math.abs(x - y) < 3 ? 1.08 : Math.abs(x - y) === 3 ? 0.5 : x % 8 === 7 ? 0.62 : 0.84; } },
-  hazard: { label: 'Hazard stripes', size: 1, at: (x, y) => y < 3 || y > 28 ? 0.5 : (x + y) % 16 < 8 ? 1 : 0.18 },
+  crate: { label: 'Crates', size: 1, at(x, y) { const e = Math.min(x, y, 31 - x, 31 - y); return e === 0 ? 0.4 : e < 4 ? (e === 1 && (x < 16 || y < 16) ? 1.25 : 1.06) : e === 4 ? 0.45 : Math.abs(x - y) < 3 ? 1.08 : Math.abs(x - y) === 3 ? 0.5 : x % 8 === 7 ? 0.62 : 0.84; },
+    coarse(x, y) { const e = Math.min(x, y, 31 - x, 31 - y); return e === 0 ? 0.4 : e < 4 ? 1.06 : e === 4 ? 0.45 : y > 12 && y < 19 ? (y === 18 ? 0.5 : 1.06) : x % 8 === 7 ? 0.62 : 0.84; } },
+  hazard: { label: 'Hazard stripes', size: 1, at: (x, y) => y < 3 || y > 28 ? 0.5 : (x + y) % 16 < 8 ? 1 : 0.18, coarse: (x, y) => ((x >> 2) + (y >> 2)) % 4 < 2 ? 1 : 0.18 },
   rock: { label: 'Rock', size: 3, at(x, y) { const v = smooth(x, y, 8, 3) * 0.65 + smooth(x, y, 4, 7) * 0.35, l = smooth(x, wrap(y - 1), 8, 3) * 0.65 + smooth(x, wrap(y - 1), 4, 7) * 0.35, a = step(v, 5), b = step(l, 5); return a < b ? 0.62 : 0.62 + a * 0.6; } },
   computer: { label: 'Computers', size: 2, at(x, y) {
     if (y < 2 || y > 29 || x === 0) return y === 1 || y === 30 ? 1.2 : 0.4; if (x > 2 && x < 18 && y > 4 && y < 17) { if (x === 3 || x === 17 || y === 5 || y === 16) return 0.45; return y % 3 === 1 && x < 6 + Math.floor(noise(2, y) * 11) ? '#6fe08a' : '#10241a'; }
     if (x > 20 && x < 30 && y > 4 && y < 17) return y % 4 === 1 ? 0.45 : (x - 21) % 3 === 1 && y % 4 === 3 ? ['#e05040', '#e8b840', '#58c878', '#5890d8'][(x + y) % 4] : 0.8; if (y > 19 && y < 28) return y % 2 ? 0.5 : 0.95; return 1;
+  } },
+  tiles: { label: 'Floor tiles', size: 2, at(x, y) { const X = x % 16, Y = y % 16; return X === 15 || Y === 15 ? 0.55 : X === 0 || Y === 0 ? 1.15 : (x >> 4) === (y >> 4) ? 1 : 0.88; } },
+  checker: { label: 'Checkerboard', size: 2, at: (x, y) => (x >> 4) === (y >> 4) ? 1 : 0.5 },
+  grass: { label: 'Grass', size: 3, at(x, y) { const X = x >> 1, r = noise(X, (y >> 2) + 40), h = Math.floor(noise(X, (y >> 2) + 77) * 3); return x % 2 || y % 4 > h + 1 ? 1 : r < 0.08 ? 0.78 : r > 0.94 ? 1.22 : 1; } },
+  dirt: { label: 'Dirt', size: 3, at(x, y) { const r = noise((x >> 1) + 5, y + 90); return r < 0.05 ? 0.72 : r > 0.96 ? 1.2 : smooth(x, y, 8, 11) > 0.74 ? 0.88 : 1; } },
+  roof: { label: 'Roof tiles', size: 2, at(x, y) { const b = block(x, y, 8, 8, 4, 3); return b.y === 7 ? 0.5 : b.y === 0 ? 1.2 : b.x === 7 ? 0.62 : b.r > 0.75 ? 0.86 : 1; } },
+  // animated: k is the frame, and the last one leads back to the first
+  water: { label: 'Water', size: 3, frames: 8, fps: 6, at(x, y, k) { const a = smooth(wrap(x + k * 4), y, 8, 21), b = smooth(wrap(x - k * 4), wrap(y + 9), 8, 34), v = (a + b) / 2, d = Math.abs(v - 0.5); return y % 2 === 0 && d < 0.035 ? 1.45 : v > 0.68 ? 1.16 : v < 0.32 ? 0.82 : 1; }, coarse(x, y, k) { const a = smooth(wrap((x & ~3) + k * 4), y & ~3, 8, 21), b = smooth(wrap((x & ~3) - k * 4), wrap((y & ~3) + 9), 8, 34), v = (a + b) / 2; return y % 4 === 0 && Math.abs(v - 0.5) < 0.05 ? 1.4 : 1; } },
+  lava: { label: 'Lava', size: 3, frames: 8, fps: 5, at(x, y, k) { const a = smooth(wrap(x + k * 4), y, 8, 51), b = smooth(x, wrap(y + k * 4), 8, 64), v = (a + b) / 2; return v < 0.36 ? '#7a2010' : v < 0.43 ? '#b8380f' : v > 0.66 ? '#ffd24a' : v > 0.58 ? '#ff9a28' : '#ee5a18'; }, coarse(x, y, k) { const a = smooth(wrap((x & ~3) + k * 4), y & ~3, 8, 51), b = smooth(x & ~3, wrap((y & ~3) + k * 4), 8, 64), v = (a + b) / 2; return v < 0.4 ? '#8c2610' : v > 0.63 ? '#ffb838' : '#ee5a18'; } },
+  energy: { label: 'Energy field', size: 2, frames: 8, fps: 12, at(x, y, k) { const Y = (y + k * 2) % 16; return Y === 0 ? 1.8 : Y < 3 ? 1.35 : Y === 8 ? 0.6 : 1; } },
+  arrows: { label: 'Moving arrows', size: 2, frames: 8, fps: 10, at(x, y, k) { const X = x % 16, d = (y + k * 2 + Math.abs(X - 8)) % 16; return X === 0 ? 0.5 : d < 5 ? '#ffd23c' : 1; }, coarse(x, y, k) { const X = x % 16, d = (y + k * 2 + (X > 7 ? X - 8 >> 2 : 7 - X >> 2) * 4) % 16; return d < 5 ? '#ffd23c' : 1; } },
+  monitor: { label: 'Blinking monitors', size: 2, frames: 6, fps: 4, at(x, y, k) {
+    const X = x % 16, Y = y % 16; if (X === 0 || Y === 15) return 0.45; if (X > 2 && X < 14 && Y > 1 && Y < 10) { if (X === 3 || X === 13 || Y === 2 || Y === 9) return 0.5; return Y % 2 === 0 && X < 5 + Math.floor(noise((x >> 4) * 7 + (y >> 4), Y / 2 + k + 3) * 9) ? (x >> 4) === (y >> 4) ? '#6fe08a' : '#6ab8f0' : '#10241a'; }
+    return Y === 12 && X % 4 === 2 ? noise(x, y + k * 5) > 0.5 ? '#ff6040' : '#58282a' : 1;
   } }
 };
+/** A texture by name, one of these or an imported one: { size, fps, own, frames: [(x, y) → brightness or color] }. Null if it is a single color. */
+export function textureOf(assets, name, coarse = false) {
+  const own = assets?.textures?.[name]; if (own) return { own, size: own.size || 2, fps: own.fps || 8, frames: (own.frames || [own.pixels]).map(px => (x, y) => px[y * TEXELS + x]) };
+  const P = PATTERNS[name]; return P?.at ? { own: null, size: P.size, fps: P.fps || 0, frames: Array.from({ length: P.frames || 1 }, (_, k) => (x, y) => (coarse && P.coarse || P.at)(x, y, k)) } : null;
+}
 const svg = (name, w, h, body) => svgAsset(name, `<svg version="1.1" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" xmlns="http://www.w3.org/2000/svg">${body}</svg>`, w / 2, h);
 const face = (x, y, r, c) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${c}"/>`;
 /** size: width and height in units when added to a map. body: drawing 100 units wide. */
@@ -47,8 +68,8 @@ export const PICTURES = {
   key: { label: 'Key', size: [0.5, 0.7], h: 140, body: '<path d="M50 6a30 30 0 1 0 .1 0zM50 22a14 14 0 1 1-.1 0z" fill="#ffd23c" fill-rule="evenodd"/><path d="M42 62h16v72H42zM58 98h22v12H58zM58 118h16v12H58z" fill="#e8b020"/>' },
   gem: { label: 'Gem', size: [0.5, 0.5], h: 100, body: '<path d="M50 4 94 40 50 98 6 40z" fill="#3fb8ff"/><path d="M50 4 70 40H30z" fill="#a8e2ff"/><path d="M30 40h40L50 98z" fill="#6fcaff"/>' },
   fireball: { label: 'Fireball', size: [0.4, 0.4], h: 100, body: `${face(50, 50, 48, '#e85a18')}${face(50, 50, 34, '#ffb02e')}${face(50, 50, 18, '#fff3b0')}` },
-  torch: { label: 'Torch', size: [0.5, 1.6], h: 320, body: '<path d="M42 120h16v190H42z" fill="#6a5238"/><path d="M18 306h64v14H18z" fill="#4a3a28"/><path d="M26 96h48l-8 30H34z" fill="#8a909a"/><path d="M50 4c8 26 28 40 22 70-3 16-12 24-22 24s-19-8-22-24c-4-26 14-36 22-70z" fill="#ff8c1e"/><path d="M50 44c4 14 13 20 10 36-2 9-5 14-10 14s-8-5-10-14c-3-14 6-20 10-36z" fill="#ffe88a"/>' },
+  torch: { label: 'Torch', size: [0.5, 1.6], h: 320, frames: 4, fps: 8, body: k => `<path d="M42 120h16v190H42z" fill="#6a5238"/><path d="M18 306h64v14H18z" fill="#4a3a28"/><path d="M26 96h48l-8 30H34z" fill="#8a909a"/><g transform="translate(50 98) skewX(${[0, 7, 0, -7][k]}) scale(${k > 1 ? -1 : 1} ${[1, 0.88, 1.03, 0.93][k]}) translate(-50 -98)"><path d="M50 4c8 26 28 40 22 70-3 16-12 24-22 24s-19-8-22-24c-4-26 14-36 22-70z" fill="#ff8c1e"/><path d="M50 44c4 14 13 20 10 36-2 9-5 14-10 14s-8-5-10-14c-3-14 6-20 10-36z" fill="#ffe88a"/></g>` },
   pillar: { label: 'Pillar', size: [0.8, 3], h: 375, body: '<path d="M14 20h72v335H14z" fill="#8d8a84"/><path d="M14 20h18v335H14z" fill="#aaa69e"/><path d="M68 20h18v335H68z" fill="#6c6963"/><path d="M0 0h100v24H0zM0 351h100v24H0z" fill="#9c9890"/>' },
   plant: { label: 'Plant', size: [1, 1.1], h: 110, body: '<path d="M30 82h40l-6 28H36z" fill="#9a5a38"/><path d="M50 84C20 80 6 52 10 24c22 6 34 22 38 44C44 40 48 18 58 2c14 18 14 42 4 66 8-16 18-26 32-28 2 24-16 42-44 44z" fill="#3f8f45"/>' }
 };
-export const pictureOf = name => { const p = PICTURES[name]; return p && svg('thing ' + name, 100, p.h, p.body); };
+export const pictureOf = (name, frame = 0) => { const p = PICTURES[name]; return p && svg('thing ' + name + (frame ? ' ' + (frame + 1) : ''), 100, p.h, typeof p.body === 'function' ? p.body(frame) : p.body); };

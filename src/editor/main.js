@@ -8,12 +8,13 @@ import * as files from './files.js';
 import { thumbnails, meshThumb } from './thumbs.js';
 import { PRIMITIVES, parseObj } from '../engine/meshes.js';
 import { DEFAULT_SETTINGS, DEFAULT_LIGHT, realTime } from '../engine/bake.js';
-import { coinGame, blankGame, houseGame, arenaGame } from '../engine/templates.js';
+import { coinGame, blankGame, houseGame, arenaGame, lavaGame } from '../engine/templates.js';
 import { usesOf, COPIES, MOST } from '../engine/spawn.js';
 import { scriptProps } from '../lang/aterascript.js';
 import { MapView, selectedRoom, pictureUrl, wallLength, uniqueIn } from './mapview.js';
 import { NEW_ROOM, SECTOR_SETTINGS } from '../sector/bake.js';
-import { PATTERNS, PICTURES, TEXELS } from '../sector/textures.js';
+import { PATTERNS, PICTURES } from '../sector/textures.js';
+import { texUrl, textures, moving } from './textures.js';
 import { readImage } from './images.js';
 import { vaultGame, blankLevel } from '../sector/levels.js';
 
@@ -26,7 +27,7 @@ const logs = []; let problems = [];
 
 // ---------------------------------------------------------------- start screen
 const TYPES = {
-  polygon: { label: 'Polygon 3D', img: '/polygon.png', alt: 'Low-poly island rendered by Atera', text: 'Free camera, meshes, lighting and fog. For platformers, racing, exploration.', start: [['coin', 'Coin Island (playable example)', coinGame], ['arena', 'Arena with enemies (example)', arenaGame], ['house', 'House with lamps (example)', houseGame], ['blank', 'Blank scene', blankGame]] },
+  polygon: { label: 'Polygon 3D', img: '/polygon.png', alt: 'Low-poly island rendered by Atera', text: 'Free camera, meshes, lighting and fog. For platformers, racing, exploration.', start: [['coin', 'Coin Island (playable example)', coinGame], ['lava', 'Lava Temple (textures, example)', lavaGame], ['arena', 'Arena with enemies (example)', arenaGame], ['house', 'House with lamps (example)', houseGame], ['blank', 'Blank scene', blankGame]] },
   sector: { label: 'Sector 3D', img: '/sector.png', alt: 'A textured corridor rendered by Atera', text: 'Doom-style rooms with different heights, pixel textures, doors, buttons and portals. Drawn on a map.', start: [['vault', 'The Vault (playable example)', vaultGame], ['level', 'Blank level', blankLevel]] }
 };
 let homeType = 'polygon', homeStart = { polygon: 'coin', sector: 'vault' };
@@ -122,15 +123,12 @@ function addThing(picture, at) {
   S.scene.objects.push(o); S.sel = o.id; commit(); emit('select');
 }
 const thingItems = () => [{ title: 'Map' }, { label: 'Room (drag a rectangle)', icon: 'cube', run: () => setTool('room') }, { label: 'Room (click corners)', icon: 'cube', run: () => setTool('poly') }, { label: 'Portal (click two walls)', icon: 'portal', run: () => setTool('portal') }, '-', { title: 'Things' }, { label: 'Button', icon: 'plus', run: () => addThing('button') }, ...Object.entries(PICTURES).map(([k, p]) => ({ label: p.label, icon: 'cube', run: () => addThing(k) })), ...Object.keys(S.scene.assets.images).map(k => ({ label: k, icon: 'cube', run: () => addThing(k) })), { label: 'Empty (only scripts)', icon: 'empty', run: () => addThing('none') }];
-const texThumbs = new Map();
-/** Small picture of a wall texture in a color. */
-function texUrl(name, hex) {
-  const own = S.scene.assets.textures[name], key = own ? name + own.pixels.join('') : name + hex; if (texThumbs.has(key)) return texThumbs.get(key);
-  const c = h('canvas', { width: TEXELS, height: TEXELS }), g = c.getContext('2d'), rgb = [1, 3, 5].map(k => parseInt(hex.slice(k, k + 2), 16)), P = PATTERNS[name];
-  for (let y = 0; y < TEXELS; y++) for (let x = 0; x < TEXELS; x++) { const v = own ? own.pixels[y * TEXELS + x] : P?.at ? P.at(x, y) : 1; g.fillStyle = typeof v === 'string' ? v : `rgb(${rgb.map(k => Math.min(255, Math.round(k * v))).join()})`; g.fillRect(x, y, 1, 1); }
-  const u = c.toDataURL(); texThumbs.set(key, u); return u;
+/** Choose a texture, with a preview. For imported ones that move, also how fast. */
+function textureFields(label, name, hex, set, none) {
+  const own = S.scene.assets.textures[name], s = h('select', { 'aria-label': label, onchange: () => { set(s.value); details(); } }, none ? h('option', { value: '' }, 'None (single color)') : null, textures().filter(([k]) => !none || k !== 'plain').map(([k, l]) => h('option', { value: k }, l))); s.value = name || '';
+  const edit = (k, v) => { S.scene.assets.textures[name] = { ...own, [k]: v }; commit('texture' + k); };
+  return [field(label, h('div.row', {}, name ? h('img.tex', { src: texUrl(name, hex), alt: '' }) : null, s)), own ? field('Tile size', num(own.size, v => edit('size', v), { step: 0.5, min: 0.25, label: 'Tile size' })) : null, own?.frames ? field('Frames per second', num(own.fps, v => edit('fps', v), { step: 1, min: 0.5, max: 30, label: 'Frames per second' })) : null];
 }
-const textures = () => [...Object.entries(PATTERNS).map(([k, p]) => [k, p.label]), ...Object.keys(S.scene.assets.textures).map(k => [k, k])];
 function renameRoom(r, v) { v = v.trim(); if (!v || v === r.name) return; r.name = uniqueIn(S.scene.map.rooms, v); commit(); }
 function roomDetails(r) {
   const M = S.scene.map, put = (k, v) => { r[k] = v; commit(r.id + k); }, n = (k, label, opt) => field(label, num(r[k] ?? NEW_ROOM[k], v => put(k, v), { step: 0.25, label, ...opt })), c = (k, label) => pickColor(label, r[k] ?? NEW_ROOM[k], v => put(k, v)), w = ed.view.wall, i = M.rooms.indexOf(r);
@@ -138,7 +136,7 @@ function roomDetails(r) {
   ed.details.replaceChildren(...[
     h('div.dhead', {}, icon('cube'), h('input', { value: r.name, 'aria-label': 'Name', onchange: e => renameRoom(r, e.target.value) })),
     sec('Heights', n('floor', 'Floor'), n('ceiling', 'Ceiling'), check('Open sky', !!r.sky, v => { put('sky', v); details(); }), h('div.note', {}, `Scripts can move them: room("${r.name}").ceiling = 0 closes it like a door, room("${r.name}").floor moves it like a lift. Steps up to 0.5 are climbed.`)),
-    sec('Look', field('Wall', h('div.row', {}, h('img.tex', { src: texUrl(r.wall || NEW_ROOM.wall, r.wallColor || NEW_ROOM.wallColor), alt: '' }), (() => { const s = h('select', { 'aria-label': 'Wall texture', onchange: () => { put('wall', s.value); details(); } }, textures().map(([k, l]) => h('option', { value: k }, l))); s.value = r.wall || NEW_ROOM.wall; return s; })())), own ? null : c('wallColor', 'Wall color'), c('floorColor', 'Floor color'), r.sky ? null : c('ceilingColor', 'Ceiling color'), n('light', 'Light', { step: 0.05, min: 0, max: 1 })),
+    sec('Look', ...textureFields('Wall', r.wall || NEW_ROOM.wall, r.wallColor || NEW_ROOM.wallColor, v => put('wall', v)), own ? null : c('wallColor', 'Wall color'), c('floorColor', 'Floor color'), r.sky ? null : c('ceilingColor', 'Ceiling color'), n('light', 'Light', { step: 0.05, min: 0, max: 1 })),
     sec('Portals', portals.map(p => { const to = M.portals.find(q => q.name === p.to), room = to && M.rooms.find(x => x.id === to.room); return h('div.scr', {}, h('header', {}, icon('portal', 14), h('input', { value: p.name, 'aria-label': 'Portal name', onchange: e => { const v = uniqueIn(M.portals.filter(q => q !== p), e.target.value.trim() || p.name); for (const q of M.portals) if (q.to === p.name) q.to = v; p.name = v; commit(); } }), h('button.mini', { title: 'Remove portal', 'aria-label': 'Remove portal ' + p.name, onclick: () => { M.portals = M.portals.filter(q => q !== p && !(q.name === p.to && q.to === p.name)); commit(); details(); } }, icon('x', 13))),
       (() => { const opts = [['', 'Nowhere (a script decides)'], ...M.portals.filter(q => q !== p && Math.abs(wallLength(M.rooms.find(x => x.id === q.room), q.wall) - wallLength(r, p.wall)) < 0.01).map(q => [q.name, `${q.name} (${M.rooms.find(x => x.id === q.room)?.name})`])]; return choose('Leads to', p.to || '', opts, v => { p.to = v || undefined; commit(); }); })(), check('Open', p.open !== false, v => { p.open = v; commit(); }), room ? h('div.note', {}, h('button.btn', { onclick: () => { select(room.id); ed.view.focus(); } }, `Go to ${room.name}`)) : null); }),
       h('div.note', {}, h('button.btn', { onclick: () => { setTool('portal'); if (at >= 0) { ed.view.link = { r, i: at }; ed.view.draw(); } } }, icon('portal', 14), at >= 0 ? `Portal from this wall (${wallLength(r, at).toFixed(2)} long)` : 'Make a portal'), h('p', {}, 'A portal joins two walls of the same length, wherever they are: what is beyond is seen and walked into without a jump.'))),
@@ -188,15 +186,15 @@ const addItems = () => sector() ? thingItems() : [{ title: 'Shapes' }, ...Object
 
 // ---------------------------------------------------------------- assets
 async function importFiles() {
-  const list = await (sector() ? files.pick(['png', 'jpg', 'jpeg', 'wav', 'mp3', 'as'], 'Pictures, sounds and scripts', true) : files.pick(['obj', 'mtl', 'wav', 'mp3', 'as'], 'Meshes, sounds and scripts', true)); if (list.length) importList(list);
+  const list = await (sector() ? files.pick(['png', 'jpg', 'jpeg', 'gif', 'wav', 'mp3', 'as'], 'Pictures, sounds and scripts', true) : files.pick(['obj', 'mtl', 'png', 'jpg', 'jpeg', 'gif', 'wav', 'mp3', 'as'], 'Meshes, textures, sounds and scripts', true)); if (list.length) importList(list);
 }
 async function importList(list) {
   const A = S.scene.assets, text = f => new TextDecoder().decode(f.bytes);
   for (const f of list) {
     const [, base, ext] = /^(.*)\.(\w+)$/.exec(f.name) || [, f.name, '']; const k = ext.toLowerCase();
     try {
-      if (sector() && ['png', 'jpg', 'jpeg'].includes(k)) {
-        const a = await dialog(`Use ${f.name} as`, h('p', {}, 'A wall texture becomes 32 x 32 pixels with 12 colors. A picture is for things: enemies, objects, trees.'), ['Cancel', 'Picture of a thing', 'Wall texture']); if (!a || a === 'Cancel') continue;
+      if (['png', 'jpg', 'jpeg', 'gif'].includes(k)) {
+        const a = !sector() ? 'Wall texture' : await dialog(`Use ${f.name} as`, h('p', {}, 'A wall texture becomes 32 x 32 pixels with 12 colors. A picture is for things: enemies, objects, trees. Animated GIFs keep moving, and so does a texture made of square pictures in a row.'), ['Cancel', 'Picture of a thing', 'Wall texture']); if (!a || a === 'Cancel') continue;
         if (a === 'Wall texture') A.textures[PATTERNS[base] ? base + ' texture' : base] = await readImage(f.bytes, 'texture'); else A.images[PICTURES[base] || ['none', 'button'].includes(base) ? base + ' picture' : base] = await readImage(f.bytes, 'picture');
       } else if (k === 'obj' && !sector()) {
         const m = list.find(x => x.name.toLowerCase() === base.toLowerCase() + '.mtl') || list.find(x => /\.mtl$/i.test(x.name));
@@ -222,7 +220,7 @@ async function newScript(attach) {
 function openScript(n) { if (!S.open.includes(n)) S.open.push(n); setTab(n); }
 function closeScript(n) { S.open = S.open.filter(x => x !== n); if (S.tab === n) setTab('viewport'); else tabs(); }
 async function deleteAsset(kind, n) {
-  if (kind === 'textures') for (const q of S.scene.map.rooms) if (q.wall === n) q.wall = NEW_ROOM.wall;
+  if (kind === 'textures') { for (const q of S.scene.map?.rooms || []) if (q.wall === n) q.wall = NEW_ROOM.wall; for (const o of S.scene.objects) if (o.texture === n) delete o.texture; }
   if (kind === 'images') for (const o of S.scene.objects) if (o.picture === n) o.picture = 'none';
   const used = S.scene.objects.filter(o => kind === 'meshes' ? o.mesh === n : kind === 'scripts' && (o.scripts || []).some(s => s.asset === n));
   if (used.length && await dialog(`Delete ${n}?`, h('p', {}, `It is used by ${used.length} object${used.length > 1 ? 's' : ''}. ${kind === 'meshes' ? 'They will become cubes.' : 'It will be removed from them.'}`), ['Cancel', 'Delete']) !== 'Delete') return;
@@ -231,8 +229,8 @@ async function deleteAsset(kind, n) {
 }
 async function renameAsset(kind, n) {
   let v = await ask('Rename', n.replace(/\.as$/, '')); if (!v) return; if (kind === 'scripts') v = v.replace(/\.as$/, '') + '.as'; const A = S.scene.assets[kind];
-  if (v === n) return; if (v in A || PRIMITIVES[v] || v === 'empty' || (sector() && (PICTURES[v] || PATTERNS[v] || v === 'button'))) return toast('That name is already used', true);
-  A[v] = A[n]; delete A[n]; if (kind === 'textures') for (const q of S.scene.map.rooms) if (q.wall === n) q.wall = v; if (kind === 'images') for (const o of S.scene.objects) if (o.picture === n) o.picture = v; for (const o of S.scene.objects) { if (kind === 'meshes' && o.mesh === n) o.mesh = v; if (kind === 'scripts') (o.scripts || []).forEach(s => { if (s.asset === n) s.asset = v; }); }
+  if (v === n) return; if (v in A || PRIMITIVES[v] || v === 'empty' || PATTERNS[v] || (sector() && (PICTURES[v] || v === 'button'))) return toast('That name is already used', true);
+  A[v] = A[n]; delete A[n]; if (kind === 'textures') { for (const q of S.scene.map?.rooms || []) if (q.wall === n) q.wall = v; for (const o of S.scene.objects) if (o.texture === n) o.texture = v; } if (kind === 'images') for (const o of S.scene.objects) if (o.picture === n) o.picture = v; for (const o of S.scene.objects) { if (kind === 'meshes' && o.mesh === n) o.mesh = v; if (kind === 'scripts') (o.scripts || []).forEach(s => { if (s.asset === n) s.asset = v; }); }
   S.open = S.open.map(x => x === n ? v : x); if (S.tab === n) setTab(v); commit(null, 'assets'); emit('scene');
 }
 
@@ -255,8 +253,9 @@ function details() {
     sec('Transform', n3('Location', ['x', 'y', 'z'], 0.25), n3('Rotation', ['rx', 'ry', 'rz'], 5), n3('Scale', ['sx', 'sy', 'sz'], 0.25, 0)),
     o.light ? lightSection(o) : null,
     o.light ? null : sec('Mesh', choose('Mesh', o.mesh, meshes, v => { o.mesh = v; commit(); }),
-      imported ? check('Single color', !!o.overrideColor, v => { o.overrideColor = v; commit(); }) : null,
-      !imported || o.overrideColor ? pickColor('Color', o.color, v => put('color', v)) : null,
+      ...(o.mesh === 'empty' ? [] : textureFields('Texture', o.texture, o.color || '#c8c8c8', v => { if (v) o.texture = v; else delete o.texture; commit(); }, true)), o.texture ? field('Texture scale', num(o.textureSize ?? 1, v => put('textureSize', v), { step: 0.25, min: 0.1, label: 'Texture scale' })) : null,
+      imported && !o.texture ? check('Single color', !!o.overrideColor, v => { o.overrideColor = v; commit(); }) : null,
+      S.scene.assets.textures[o.texture] ? null : !imported || o.overrideColor || o.texture ? pickColor('Color', o.color, v => put('color', v)) : null,
       check('Glow (no shading)', !!o.glow, v => put('glow', v)), check('Double-sided', !!o.doubleSided, v => put('doubleSided', v)), !realTime(o) || o.mobility === 'movable' ? check(realTime(o) ? 'Round shadow' : 'Casts shadows', o.castShadow !== false, v => put('castShadow', v)) : null, check('Visible', o.visible !== false, v => put('visible', v))),
     o.light ? null : sec('Lighting', check('Bake light', !realTime(o), v => { put('bake', v); details(); }, o.mobility === 'movable'), h('div.note', {}, o.mobility === 'movable' ? 'Movable objects are always lit in real time.' : realTime(o) ? 'Lit in real time by where it is and by the lamps near it. It costs more, and casts no baked shadow.' : 'Light and shadows are computed at export and cost nothing in the game. Turn it off to light this object in real time.')),
     o.light ? null : sec('Gameplay', choose('Mobility', o.mobility, [['static', 'Static (fastest)'], ['movable', 'Movable']], v => { put('mobility', v); details(); }), check('Solid', !!o.solid, v => put('solid', v)),
@@ -305,13 +304,13 @@ function bottom() {
   const A = S.scene.assets, show = k => cat === 'all' || cat === k;
   const card = (k, n, label, ty, th, opts = {}) => h('button.asset', { 'data-k': k, title: opts.tip || label, draggable: !!opts.drag, ondragstart: e => e.dataTransfer.setData('atera', JSON.stringify({ k, n })), ondblclick: opts.open, onkeydown: e => { if (e.key === 'Enter') opts.open?.(); }, oncontextmenu: e => { e.preventDefault(); if (opts.kind) menu(e.clientX, e.clientY, [{ label: 'Rename…', run: () => renameAsset(opts.kind, n) }, { label: 'Delete', run: () => deleteAsset(opts.kind, n) }]); } }, h('span.th', {}, th), h('span.nm', {}, label), h('span.ty', {}, ty));
   const img = (k) => h('img', { src: k in PRIMITIVES ? thumbnails()[k] : meshThumb(S.scene, k), alt: '', draggable: false });
-  ed.bottom.replaceChildren(h('div.bar', {}, h('button.btn.primary', { onclick: importFiles }, 'Import…'), h('button.btn', { onclick: () => newScript() }, icon('plus', 14), 'Script'), h('span.sep'), (sector() ? [['all', 'All'], ['picture', 'Things'], ['texture', 'Wall textures'], ['script', 'Scripts'], ['sound', 'Sounds']] : [['all', 'All'], ['shape', 'Shapes'], ['mesh', 'Meshes'], ['script', 'Scripts'], ['sound', 'Sounds']]).map(([k, l]) => h('button.cat' + (cat === k ? '.on' : ''), { onclick: () => { cat = k; bottom(); } }, l)), h('span.grow'), h('span.dim', {}, sector() ? 'Drag things onto the map and textures onto a room' : 'Drag onto the scene, or double-click')),
+  ed.bottom.replaceChildren(h('div.bar', {}, h('button.btn.primary', { onclick: importFiles }, 'Import…'), h('button.btn', { onclick: () => newScript() }, icon('plus', 14), 'Script'), h('span.sep'), (sector() ? [['all', 'All'], ['picture', 'Things'], ['texture', 'Wall textures'], ['script', 'Scripts'], ['sound', 'Sounds']] : [['all', 'All'], ['shape', 'Shapes'], ['mesh', 'Meshes'], ['texture', 'Textures'], ['script', 'Scripts'], ['sound', 'Sounds']]).map(([k, l]) => h('button.cat' + (cat === k ? '.on' : ''), { onclick: () => { cat = k; bottom(); } }, l)), h('span.grow'), h('span.dim', {}, sector() ? 'Drag things onto the map and textures onto a room' : 'Drag onto the scene, or double-click. Textures go onto an object')),
     h('div.assets', {},
       show('script') && Object.entries(A.scripts).map(([n, s]) => card('script', n, n, `${s.split('\n').length} lines`, icon('code', 34), { drag: 1, open: () => openScript(n), kind: 'scripts', tip: n + ': drag onto an object to attach' })),
       !sector() && show('mesh') && Object.entries(A.meshes).map(([n, m]) => card('mesh', n, n, `${m.faces.length} faces`, img(n), { drag: 1, open: () => add(n), kind: 'meshes' })),
       show('sound') && Object.entries(A.sounds).map(([n, s]) => card('sound', n, n, `${(s.samples / s.rate).toFixed(1)} s`, icon('sound', 34), { open: () => new Audio(`data:audio/${s.format === 'mp3' ? 'mpeg' : 'wav'};base64,${s.data}`).play(), kind: 'sounds', tip: `play("${n}")` })),
       sector() && show('picture') && [['button', { label: 'Button' }], ...Object.entries(PICTURES), ...Object.keys(A.images).map(k => [k, null])].map(([n, p]) => card('picture', n, p?.label || n, p ? 'thing' : 'imported', n === 'button' ? h('span.btnpic') : h('img.fit', { src: pictureUrl(S.scene, n), alt: '', draggable: false }), { drag: 1, open: () => addThing(n), kind: p ? null : 'images' })),
-      sector() && show('texture') && textures().map(([n, l]) => card('texture', n, l, A.textures[n] ? 'imported' : 'any color', h('img.pix', { src: texUrl(n, selectedRoom()?.wallColor || '#a08470'), alt: '', draggable: false }), { drag: 1, open: () => { const q = selectedRoom(); if (!q) return toast('Select a room first', true); q.wall = n; commit(); details(); }, kind: A.textures[n] ? 'textures' : null })),
+      show('texture') && textures().map(([n, l]) => card('texture', n, l.replace(' (animated)', ''), moving(n) ? 'animated' : A.textures[n] ? 'imported' : 'any color', h('img.pix', { src: texUrl(n, (sector() ? selectedRoom()?.wallColor : selected()?.color) || '#a08470'), alt: '', draggable: false }), { drag: 1, open: () => { const q = sector() ? selectedRoom() : selected(); if (!q || q.mesh === 'empty') return toast(sector() ? 'Select a room first' : 'Select an object first', true); q[sector() ? 'wall' : 'texture'] = n; commit(); details(); }, kind: A.textures[n] ? 'textures' : null })),
       !sector() && show('shape') && Object.entries(PRIMITIVES).map(([n, p]) => card('shape', n, p.label, `${p.make().faces.length} faces`, img(n), { drag: 1, open: () => add(n) })),
       (cat === 'mesh' && !Object.keys(A.meshes).length) ? h('div.note', {}, 'Import an .obj file, together with its .mtl for colors.') : cat === 'sound' && !Object.keys(A.sounds).length ? h('div.note', {}, 'Import .wav or .mp3 files, then use play("name") in a script.') : null));
 }
@@ -365,7 +364,7 @@ function build() {
   stage.addEventListener('dragover', over); stage.addEventListener('dragleave', () => stage.classList.remove('drop'));
   stage.addEventListener('drop', x => {
     stage.classList.remove('drop'); const raw = x.dataTransfer.getData('atera'); if (!raw || S.tab !== 'viewport') return; x.preventDefault(); const { k, n } = JSON.parse(raw);
-    if (k === 'script') { const id = e.view.hit(x)?.id; const o = S.scene.objects.find(y => y.id === id); if (!o) return toast('Drop the script on an object', true); if (!o.scripts?.some(s => s.asset === n)) (o.scripts ||= []).push({ asset: n, props: {} }); S.sel = o.id; commit(); emit('select'); } else if (k === 'picture') addThing(n, e.view.hit(x).point); else if (k === 'texture') { const q = e.view.hit(x).room; if (!q) return toast('Drop the texture on a room', true); q.wall = n; S.sel = q.id; commit(); emit('select'); } else add(n, e.view.hit(x)?.point);
+    if (k === 'script') { const id = e.view.hit(x)?.id; const o = S.scene.objects.find(y => y.id === id); if (!o) return toast('Drop the script on an object', true); if (!o.scripts?.some(s => s.asset === n)) (o.scripts ||= []).push({ asset: n, props: {} }); S.sel = o.id; commit(); emit('select'); } else if (k === 'picture') addThing(n, e.view.hit(x).point); else if (k === 'texture' && !sector()) { const id = e.view.hit(x)?.id, o = S.scene.objects.find(y => y.id === id); if (!o || o.mesh === 'empty') return toast('Drop the texture on an object', true); o.texture = n; S.sel = o.id; commit(); emit('select'); } else if (k === 'texture') { const q = e.view.hit(x).room; if (!q) return toast('Drop the texture on a room', true); q.wall = n; S.sel = q.id; commit(); emit('select'); } else add(n, e.view.hit(x)?.point);
   });
   root.addEventListener('dragover', x => { if (x.dataTransfer.types.includes('Files')) x.preventDefault(); });
   root.addEventListener('drop', async x => { if (!x.dataTransfer.files.length) return; x.preventDefault(); importList(await Promise.all([...x.dataTransfer.files].map(async f => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) })))); });

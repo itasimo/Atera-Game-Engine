@@ -8,6 +8,7 @@ import { bury, tree, hull } from './order.js';
 import { svgAsset } from '../compiler/sb3.js';
 import { impostors, packs, roundShadows, FLATS, VIEWS, TILTS } from './impostor.js';
 import { reach, FALL, INV } from './moving.js';
+import { Texturer, prepare, mapper, unplace } from './texture.js';
 
 // A ramp has 20 shades: 1-4 are darker than the ambient light (closed rooms), 5-20 go from ambient to full sun.
 export const DARK = 4, LEVELS = 16 + DARK, FOGS = 8, NEAR = 0.1, SAFE_NEAR = 0.25;
@@ -86,9 +87,10 @@ export class Baker {
     });
     const light = new Lighting({ sun: this.sun(), sunColor: rgb(sun.color).map(v => v / 255), ambient: sun.ambient, indoor: bake.shadows ? bake.indoor : 1, shadows: bake.shadows, lights });
     for (const s of statics) if (s.o.visible !== false && !s.o.glow && s.o.castShadow !== false && s.verts.length) light.occluder(s.verts, s.world, s.closed);
-    const key = JSON.stringify([sun, bake, lights, statics.map(s => [s.o.castShadow, s.o.glow, s.o.visible, s.verts, s.faces.map(f => f.v)])]);
+    const tile = o => o.tex ? o.tex.size * (o.textureSize || 1) : 0;
+    const key = JSON.stringify([sun, bake, lights, statics.map(s => [tile(s.o), s.o.castShadow, s.o.glow, s.o.visible, s.verts, s.faces.map(f => f.v)])]);
     if (Baker.last?.key !== key) {
-      const trees = lightTrees(light, statics.map(s => ({ verts: s.verts, faces: s.faces.map(f => ({ ...f, glow: s.o.glow })) })), bake.faces);
+      const trees = lightTrees(light, statics.map(s => ({ verts: s.verts, tile: tile(s.o), faces: s.faces.map(f => ({ ...f, glow: s.o.glow })) })), bake.faces);
       Baker.last = { key, trees, verts: statics.map(s => s.verts), probes: null };
     }
     statics.forEach((s, i) => { s.trees = Baker.last.trees[i]; s.verts = Baker.last.verts[i]; });
@@ -185,10 +187,12 @@ export class Baker {
   }
 
   bake(promoted = new Set()) {
-    const objs = this.scene.objects;
+    // a textured object is the main color of its texture, wherever the strokes are not drawn
+    const objs = this.scene.objects.map(o => { const tex = o.texture && o.mesh !== 'empty' && prepare(this.scene, o.texture, o.color || '#c8c8c8'); if (o.texture && !tex && o.texture !== 'plain') this.warnings.push(`${o.name}: there is no texture called "${o.texture}"`); return tex ? { ...o, tex, color: tex.main, overrideColor: true } : o; });
     this.lamps = objs.map((o, i) => i).filter(i => objs[i].light && (realTime(objs[i]) || promoted.has(i + 1)));
     const L = this.lists = {}; const add = (k, v) => (L[k] ||= []).push(v);
     for (const k of ['vx', 'vy', 'vz', 'fa', 'fb', 'fc', 'fd', 'fnx', 'fny', 'fnz', 'fnd', 'fmat', 'shade', 'solids', 'qX', 'qY', 'qZ', 'qD']) L[k] = [];
+    const tx = new Texturer(L), light32 = c => c.map(v => Math.round(v * 32) / 32); L.tex = []; this.textured = false;
     const sun = this.sun(), { buckets: NB, maxFace, lod } = this.set.render, chunks = [];
     const layers = Math.max(1, ...objs.map(o => 1 + (o.layer ?? 1)));
     // ---- 1. geometry
@@ -200,7 +204,7 @@ export class Baker {
         let verts = m.verts, faces = m.faces.map(f => flip ? { ...f, v: f.v.slice().reverse() } : f), world = faces;
         if (!dyn) {
           verts = verts.map(v => apply(rot, v.map((c, k) => c * scale[k])).map((c, k) => c + pos[k])); world = faces;
-          if ((o.layer ?? 1) !== 0) ({ verts, faces } = tessellate({ verts, faces }, o.maxFace ?? maxFace));
+          if ((o.layer ?? 1) !== 0) ({ verts, faces } = tessellate({ verts, faces }, o.maxFace ?? maxFace, o.tex ? o.tex.size * (o.textureSize || 1) : 0));
         }
         if (o.doubleSided) faces = faces.flatMap(f => [f, { ...f, v: f.v.slice().reverse() }]);
         return { verts, faces, world };
@@ -217,17 +221,18 @@ export class Baker {
     L.pQ0 = []; L.pQN = []; L.pV0 = []; L.pVN = [];
     const GEO = ['oT0', 'oTN', 'oQ0', 'oQN', 'oV0', 'oVN', 'oP0', 'oPN'], geo = Object.fromEntries(GEO.map(k => [k, []]));
     this.faceAt = new Map();
-    const emit = (o, dyn, verts, faces, to, view) => {
+    const emit = (o, dyn, verts, faces, to, view, map) => {
       const V0 = L.vx.length, used = new Map();
       const at = i => { if (!used.has(i)) { used.set(i, L.vx.length + 1); const v = verts[i]; add('vx', R3(v[0])); add('vy', R3(v[1])); add('vz', R3(v[2])); } return used.get(i); };
       const put = f => {
         const n = normal(verts, f.v), c = f.v.map(i => verts[i]).reduce((a, b) => a.map((x, k) => x + b[k] / f.v.length), [0, 0, 0]);
         const hex = f.color && !o.overrideColor ? f.color : o.color || '#c8c8c8';
+        const tex = map && o.tex, uv = tex && map(f.v.map(i => verts[i]), n);
         const w = f.v.slice().reverse().map(at); // counter-clockwise on screen
         add('fa', w[0]); add('fb', w[1]); add('fc', w[2]); add('fd', w[3] || 0); this.faceAt.set(f, L.fa.length);
         add('fnx', R3(n[0])); add('fny', R3(n[1])); add('fnz', R3(n[2])); add('fnd', R3(dot(n, c)));
-        if (dyn) { add('fmat', this.material(hex, o.glow) + this.mid); add('shade', 0); }
-        else { const alb = rgb(hex), lit = alb.map((v, k) => v * f.rgb[k]); add('fmat', 0); this.look[L.fa.length] = { lit, alb: o.glow ? [0, 0, 0] : alb }; add('shade', this.lit(lit)); view?.faces.push({ v: f.v, rgb: lit.map(v => Math.min(255, v)), alb: o.glow ? [0, 0, 0] : alb }); }
+        if (dyn) { add('fmat', this.material(hex, o.glow) + this.mid); add('shade', 0); if (tex) L.tex[L.fa.length - 1] = tx.add(L.fa.length, uv.slice().reverse(), tex, o.textureSize || 1, tx.palette(['live', tex.name, o.glow, ...tex.colors].join(), () => tex.colors.map(c => this.material(c, o.glow) + this.mid))); }
+        else { const alb = rgb(hex), lum = tex ? light32(f.rgb) : f.rgb, lit = alb.map((v, k) => v * lum[k]); if (tex) L.tex[L.fa.length - 1] = tx.add(L.fa.length, uv.slice().reverse(), tex, o.textureSize || 1, tx.palette([tex.name, ...lum, ...tex.colors].join(), () => tex.colors.map(c => this.lit(rgb(c).map((v, k) => v * lum[k]))))); add('fmat', 0); this.look[L.fa.length] = { lit, alb: o.glow ? [0, 0, 0] : alb }; add('shade', this.lit(lit)); view?.faces.push({ v: f.v, rgb: lit.map(v => Math.min(255, v)), alb: o.glow ? [0, 0, 0] : alb, ...(tex && { uv, light: f.rgb, glow: !!o.glow }) }); }
       };
       const tri = faces.filter(f => f.v.length === 3), planes = dyn ? [] : coplanar(verts, faces), own = new Set(planes.flat()), qd = faces.filter(f => f.v.length === 4 && !own.has(f));
       to('oT0', L.fa.length + 1); tri.forEach(put); to('oTN', tri.length); to('oQ0', L.fa.length + 1); qd.forEach(put); to('oQN', qd.length);
@@ -240,7 +245,7 @@ export class Baker {
     const flat = (trees, min) => trees.flatMap(t => leaves(t, min)).map(n => ({ ...n.f, v: n.v, rgb: n.rgb }));
     items.forEach((it, idx) => {
       const { o, dyn, pos, scale, verts } = it;
-      const near = dyn ? it.faces : flat(it.trees, 0), view = dyn ? null : { id: o.id, verts, faces: [] }; if (view) this.view.push(view);
+      const near = dyn ? it.faces : flat(it.trees, 0), view = dyn ? null : { id: o.id, verts, faces: [], tile: o.tex ? o.tex.size * (o.textureSize || 1) : 0 }; if (view) this.view.push(view);
       // big static objects are cut into blocks: each one is culled and simplified on its own
       const own = []; if (!dyn && near.length > 6 && verts.length) {
         const span = Math.max(...[0, 1, 2].map(k => verts.reduce((m, v) => Math.max(m, v[k]), -1e9) - verts.reduce((m, v) => Math.min(m, v[k]), 1e9)));
@@ -255,11 +260,12 @@ export class Baker {
           if (cells.size > 1) own.push(...cells.values()); break;
         }
       }
+      if (o.tex) { const back = dyn ? v => v.map((c, k) => c * scale[k]) : unplace(o, pos), m = mapper(verts.map(back)), turn = dyn ? null : unplace(o, [0, 0, 0]); it.map = (ps, n) => m(ps.map(back), dyn ? (() => { const s = n.map((v, k) => v / scale[k]), l = Math.hypot(...s); return s.map(v => v / l); })() : turn(n)); }
       if (own.length) { emit(o, dyn, verts, [], (k, v) => geo[k].push(v)); chunks.push({ it, own, view }); }
-      else drawAs.set(idx + 1, emit(o, dyn, verts, near, (k, v) => geo[k].push(v), view));
+      else drawAs.set(idx + 1, emit(o, dyn, verts, near, (k, v) => geo[k].push(v), view, it.map));
       const ref = dyn ? [0, 0, 0] : pos, R = Math.max(0.01, ...verts.map(v => Math.hypot(v[0] - ref[0], v[1] - ref[1], v[2] - ref[2])));
       if (dyn ? near.length : near.length && !own.length) this.records.push(dyn ? { id: idx + 1 } : { id: idx + 1, layer: o.layer ?? 1, verts, faces: near, twoSided: o.doubleSided });
-      if (!dyn && near.length && !own.length) solid.push({ id: idx + 1, o, verts, near });
+      if (!dyn && near.length && !own.length) solid.push({ id: idx + 1, o, verts, near, map: it.map });
       add('oR', own.length ? 0 : R3(R));
       // simpler versions, used when the object gets small on screen
       const size = R * (dyn ? Math.max(...scale.map(Math.abs)) : 1); let count = near.length, chain = [];
@@ -281,7 +287,7 @@ export class Baker {
         } else distant.push({ id: idx + 1, name, pos, d: R * F0 / STAMP * lod, key: JSON.stringify([o.mesh, o.color, o.overrideColor, o.glow, o.doubleSided, scale.map(v => (v / by).toFixed(1)), [o.rx, o.ry, o.rz].map(v => Math.round((v || 0) / 15))]), R, verts: verts.map(v => v.map((c, k) => c - pos[k])), faces: it.trees.map(t => ({ v: t.v, rgb: rgb(hexOf(t.f)).map((v, k) => v * t.rgb[k]) })) });
       }
       add('oFar1', chain[0] ? R3(chain[0].d) : 1e9); add('oFar2', chain[1] ? R3(chain[1].d) : 1e9); add('oLod', 0);
-      if (chain.length) extra.push({ idx, o, dyn, chain });
+      if (chain.length) extra.push({ idx, o, dyn, chain, map: it.map });
       add('iX', pos[0]); add('iY', pos[1]); add('iZ', pos[2]);
       add('iRX', o.rx || 0); add('iRY', o.ry || 0); add('iRZ', o.rz || 0);
       add('iSX', scale[0]); add('iSY', scale[1]); add('iSZ', scale[2]);
@@ -305,14 +311,14 @@ export class Baker {
       const near = flat(trees, 0); if (!near.length) continue;
       const used = [...new Set(near.flatMap(f => f.v))].map(i => it.verts[i]), lo = [0, 1, 2].map(k => Math.min(...used.map(v => v[k]))), hi = [0, 1, 2].map(k => Math.max(...used.map(v => v[k])));
       const c = lo.map((v, k) => (v + hi[k]) / 2), R = Math.max(...used.map(v => Math.hypot(...v.map((x, k) => x - c[k])))), idx = geo.oT0.length;
-      solid.push({ id: idx + 1, o: it.o, verts: it.verts, near }); this.records.push({ id: idx + 1, layer: it.o.layer ?? 1, verts: it.verts, faces: near, twoSided: it.o.doubleSided, sides: it.sides });
-      drawAs.set(idx + 1, emit(it.o, false, it.verts, near, (k, v) => geo[k].push(v), view));
+      solid.push({ id: idx + 1, o: it.o, verts: it.verts, near, map: it.map }); this.records.push({ id: idx + 1, layer: it.o.layer ?? 1, verts: it.verts, faces: near, twoSided: it.o.doubleSided, sides: it.sides });
+      drawAs.set(idx + 1, emit(it.o, false, it.verts, near, (k, v) => geo[k].push(v), view, it.map));
       ['iX', 'iY', 'iZ'].forEach((k, i) => add(k, R3(c[i]))); for (const k of ['iRX', 'iRY', 'iRZ']) add(k, 0); for (const k of ['iSX', 'iSY', 'iSZ']) add(k, 1);
       add('iVis', it.o.visible === false ? 0 : 1); add('iLive', 1); add('oDyn', 0); add('oRound', 0); add('oLayer', (it.o.layer ?? 1) + 1); add('oHull', !it.o.doubleSided && hull(it.verts, near, 0.01) ? 1 : 0); add('oR', R3(R));
       const chain = []; let count = near.length;
       if (lod > 0) for (const px of [10, 22]) { const d = R + F0 / 11 * (px / 10) * lod, ff = flat(trees, px * (d - R) / F0); if (ff.length > count * 0.75) continue; count = ff.length; chain.push({ d, fv: it.verts, ff }); }
       add('oFar1', chain[0] ? R3(chain[0].d) : 1e9); add('oFar2', chain[1] ? R3(chain[1].d) : 1e9); add('oLod', 0);
-      if (chain.length) extra.push({ idx, o: it.o, dyn: false, chain });
+      if (chain.length) extra.push({ idx, o: it.o, dyn: false, chain, map: it.map });
     }
     const NDRAW = geo.oT0.length, T = tree(this.records.filter(r => r.faces), layers); Object.assign(L, T); const TN = T.tA.length;
     L.mov = this.records.filter(r => !r.faces).map(r => r.id); L.tHas = new Array(TN).fill(0); L.tHead = new Array(TN).fill(0); L.mNext = new Array(NDRAW).fill(0); L.oFront = new Array(NDRAW).fill(0); L.stack = new Array(TN + 2).fill(0);
@@ -321,14 +327,14 @@ export class Baker {
     L.todo = new Array(NDRAW * 3 + 9).fill(0);
     for (const r of this.records) r.near = drawAs.get(r.id);
     this.nearFaces = L.fa.length;
-    for (const { idx, o, dyn, chain } of extra) { L.oLod[idx] = geo.oT0.length + 1; for (const { fv, ff } of chain) emit(o, dyn, fv, ff, (k, v) => geo[k].push(v)); }
+    for (const { idx, o, dyn, chain, map } of extra) { L.oLod[idx] = geo.oT0.length + 1; for (const { fv, ff } of chain) emit(o, dyn, fv, ff, (k, v) => geo[k].push(v), null, map); }
     // finer versions of static objects, used only while a moving lamp is near them
     const lit = [], fine = this.piece(); L.oFine = new Array(NDRAW).fill(0);
     const coarse = solid.reduce((s, { verts, near }) => s + tessellate({ verts, faces: near }, fine).faces.length, 0) > 1500; // too many to look at one by one
-    if (this.lamps.length) for (const { id, o, verts, near } of solid) {
+    if (this.lamps.length) for (const { id, o, verts, near, map } of solid) {
       near.forEach((f, i) => { f.i = i; });
       const m = tessellate({ verts, faces: near.map(f => ({ ...f })) }, fine), f0 = L.fa.length, rec = this.records.find(r => r.id === id); if (!coarse) rec.units = m;
-      L.oFine[id - 1] = geo.oT0.length + 1; rec.fine = emit(o, false, m.verts, m.faces, (k, v) => geo[k].push(v));
+      L.oFine[id - 1] = geo.oT0.length + 1; rec.fine = emit(o, false, m.verts, m.faces, (k, v) => geo[k].push(v), null, map);
       if (!o.glow) for (let f = f0; f < L.fa.length; f++) { const q = [L.fa[f], L.fb[f], L.fc[f], L.fd[f]].filter(Boolean).map(i => [L.vx[i - 1], L.vy[i - 1], L.vz[i - 1]]); lit.push({ id: f + 1, rec: id, c: [0, 1, 2].map(k => R3(q.reduce((a, p) => a + p[k], 0) / q.length)), n: [L.fnx[f], L.fny[f], L.fnz[f]], d: L.fnd[f] }); }
     }
     for (const k of GEO) L[k] = geo[k];
@@ -352,6 +358,7 @@ export class Baker {
     const zeros = n => new Array(n).fill(0);
     L.sx = zeros(NV + SV); L.sy = zeros(NV + SV); L.cz = zeros(NV + SV);
     for (const k of ['fa', 'fb', 'fc', 'fd', 'shade']) L[k].push(...zeros(SF));
+    L.tex = tx.faces ? Array.from({ length: NF + SF }, (_, i) => L.tex[i] || 0) : []; if (tx.full) this.warnings.push('Too many textured faces: the ones that did not fit have a simpler texture');
     L.next = zeros(NF + SF); L.dyn = zeros(DN ? NF + SF : 0); L.room = new Array(DN).fill(1);
     L.bucket = zeros(NB); L.queue = zeros(NF + SF); L.haze = zeros(this.fogs > 1 ? NF + SF : 0);
     for (const [a, b] of [['oX', 'iX'], ['oY', 'iY'], ['oZ', 'iZ'], ['oRX', 'iRX'], ['oRY', 'iRY'], ['oRZ', 'iRZ'], ['oSX', 'iSX'], ['oSY', 'iSY'], ['oSZ', 'iSZ'], ['oVis', 'iVis'], ['oLive', 'iLive']]) L[a] = (L[b] ||= []).slice();
@@ -380,7 +387,8 @@ export class Baker {
       DEPTH1, DEPTH3: DEPTH1 / 3, DEPTH4: DEPTH1 / 4, GROUPS: L.pQ0.length ? 1 : 0,
       LAYERS: layers, GROUPED: L.tR.some(r => r > 0) ? 1 : 0, MOVERS: L.mov.length, FOG: this.fogs > 1 ? 1 : 0, FOGZ,
       ...probes, ...pvs, ...moving, STAMPS: imp.at.size || round ? 1 : 0, ROUND: round ? 1 : 0, ROUND0, FLATS, PACKS: L.kN.length ? 1 : 0, TOGETHER: this.packs.length ? 1 : 0, ROWS: rows.length ? 1 : 0, SLOPES: L.qX.length ? 1 : 0, LIVE_STAMPS: distant.some(f => f.dyn && imp.at.has(f.id)) ? 1 : 0, VIEWS, TILT1: Math.tan((TILTS[0] + TILTS[1]) * Math.PI / 360) ** 2, TILT2: Math.tan((TILTS[1] + TILTS[2]) * Math.PI / 360) ** 2, TOP: LEVELS + 0.98 - this.mid, HALFL: this.half, FOGK: LEVELS * Math.max(1, this.fogs - 1), LODS: extra.length ? 1 : 0,
-      SKY: this.set.sky.enabled ? 1 : 0, SKYC, ADAPT: this.set.render.adapt ? 1 : 0
+      SKY: this.set.sky.enabled ? 1 : 0, SKYC, ADAPT: this.set.render.adapt ? 1 : 0,
+      TEX: tx.faces ? 1 : 0, ANIM: L.xN.some(n => n > 1) ? 1 : 0, LEVELS
     };
     this.sunHalf = sun.map(v => v * this.half);
     return this;

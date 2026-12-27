@@ -25,6 +25,7 @@ let nq = 0, haze_ = 0, foggy = 0, direct = 0, least = 0, most = 0, nt = 0, tick 
 let lampKey = '', born = 0;
 let polyX = [], polyY = [], polyZ = [], polyU = [], polyV = [], polyW = [];
 let near_ids = [];
+let wideX = 0, wideY = 0, ox = 0, oy = 0, oz = 0, off = 0, pal = 0, hand = 1, lr = 0, lg = 0, lb = 0;
 
 function reset() {
   for (let i = 1; i <= NOBJ; i++) {
@@ -206,9 +207,9 @@ function clipFace(f) {
         $put(sy, nv + i, $at(polyV, i) / $at(polyW, i));
       }
       where(z / n * DEPTH1 + 1);
-      let i = 2;
+      let i = 2, r = 0; const f0 = nf + 1;
       while (i < n) {
-        nf += 1;
+        nf += 1; if (TEX) $put(tex, nf, 0);
         $put(fa, nf, nv + 1); $put(fb, nf, nv + i); $put(fc, nf, nv + i + 1);
         if (i + 1 < n) $put(fd, nf, nv + i + 2); else $put(fd, nf, 0);
         $put(shade, nf, $at(shade, f));
@@ -216,6 +217,7 @@ function clipFace(f) {
         enqueue(nf);
         i += 2;
       }
+      if (TEX) if ($at(tex, f)) { if (direct) $put(tex, f0, $at(tex, f)); else $put(tex, nf, $at(tex, f)); } // on the piece that is painted last
       nv += n;
     }
   }
@@ -676,6 +678,156 @@ function flush() {
   least = NB;
 }
 
+/** A piece of a texture with four corners: like quad(), but it does not grow over the border, and thin ones are one or two lines. */
+function patch(x1, y1, x2, y2, x3, y3, x4, y4) {
+  // half the thickness on both sides: a line between two opposite sides, moved across as many times as needed
+  const ax = x4 - x1, ay = y4 - y1, bx = x3 - x2, by = y3 - y2, lx_ = x2 - x1, ly_ = y2 - y1, len = Math.sqrt(lx_ * lx_ + ly_ * ly_);
+  const w1_ = Math.abs(ax * ly_ - ay * lx_) / len, w2_ = Math.abs(bx * ly_ - by * lx_) / len, w = w1_ > w2_ ? w1_ : w2_;
+  let n = Math.ceil(w / (4 + 3 * grain));
+  if (n > 14) n = 14;
+  const s = 1 / n, pen = w * s + 0.5, e = pen * 0.42 / len, t = e > 0.45 ? 0.45 : e;
+  // from one line to the next both ends move by the same step
+  const gx = (ax + (bx - ax) * t) * s, gy = (ay + (by - ay) * t) * s, kx = (bx + (ax - bx) * t) * s, ky = (by + (ay - by) * t) * s;
+  let x = x1 + lx_ * t + gx / 2, y = y1 + ly_ * t + gy / 2, X = x2 - lx_ * t + kx / 2, Y = y2 - ly_ * t + ky / 2;
+  $size(pen);
+  $repeat(n, () => {
+    $goto(x, y); $down(); $goto(X, Y); $up();
+    x += gx; y += gy; X += kx; Y += ky;
+  });
+}
+/** Color of the pen for a run of strokes. */
+function dip(c) {
+  "inline";
+  const v = $at(ramp, $at(tPal, pal + c) + off);
+  if (DYN && lr >= 0) $color(Math.min(255, Math.floor(v / 65536) + lr) * 65536 + Math.min(255, Math.floor(v / 256) % 256 + lg) * 256 + Math.min(255, v % 256 + lb));
+  else $color(v);
+}
+/** The strokes of a texture that go in one direction (P), at some distance along the other (Q). thick: pixels for each unit across them. */
+function strokes(first, runs, thick, Px, Py, Pz, Qx, Qy, Qz) {
+  "inline";
+  let r = first;
+  $repeat(runs, () => {
+    const wide = thick * $at(rW, r);
+    if (wide > 0.5) {
+      dip($at(rC, r)); $size(wide + 0.4);
+      let k = $at(rP, r);
+      if (wide > 6) { // too thick for a pen, that is round
+        const h = $at(rW, r) * hand * 0.5, e = $at(rW, r) * 0.45;
+        $repeat($at(rN, r), () => {
+          const q = $at(kQ, k) - h, p0 = $at(kA, k) - e, p1 = $at(kB, k) + e, X0 = ox + q * Qx + p0 * Px, Y0 = oy + q * Qy + p0 * Py, Z0 = oz + q * Qz + p0 * Pz, l = p1 - p0, Z1 = Z0 + l * Pz, X1 = X0 + l * Px, Y1 = Y0 + l * Py, hx = 2 * h * Qx, hy = 2 * h * Qy, hz = 2 * h * Qz;
+          patch(X0 / Z0, Y0 / Z0, X1 / Z1, Y1 / Z1, (X1 + hx) / (Z1 + hz), (Y1 + hy) / (Z1 + hz), (X0 + hx) / (Z0 + hz), (Y0 + hy) / (Z0 + hz));
+          k += 1;
+        });
+      } else $repeat($at(rN, r), () => {
+        const q = $at(kQ, k), ax = ox + q * Qx, ay = oy + q * Qy, az = oz + q * Qz, z0 = az + $at(kA, k) * Pz, z1 = az + $at(kB, k) * Pz;
+        $goto((ax + $at(kA, k) * Px) / z0, (ay + $at(kA, k) * Py) / z0); $down();
+        $goto((ax + $at(kB, k) * Px) / z1, (ay + $at(kB, k) * Py) / z1); $up();
+        k += 1;
+      });
+    }
+    r += 1;
+  });
+}
+/** The same near the camera: strokes can pass behind it, each one has its own thickness, and thick ones are filled shapes. */
+function strokesNear(first, runs, Px, Py, Pz, Qx, Qy, Qz) {
+  "inline";
+  let r = first;
+  $repeat(runs, () => {
+    const w = $at(rW, r);
+    dip($at(rC, r));
+    let k = $at(rP, r);
+    $repeat($at(rN, r), () => {
+      const q = $at(kQ, k), ax = ox + q * Qx, ay = oy + q * Qy, az = oz + q * Qz;
+      let p0 = $at(kA, k), p1 = $at(kB, k), z0 = az + p0 * Pz, z1 = az + p1 * Pz;
+      if (z0 > 0.15 || z1 > 0.15) {
+        if (z0 < 0.15) { p0 += (0.15 - z0) / Pz; z0 = 0.15; } else if (z1 < 0.15) { p1 += (0.15 - z1) / Pz; z1 = 0.15; }
+        const x0 = (ax + p0 * Px) / z0, x1 = (ax + p1 * Px) / z1;
+        if (x0 < 250 || x1 < 250) if (x0 > -250 || x1 > -250) {
+          const y0 = (ay + p0 * Py) / z0, y1 = (ay + p1 * Py) / z1;
+          if (y0 < 190 || y1 < 190) if (y0 > -190 || y1 > -190) {
+            const dx = x1 - x0, dy = y1 - y0, zz = z0 + z1;
+            // how thick it looks: how far the other direction goes across the line
+            const wide = ((Qx * zz - (x0 * z0 + x1 * z1) * Qz) * dy - (Qy * zz - (y0 * z0 + y1 * z1) * Qz) * dx) * 2 * w / (zz * zz * Math.sqrt(dx * dx + dy * dy)), thick = Math.abs(wide);
+            if (thick < 5) { $size(thick + 0.4); $goto(x0, y0); $down(); $goto(x1, y1); $up(); }
+            else {
+              const h = wide > 0 ? w * -0.5 : w * 0.5, hx = h * Qx, hy = h * Qy, hz = h * Qz;
+              if (z0 > 0.151) { p0 -= w * 0.45; z0 = az + p0 * Pz; }
+              if (z1 > 0.151) { p1 += w * 0.45; z1 = az + p1 * Pz; }
+              if (z0 > Math.abs(hz) + 0.05) if (z1 > Math.abs(hz) + 0.05) {
+                const X0 = ax + p0 * Px, Y0 = ay + p0 * Py, X1 = ax + p1 * Px, Y1 = ay + p1 * Py;
+                patch((X0 - hx) / (z0 - hz), (Y0 - hy) / (z0 - hz), (X1 - hx) / (z1 - hz), (Y1 - hy) / (z1 - hz), (X1 + hx) / (z1 + hz), (Y1 + hy) / (z1 + hz), (X0 + hx) / (z0 + hz), (Y0 + hy) / (z0 + hz));
+              }
+            }
+          }
+        }
+      }
+      k += 1;
+    });
+    r += 1;
+  });
+}
+/** Draw the texture of a face over its color. r: which textured face; f: what was painted, with its light. */
+function texture(r, f, fog) {
+  const f0 = $at(xF, r), a = $at(fa, f0), b = $at(fb, f0), za = $at(cz, a), zb = $at(cz, b);
+  let d = $at(fd, f0);
+  if (d < 1) d = $at(fc, f0);
+  const zd = $at(cz, d), last = F * $at(xT, r) * $at(xW, r) / grain;
+  // the nearest point of a flat face is a corner. The fourth one follows from the others
+  if (za < last || zb < last || zd < last || zb + zd - za < last) {
+    const xa = $at(sx, a) * za, ya = $at(sy, a) * za;
+    const Sx = $at(sx, b) * zb - xa, Sy = $at(sy, b) * zb - ya, Sz = zb - za, Tx = $at(sx, d) * zd - xa, Ty = $at(sy, d) * zd - ya, Tz = zd - za;
+    // how much of the screen a pixel of the texture covers is a constant of the face / depth^3
+    const solid = xa * (Sy * Tz - Sz * Ty) + ya * (Sz * Tx - Sx * Tz) + za * (Sx * Ty - Sy * Tx), turned = solid * $at(xK, r) / (grain * grain), K = Math.abs(turned), far = K * $at(xW, r) * $at(xW, r) / 0.81;
+    if (za * za * za < far || zb * zb * zb < far || zd * zd * zd < far || (zb + zd - za) * (zb + zd - za) * (zb + zd - za) < far) tiles(r, f, fog, za, xa, ya, Sx, Sy, Sz, Tx, Ty, Tz, turned, K, far);
+  }
+}
+function tiles(r, f, fog, za, xa, ya, Sx, Sy, Sz, Tx, Ty, Tz, turned, K, far) {
+  off = $at(shade, f) - $at(tPal, $at(xPal, r));
+  if (Math.abs(off) < LEVELS) { // not if a script changed the color
+    off += fog; pal = $at(xPal, r);
+    if (DYN) {
+      lr = -1;
+      if ($at(dyn, f) > 0) { const v = $at(dyn, f), k = 1 - fog / FOGK; lr = Math.floor(Math.floor(v / 65536) * k); lg = Math.floor(Math.floor(v / 256) % 256 * k); lb = Math.floor(v % 256 * k); }
+    }
+    const A = $at(xA, r), B = $at(xB, r), E = $at(xE, r), G = $at(xG, r), H = $at(xH, r), I = $at(xI, r);
+    const Ux = A * Sx + G * Tx, Uy = A * Sy + G * Ty, Uz = A * Sz + G * Tz, Vx = B * Sx + H * Tx, Vy = B * Sy + H * Ty, Vz = B * Sz + H * Tz;
+    const half = $at(xR, r) / 2, R = half * 1.42, one = $at(xT, r) / grain, across = K / (one * one), deep = half * (Math.abs(Uz) + Math.abs(Vz)), near = deep * 1.5 + 0.3, mid = K / 2.89, fine = K / 11.56, side = turned > 0 ? 1 : -1;
+    // the middle of the first tile, so that each one only has to add its place
+    const Ox = xa + E * Sx + I * Tx + half * (Ux + Vx), Oy = ya + E * Sy + I * Ty + half * (Uy + Vy), Oz = za + E * Sz + I * Tz + half * (Uz + Vz);
+    let c = $at(xC, r), frame = 0;
+    if (ANIM) if ($at(xN, r) > 1) frame = Math.floor(time * $at(xFps, r)) % $at(xN, r) * 3;
+    $repeat($at(xCN, r), () => {
+      const u = $at(cU, c), v = $at(cV, c), zm = Oz + u * Uz + v * Vz;
+      if (zm > -deep) if (zm * zm * zm < far || zm < near) {
+        const mx = Ox + u * Ux + v * Vx;
+        if (Math.abs(mx) < 240 * zm + R * wideX) {
+          const my = Oy + u * Uy + v * Vy;
+          if (Math.abs(my) < 180 * zm + R * wideY) {
+            ox = mx - half * (Ux + Vx); oy = my - half * (Uy + Vy); oz = zm - half * (Uz + Vz);
+            if (zm < near) {
+              let h = $at(cH, c) + frame;
+              if (grain > 2.5) h += 2; else if (grain > 1.6) h += 1;
+              const n = $at(hU, h);
+              strokesNear($at(hP, h), n, Ux, Uy, Uz, Vx, Vy, Vz); strokesNear($at(hP, h) + n, $at(hV, h), Vx, Vy, Vz, Ux, Uy, Uz);
+            } else {
+              // one unit in both directions on the screen, and the area between them
+              const px = mx / zm, py = my / zm, ux = (Ux - px * Uz) / zm, uy = (Uy - py * Uz) / zm, vx_ = (Vx - px * Vz) / zm, vy_ = (Vy - py * Vz) / zm, z3 = zm * zm * zm, area = across / z3;
+              let h = $at(cH, c) + frame;
+              if (z3 > mid) h += 2; else if (z3 > fine) h += 1;
+              const n = $at(hU, h);
+              hand = side;
+              strokes($at(hP, h), n, area / Math.sqrt(ux * ux + uy * uy), Ux, Uy, Uz, Vx, Vy, Vz);
+              hand = -side;
+              strokes($at(hP, h) + n, $at(hV, h), area / Math.sqrt(vx_ * vx_ + vy_ * vy_), Vx, Vy, Vz, Ux, Uy, Uz);
+            }
+          }
+        }
+      }
+      c += 1;
+    });
+  }
+}
+
 function render() {
   if (DYN) lamps();
   // camera matrix, rows already multiplied by the focal length
@@ -687,6 +839,7 @@ function render() {
   const kx = Math.sqrt(F * F + 57600), ky = Math.sqrt(F * F + 32400);
   w1 = -(m1 * camX + m3 * camZ); w2 = -(m4 * camX + m5 * camY + m6 * camZ); w3 = -(m7 * camX + m8 * camY + m9 * camZ);
   nv = NV; nf = NF; drawn = 0;
+  if (TEX) { wideX = kx; wideY = ky; }
 
   nq = 0;
   let row = 0, o = 0, batch = 0; rowIds = 0;
@@ -809,6 +962,7 @@ function render() {
       } else $color($at(ramp, $at(shade, f) + fog));
       if ($at(fd, f)) fillQuad($at(sx, $at(fa, f)), $at(sy, $at(fa, f)), $at(sx, $at(fb, f)), $at(sy, $at(fb, f)), $at(sx, $at(fc, f)), $at(sy, $at(fc, f)), $at(sx, $at(fd, f)), $at(sy, $at(fd, f)));
       else fillTri($at(sx, $at(fa, f)), $at(sy, $at(fa, f)), $at(sx, $at(fb, f)), $at(sy, $at(fb, f)), $at(sx, $at(fc, f)), $at(sy, $at(fc, f)));
+      if (TEX) if ($at(tex, f)) texture($at(tex, f), f, fog);
       }
       i -= 1;
   });

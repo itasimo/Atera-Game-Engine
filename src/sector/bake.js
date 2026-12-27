@@ -1,7 +1,7 @@
 // A map of rooms and the things in it → the lists that sector/runtime.js reads.
 
 import { buildCells } from './map.js';
-import { PATTERNS, TEXELS, pictureOf, PICTURES } from './textures.js';
+import { TEXELS, pictureOf, PICTURES, textureOf } from './textures.js';
 
 export const SECTOR_SETTINGS = {
   sky: { top: '#27324f', horizon: '#c0705a' },
@@ -28,12 +28,13 @@ export class SectorBaker {
     const { nodes, cells, root } = this.map = buildCells(R); if (!cells.length) wrong('The map has no rooms: draw one in the Map tab');
     const list = (...names) => names.forEach(n => { L[n] = []; });
     // walls
-    list('mCol', 'mSize', 'mFlat', 'mCols', 'mLine', 'mLineN', 'lAt', 'lH', 'lCol', 'tCols', 'tEnd', 'tCol'); const runs = new Map(), hexOf = c => '#' + pack(c).toString(16).padStart(6, '0');
+    list('mFr', 'mFps', 'mCol', 'mSize', 'mFlat', 'mCols', 'mLine', 'mLineN', 'lAt', 'lH', 'lCol', 'tCols', 'tEnd', 'tCol'); const runs = new Map(), hexOf = c => '#' + pack(c).toString(16).padStart(6, '0');
     const material = (name, hex) => {
-      const own = scene.assets?.textures?.[name], key = own ? name : name + hex; if (this.mats.has(key)) return this.mats.get(key); const P = own ? { size: own.size || 2, at: (x, y) => own.pixels[y * TEXELS + x] } : PATTERNS[name] || PATTERNS.plain, id = this.mats.size + 1; this.mats.set(key, id);
+      const T = textureOf(scene.assets, name), key = T?.own ? name : name + hex; if (this.mats.has(key)) return this.mats.get(key); const id = L.mSize.length + 1, frames = T?.frames || [null]; this.mats.set(key, id); let flat = 0;
+      frames.forEach((at, frame) => { const P = { size: T?.size || 2, at }; L.mFr.push(frames.length); L.mFps.push(T?.fps || 0);
       const base = rgb(hex), tint = k => typeof k === 'string' ? k.toLowerCase() : hexOf(base.map(v => Math.min(255, v * k)));
-      L.mSize.push(P.size); L.mCols.push(P.at ? 1 : 0); L.mCol.push(L.tCols.length); L.mLine.push(L.lAt.length); if (!P.at) { L.mLineN.push(0); L.mFlat.push(this.color(tint(1))); return id; }
-      const pic = Array.from({ length: TEXELS }, (_, y) => Array.from({ length: TEXELS }, (_, x) => tint(P.at(x, y)))), mean = pic.flat().reduce((s, c) => s.map((v, k) => v + rgb(c)[k]), [0, 0, 0]).map(v => v / TEXELS ** 2); L.mFlat.push(this.color(hexOf(mean)));
+      L.mSize.push(P.size); L.mCols.push(P.at ? 1 : 0); L.mCol.push(L.tCols.length); L.mLine.push(L.lAt.length); if (!P.at) { L.mLineN.push(0); L.mFlat.push(this.color(tint(1))); return; }
+      const pic = Array.from({ length: TEXELS }, (_, y) => Array.from({ length: TEXELS }, (_, x) => tint(P.at(x, y)))), mean = pic.flat().reduce((s, c) => s.map((v, k) => v + rgb(c)[k]), [0, 0, 0]).map(v => v / TEXELS ** 2); if (!frame) flat = this.color(hexOf(mean)); L.mFlat.push(flat);
       // a row that is the same everywhere is a line along the wall, and does not cut the strokes of the columns
       const line = pic.map(row => row.every(c => c === row[0])), from = L.lAt.length; if (line.every(Boolean)) line.fill(false);
       for (let y = 0; y < TEXELS; y++) if (line[y]) { let h = 1; while (y + h < TEXELS && line[y + h] && pic[y + h][0] === pic[y][0]) h++; L.lAt.push((y + h / 2) / TEXELS); L.lH.push(h / TEXELS); L.lCol.push(this.color(pic[y][0])); y += h - 1; } L.mLineN.push(L.lAt.length - from);
@@ -45,7 +46,7 @@ export class SectorBaker {
           if (!runs.has(k)) { runs.set(k, L.tEnd.length + 1); col.forEach((c, y) => { if (y === n - 1 || col[y + 1] !== c) { L.tEnd.push((y + 1) / n); L.tCol.push(this.color(c)); } }); }
           L.tCols.push(runs.get(k));
         }
-      }
+      } });
       return id;
     };
     // rooms
@@ -97,11 +98,11 @@ export class SectorBaker {
     L.stack = new Array(nodes.length + 4 + views).fill(0);
     const ROWS = 360 / ROWH; L.rowL = new Array(ROWS + 2).fill(0); L.rowR = new Array(ROWS + 2).fill(0);
     // things
-    list('iX', 'iY', 'iZ', 'iRX', 'iRY', 'iRZ', 'iSX', 'iSY', 'iSZ', 'iVis', 'iLive', 'iPic', 'iOn', 'butO', 'oFlat', 'oGlow', 'picH', 'solidO', 'hX', 'hY', 'hZ', 'cX', 'cY', 'cZ'); const pics = this.pics = new Map(); L.picH.push(1);
+    list('iX', 'iY', 'iZ', 'iRX', 'iRY', 'iRZ', 'iSX', 'iSY', 'iSZ', 'iVis', 'iLive', 'iPic', 'iOn', 'butO', 'oFlat', 'oGlow', 'picN', 'picFps', 'picH', 'solidO', 'hX', 'hY', 'hZ', 'cX', 'cY', 'cZ'); const pics = this.pics = new Map(); L.picH.push(1); L.picN.push(1); L.picFps.push(0);
     this.picture = name => {
       if (!name || name === 'none') return 0; if (pics.has(name)) return pics.get(name); const own = scene.assets?.images?.[name];
-      const c = own ? { name: 'thing ' + name, data: Uint8Array.from(atob(own.data), x => x.charCodeAt(0)), format: own.format, res: 1, cx: own.w / 2, cy: own.h } : pictureOf(name); if (!c) return -1;
-      this.costumes.push(c); pics.set(name, this.costumes.length + 1); L.picH.push(own ? own.h : PICTURES[name].h); this.pictures++; return pics.get(name);
+      const cs = own ? (own.frames || [own.data]).map((d, i) => ({ name: 'thing ' + name + (i ? ' ' + (i + 1) : ''), data: Uint8Array.from(atob(d), x => x.charCodeAt(0)), format: own.format, res: 1, cx: own.w / 2, cy: own.h })) : pictureOf(name) && Array.from({ length: PICTURES[name].frames || 1 }, (_, i) => pictureOf(name, i)); if (!cs) return -1;
+      pics.set(name, this.costumes.length + 2); for (const c of cs) { this.costumes.push(c); L.picH.push(own ? own.h : PICTURES[name].h); L.picN.push(cs.length); L.picFps.push((own || PICTURES[name]).fps || 0); this.pictures++; } return pics.get(name);
     };
     scene.objects.forEach((o, i) => {
       for (const [l, k, d] of [['iX', 'x', 0], ['iY', 'y', 0], ['iZ', 'z', 0], ['iRX', 'rx', 0], ['iRY', 'ry', 0], ['iRZ', 'rz', 0], ['iSX', 'sx', 1], ['iSY', 'sy', 1]]) L[l].push(+(o[k] ?? d)); L.iSZ.push(+(o.sx ?? 1));
@@ -114,7 +115,7 @@ export class SectorBaker {
     const { sky } = this.set; L.skyRow = Array.from({ length: SKYN }, (_, i) => pack(mix(rgb(sky.horizon), rgb(sky.top), Math.min(1, i * 6 / 260))));
     const DIM = SHADES / Math.max(1, this.set.light.distance), fov = Math.max(30, Math.min(120, this.set.camera.fov)); this.set.camera.fov = fov;
     this.nearFaces = edges.filter(e => !e.to).length;
-    this.consts = { NOBJ: scene.objects.length, NSEC: R.length, NCELL: cells.length, ROOT: root, NSOLID: L.solidO.length, NPORT: portals.length, NBUT: L.butO.length, VIEWS: views, PLATE: this.color('#4a4e58'), OFF: this.color('#e0483a'), ON: this.color('#58e078'), SHADES, DIM, ROWH, SKYN, NEAR, STEP: 0.5, COLW: Math.max(2, Math.min(12, Math.round(this.set.render.column))), ADAPT: this.set.render.adapt ? 1 : 0, NF: this.nearFaces, NV: edges.length };
+    this.consts = { NOBJ: scene.objects.length, NSEC: R.length, NCELL: cells.length, ROOT: root, NSOLID: L.solidO.length, NPORT: portals.length, NBUT: L.butO.length, VIEWS: views, PLATE: this.color('#4a4e58'), OFF: this.color('#e0483a'), ON: this.color('#58e078'), SHADES, DIM, ROWH, SKYN, NEAR, STEP: 0.5, COLW: Math.max(2, Math.min(12, Math.round(this.set.render.column))), ADAPT: this.set.render.adapt ? 1 : 0, MOVING: L.mFr.some(n => n > 1) ? 1 : 0, MOVES: 1, NF: this.nearFaces, NV: edges.length };
     return this;
   }
   finish() {

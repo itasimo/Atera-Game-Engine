@@ -308,9 +308,11 @@ function shadeAt(color, light, down, deep) {
 // ------------------------------------------------------------------ walls
 let yT = 180, yB = -180;
 /** A piece of wall between two heights measured from the eye. */
-function wall(g, top, low, mat, light) {
+function wall(g, top, low, kind, light) {
   const a = $at(gS, g) + $at(gD, g) * $at(gX0, g), b = $at(gS, g) + $at(gD, g) * $at(gX1, g);
   if (hor + top * a > yB || hor + top * b > yB) if (hor + low * a < yT || hor + low * b < yT) {
+    let mat = kind;
+    if (MOVING) if ($at(mFr, kind) > 1) mat += Math.floor(time * $at(mFps, kind)) % $at(mFr, kind); // its frames are one after the other
     const th = $at(mSize, mat);
     if ($at(mCols, mat) == 0 || (th * a < 12 && th * b < 12)) fill(g, top, low, mat, light, a, b);
     else { columns(g, top, low, mat, light); if ($at(mLineN, mat)) lines(g, top, low, mat, light); }
@@ -463,7 +465,9 @@ function things(v, light) {
   "inline";
   let i = $at(vFirst, v);
   $until(i == 0, () => {
-    const o = $at(tO, i), z = $at(tZ, i), s = F / z, p = $at(oPic, o);
+    const o = $at(tO, i), z = $at(tZ, i), s = F / z;
+    let p = $at(oPic, o);
+    if (MOVES) if ($at(picN, p) > 1) p += Math.floor(time * $at(picFps, p)) % $at(picN, p);
     let l = light + z * DIM;
     if (l > SHADES) l = SHADES;
     if ($at(oGlow, o)) l = 1;

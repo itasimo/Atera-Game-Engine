@@ -68,11 +68,17 @@ export function mergeQuads(mesh, angle = 1.5) {
   tris.forEach((f, i) => { if (!used.has(i)) out.push(f); });
   return { verts, faces: out };
 }
-/** Split faces whose edges are longer than `max` (in world units) so depth sorting stays correct. */
-export function tessellate(mesh, max) {
+/** Adds points on edges: at(a, c, t) is at t of the way from a to c, and it is the same one for both faces of the edge. */
+export const edgePoints = (verts, known = new Map()) => (a, c, t = 0.5) => {
+  if (a > c) [a, c, t] = [c, a, 1 - t]; const k = a + '_' + c + (t === 0.5 ? '' : '@' + t.toFixed(4));
+  if (!known.has(k)) { known.set(k, verts.length); verts.push(verts[a].map((x, i) => t === 0.5 ? (x + verts[c][i]) / 2 : x + (verts[c][i] - x) * t)); } return known.get(k);
+};
+/** Where to cut an edge in two: in the middle, or between the two tiles of the texture that are nearest to it. */
+export const cutAt = (length, tile) => { const k = tile ? Math.round(length / 2 / tile) * tile / length : 0.5; return k > 0.2 && k < 0.8 ? k : 0.5; };
+/** Split faces whose edges are longer than `max` (in world units) so depth sorting stays correct. tile: size of the texture, if there is one. */
+export function tessellate(mesh, max, tile = 0) {
   if (!(max > 0)) return mesh;
-  const verts = mesh.verts.slice(), out = [], mids = new Map();
-  const mid = (a, b) => { const k = a < b ? a + '_' + b : b + '_' + a; if (!mids.has(k)) { mids.set(k, verts.length); verts.push(verts[a].map((v, i) => (v + verts[b][i]) / 2)); } return mids.get(k); };
+  const verts = mesh.verts.slice(), out = [], mid = edgePoints(verts);
   const L = (a, b) => len(sub(verts[a], verts[b]));
   const todo = mesh.faces.map(f => [f, 0]);
   while (todo.length) {
@@ -82,7 +88,7 @@ export function tessellate(mesh, max) {
       const p = Math.max(L(v[0], v[1]), L(v[2], v[3])), q = Math.max(L(v[1], v[2]), L(v[3], v[0]));
       if (Math.max(p, q) <= max) { out.push(f); continue; }
       const s = p >= q ? v : [v[1], v[2], v[3], v[0]];
-      const m = mid(s[0], s[1]), n = mid(s[2], s[3]);
+      const t = cutAt(Math.max(p, q), tile), m = mid(s[0], s[1], t), n = mid(s[2], s[3], 1 - t);
       todo.push([{ ...f, v: [s[0], m, n, s[3]] }, d + 1], [{ ...f, v: [m, s[1], s[2], n] }, d + 1]);
     } else {
       const e = [L(v[0], v[1]), L(v[1], v[2]), L(v[2], v[0])], k = e.indexOf(Math.max(...e));

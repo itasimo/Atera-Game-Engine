@@ -7,6 +7,7 @@ A desktop 3D game editor that exports to **vanilla Scratch** (not TurboWarp). Bu
 - **[AteraScript](docs/aterascript.md)**: a small text language for games, compiled to Scratch blocks. Objects can be made and removed during the game with `spawn()` and `destroy()`.
 - **Renderer**: pen based; fog, sky, collisions, HUD text, walkable ramps and steps, automatic LODs, rooms and objects behind walls skipped, near things drawn over far ones in the right order. OBJ/MTL import.
 - **Lights**: sun, point lights and spotlights, with shadows and dark interiors, baked into static objects at export. Movable objects have a round shadow below them, and get lighter or darker from a baked light grid, and so does any object with *Bake light* turned off. Lights set to *Movable*, or moved by a script, work in real time: they can move, blink, dim and change color, and walls stop them. Their shadows are approximate, worked out per area of the level, and movable objects cast only the round one below them.
+- **Textures**, still or animated, in both types of project: bricks, wood, tiles, grass, water, lava, monitors and more, in any color, or your own PNG, JPG and GIF.
 
 There are two types of project, chosen when you create one:
 - **Polygon 3D**: free camera, meshes, lights and shadows. Most of this page is about it.
@@ -69,6 +70,27 @@ Not used: several sprites drawing in parallel. Scratch runs them one after anoth
 
 Big static objects are cut into blocks, so that the parts out of view are skipped: 10 units wide, or wider to have at most 48 per object. Without that limit an imported model in a large scale became hundreds of tiny blocks: the Lunar mesh took 32.5 ms instead of 18.1.
 
+### Textures in Polygon 3D
+![Lava Temple in the editor](docs/textures.png)
+
+The pen cannot put a picture on a surface, and painting it pixel by pixel would take thousands of dots per face. So:
+- The face is filled with the main color of the texture, as before. Only what differs is drawn on top: rectangles of one color, found at export, each one a straight line of the pen. A straight line stays straight in perspective, so only its two ends are projected.
+- The export cuts the texture along the borders of each face. Tiles with the same shape share their lines.
+- Tiles that look smaller use fewer lines: the 44, 14 or 5 that can be seen best (long, and far from the main color). Very far ones only have the main color.
+- *Keep 30 FPS* makes textures simpler before anything else, and stops where there is just enough time.
+- An animated texture has its lines for every frame. The game only starts reading from another place, so moving costs the same as standing still.
+
+Same PC, scratch-vm 5.0.300, median ms per frame:
+
+| *Keep 30 FPS* off | Single colors | Textures |
+|---|---|---|
+| Lava Temple, textures on almost everything | 17 | 27 |
+| Coin Island with a grass floor | 16 | 26 |
+
+Two things made most of the difference in Lava Temple, which took 41 ms at first. How much of the screen a pixel of the texture covers is a constant of the face divided by the cube of the distance, so one comparison tells which faces and tiles need no lines. And baked light cut the faces in the middle of the tiles, so the same lines were drawn again in every piece: now it cuts between one tile and the next. The light on textured objects has larger steps because of this.
+
+They are not free: on a slower computer less of them is left. Put them on what is near the player, and leave small or far objects in a single color.
+
 ## Sector 3D
 ![An endless corridor made with a portal](docs/sector-corridor.png) ![Open sky, a pond and a rock](docs/sector-garden.png)
 
@@ -79,7 +101,7 @@ You draw rooms on a map seen from above. Each one has the height of its floor an
 2. For each wall in sight only the two ends are projected. Depth and texture position of all the columns in between are found with sums.
 3. Cells are painted from far to near: floors and ceilings in rows, walls in textured columns, then the things in them.
 
-**Textures** are 32 x 32 pixels. Each column is stored as a list of strokes, one for each change of color, and rows of a single color are drawn along the whole wall. Far walls use versions of 16 and 8 pixels. You can import your own pictures: they are reduced to 12 colors.
+**Textures** are 32 x 32 pixels. Each column is stored as a list of strokes, one for each change of color, and rows of a single color are drawn along the whole wall. Far walls use versions of 16 and 8 pixels. You can import your own pictures: they are reduced to 12 colors. In **animated** ones each frame is a texture of its own, and the wall picks one by the time: a room full of them took 21 ms, the same room with still bricks 22. Things can be animated too, like the torch.
 
 **Portals** are one more visit, with the camera moved and turned as if the two walls touched, and only inside the columns of the portal. A portal can show another portal, up to 6 views in a frame.
 
@@ -130,7 +152,7 @@ What each project does, read from its blocks, and what Atera does instead. Scrat
 | Quads drawn as two triangles, sorted every frame | quads filled in one go, order from the tree |
 | Coarser filling for far faces, with an outline to hide the gaps | not used: far objects are stamps, and near ones have no gaps |
 
-What those projects have and Atera does not, yet: flat sprites inside the 3D scene (all three), 3D sound (Lunar and Interstellar), textured faces (Interstellar) and a round shadow under the player (Crystal Seeker).
+What those projects have and Atera does not, yet: flat sprites inside the 3D scene (all three), 3D sound (Lunar and Interstellar) and a round shadow under the player (Crystal Seeker).
 
 ## Credits
 The design was informed by studying [Lunar 3D Engine](https://scratch.mit.edu/projects/701357596) by TheGoodGuy8000, [Interstellar 3D Engine](https://scratch.mit.edu/projects/923196031) by TheGoodGuy2000 and [Crystal Seeker](https://scratch.mit.edu/projects/463553665) by ggenije. No code or assets from them are included. Play uses Scratch's BSD-3 packages by the Scratch Foundation; Atera is not affiliated with Scratch.

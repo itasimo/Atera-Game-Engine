@@ -2,7 +2,7 @@
 //   - static faces get their final color here: sun, sky, lamps and the shadows of static objects
 //   - faces are split where light changes, spending a fixed budget where it is most visible
 //   - movable objects read a grid of light probes: a direction and a brightness for each cell of the level
-import { normal, dot } from './meshes.js';
+import { normal, dot, edgePoints, cutAt } from './meshes.js';
 import { Bvh } from './bvh.js';
 
 const D = Math.PI / 180, EPS = 2e-3;
@@ -115,28 +115,29 @@ const area = (V, v) => { let s = 0; for (let i = 1; i + 1 < v.length; i++) { con
 
 /**
  * Light all static faces and split the ones where light varies most.
- * @param items [{ verts, faces }] world-space meshes; verts may grow. @returns for each item, a tree per face: { v, f, rgb, size, kids }
+ * @param items [{ verts, faces, tile }] world-space meshes; verts may grow. tile: size of the texture, if there is one: its lines are drawn again
+ * in every piece and hide small steps of light, so those faces are split less, and between one tile and the next. @returns for each item, a tree per face: { v, f, rgb, size, kids }
  */
 export function lightTrees(light, items, budget) {
-  const heap = [], score = n => n.dev < 0.05 || n.size < 0.6 ? 0 : n.dev * Math.sqrt(area(n.V, n.v)) * Math.sqrt(n.size);
-  const node = (V, f, mids) => {
+  const heap = [], score = n => n.dev < (n.tile ? 0.1 : 0.05) || n.size < Math.max(0.6, n.tile * 1.3) ? 0 : n.dev * Math.sqrt(area(n.V, n.v)) * Math.sqrt(n.size);
+  const node = (V, f, mids, tile) => {
     const r = f.glow ? { rgb: [1, 1, 1], dev: 0, size: 0 } : light.face(V, f.v) || { rgb: [light.ambient, light.ambient, light.ambient], dev: 0, size: 0, buried: true };
-    const n = { V, f, v: f.v, mids, kids: null, ...r }; n.score = score(n); if (n.score) heap.push(n); return n;
+    const n = { V, f, v: f.v, mids, tile, kids: null, ...r }; n.score = score(n); if (n.score) heap.push(n); return n;
   };
-  const trees = items.map(({ verts, faces }) => { const mids = new Map(); return faces.map(f => node(verts, f, mids)); });
+  const trees = items.map(({ verts, faces, tile = 0 }) => { const mids = new Map(); return faces.map(f => node(verts, f, mids, tile)); });
   while (budget > 0 && heap.length) {
     let b = 0; for (let i = 1; i < heap.length; i++) if (heap[i].score > heap[b].score) b = i;
     const n = heap[b]; heap[b] = heap[heap.length - 1]; heap.pop(); budget--;
     const { V, v, mids } = n, len = (a, c) => Math.hypot(...V[a].map((x, k) => x - V[c][k]));
-    const mid = (a, c) => { const k = a < c ? a + '_' + c : c + '_' + a; if (!mids.has(k)) { mids.set(k, V.length); V.push(V[a].map((x, i) => (x + V[c][i]) / 2)); } return mids.get(k); };
+    const at = edgePoints(V, mids);
     let two;
-    if (v.length === 4) { const s = len(v[0], v[1]) + len(v[2], v[3]) >= len(v[1], v[2]) + len(v[3], v[0]) ? v : [v[1], v[2], v[3], v[0]], m = mid(s[0], s[1]), o = mid(s[2], s[3]); two = [[s[0], m, o, s[3]], [m, s[1], s[2], o]]; }
-    else { const e = v.map((a, k) => len(a, v[(k + 1) % 3])), k = e.indexOf(Math.max(...e)), a = v[k], c = v[(k + 1) % 3], d = v[(k + 2) % 3], m = mid(a, c); two = [[a, m, d], [m, c, d]]; }
-    n.kids = two.map(w => node(V, { ...n.f, v: w }, mids));
+    if (v.length === 4) { const s = len(v[0], v[1]) + len(v[2], v[3]) >= len(v[1], v[2]) + len(v[3], v[0]) ? v : [v[1], v[2], v[3], v[0]], t = cutAt(len(s[0], s[1]), n.tile), m = at(s[0], s[1], t), o = at(s[2], s[3], 1 - t); two = [[s[0], m, o, s[3]], [m, s[1], s[2], o]]; }
+    else { const e = v.map((a, k) => len(a, v[(k + 1) % 3])), k = e.indexOf(Math.max(...e)), a = v[k], c = v[(k + 1) % 3], d = v[(k + 2) % 3], m = at(a, c); two = [[a, m, d], [m, c, d]]; }
+    n.kids = two.map(w => node(V, { ...n.f, v: w }, mids, n.tile));
   }
   // a split that made no visible difference is undone
-  const near = (a, b) => a.every((x, k) => Math.abs(Math.min(1, x) - Math.min(1, b[k])) < 0.04);
-  const tidy = n => { if (!n.kids) return; n.kids.forEach(tidy); const [a, b] = n.kids; if (a.kids || b.kids || !a.buried !== !b.buried) return; if (a.buried) { n.kids = null; n.buried = true; } else if (near(a.rgb, b.rgb)) n.kids = null; };
+  const near = (a, b, most) => a.every((x, k) => Math.abs(Math.min(1, x) - Math.min(1, b[k])) < most);
+  const tidy = n => { if (!n.kids) return; n.kids.forEach(tidy); const [a, b] = n.kids; if (a.kids || b.kids || !a.buried !== !b.buried) return; if (a.buried) { n.kids = null; n.buried = true; } else if (near(a.rgb, b.rgb, n.tile ? 0.1 : 0.04)) n.kids = null; };
   trees.forEach(t => t.forEach(tidy)); return trees;
 }
 /** Faces to draw, at a level of detail; faces nobody can see are left out. */

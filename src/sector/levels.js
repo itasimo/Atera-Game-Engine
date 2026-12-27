@@ -174,7 +174,7 @@ export function vaultGame() {
     box('Lift', 9, 17.5, 3, 3, { ceiling: 5, ...stone, wall: 'panel', wallColor: '#b89a3c', floorColor: '#8a7a4c' }), box('Balcony', 12, 15.5, 4, 5, { floor: 2.6, ceiling: 5, ...stone, wall: 'wood', wallColor: '#a07a4c' }),
     box('Corridor', -14, 12, 10, 3, { ...tech, light: 0.8 }), box('Loop', 40, 0, 10, 3, { ...tech, light: 0.8 }),
     box('Garden', 60, 0, 14, 14, out), box('Gate', 74, 5.5, 1, 3, { ...out, sky: false, ceiling: 3 }), box('Pond', 63, 4, 5, 5, { ...out, floor: -0.4, wall: 'stone', wallColor: '#8a8a80', floorColor: '#3f78a8' }), box('Rock', 64.5, 10, 2, 2, { ...out, floor: 1.6 }),
-    box('Vault door', 4.5, 20.5, 2, 0.5, { ceiling: 0, wall: 'door', wallColor: '#a89048' }), box('Vault', 1.5, 21, 8, 6, { ...stone, wall: 'computer', wallColor: '#6f7a88', light: 1 })
+    box('Vault door', 4.5, 20.5, 2, 0.5, { ceiling: 0, wall: 'door', wallColor: '#a89048' }), box('Vault', 1.5, 21, 8, 6, { ...stone, wall: 'monitor', wallColor: '#6f7a88', light: 1 })
   ].map(r => [r.name, r]));
   return { type: 'sector', name: 'The Vault', settings: settings({ x: 4, z: 1.5 }), map: { rooms: Object.values(by), portals: [
     { name: 'Corridor end', room: by.Corridor.id, wall: 3, to: 'Loop start', open: true }, { name: 'Loop start', room: by.Loop.id, wall: 1, to: 'Corridor end', open: true },
