@@ -3,6 +3,7 @@
 //   - faces are split where light changes, spending a fixed budget where it is most visible
 //   - movable objects read a grid of light probes: a direction and a brightness for each cell of the level
 import { normal, dot } from './meshes.js';
+import { Bvh } from './bvh.js';
 
 const D = Math.PI / 180, EPS = 2e-3;
 const clamp = v => Math.max(0, Math.min(1, v));
@@ -48,10 +49,9 @@ export class Lighting {
     }
     return n;
   }
-  blocked(p, d, max = 1e6) { // neighbouring rays usually hit the same object: try it first
-    const h = this.last; if (h && this.cross(h, p, d, max)) return true;
-    for (const s of this.solids) if (s !== h && this.cross(s, p, d, max)) { this.last = s; return true; }
-    return false;
+  blocked(p, d, max = 1e6) {
+    this.bvh ||= new Bvh(this.solids.flatMap(({ t }) => Array.from({ length: t.length / 9 }, (_, i) => { const a = [...t.subarray(i * 9, i * 9 + 3)], q = k => a.map((v, j) => v + t[i * 9 + k + j]); return [a, q(3), q(6)]; })));
+    return this.bvh.hit(p, d, max);
   }
   /** Buried in a closed object: nobody can see this point. */
   inside(p) { for (const s of this.solids) if (s.closed && p[0] > s.lo[0] && p[0] < s.hi[0] && p[1] > s.lo[1] && p[1] < s.hi[1] && p[2] > s.lo[2] && p[2] < s.hi[2] && this.cross(s, p, [0.5377, 0.7071, 0.4594], 1e6, true) % 2) return true; return false; }

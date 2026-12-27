@@ -59,4 +59,5 @@ x is right, y is up, z is forward. Angles are in degrees; `yaw` turns clockwise,
 - Visible faces are the budget. Watch the frame meter while playing: Scratch needs each frame under 33 ms, and slower computers need headroom.
 - Light and shadows on static objects are calculated during export. Lamps cost nothing by themselves; the extra faces that show their edges do. Set how many under *World Settings > Baked light*.
 - Objects that look small on screen switch to simpler meshes automatically, and static objects larger than 10 units are culled in blocks.
+- Static objects behind walls are skipped. Only static objects hide things, and movable objects are never hidden this way, so keep walls static. Build rooms from several objects: an object is skipped only when no part of it is in view.
 - Large floors: draw order **Background**. They are then always drawn before everything else, so they never sort in front of objects standing on them.

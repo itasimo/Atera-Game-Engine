@@ -3,6 +3,7 @@
 import { PRIMITIVES, mergeQuads, tessellate, normal, dot, rotation, apply } from './meshes.js';
 import { Lighting, lightTrees, leaves, isClosed } from './light.js';
 import { simplify } from './lod.js';
+import { visibility } from './visibility.js';
 
 // A ramp has 20 shades: 1-4 are darker than the ambient light (closed rooms), 5-20 go from ambient to full sun.
 export const DARK = 4, LEVELS = 16 + DARK, FOGS = 8, NEAR = 0.1, SAFE_NEAR = 0.25;
@@ -12,7 +13,7 @@ export const DEFAULT_SETTINGS = {
   sun: { yaw: 40, pitch: 50, color: '#ffffff', ambient: 0.35 },
   camera: { x: 0, y: 3, z: -8, yaw: 0, pitch: -12, fov: 75, far: 60 },
   render: { buckets: 450, maxFace: 8, lod: 1 },
-  bake: { shadows: true, indoor: 0.35, faces: 80 }
+  bake: { shadows: true, indoor: 0.35, faces: 80, occlusion: true }
 };
 export const DEFAULT_LIGHT = { type: 'point', color: '#ffd9a0', intensity: 1, range: 8, angle: 60, shadows: true };
 export const rgb = h => [1, 3, 5].map(k => parseInt(h.slice(k, k + 2), 16));
@@ -30,8 +31,8 @@ export function meshOf(scene, name) {
 }
 
 export class Baker {
-  constructor(scene) {
-    this.scene = scene;
+  constructor(scene, { hide = true } = {}) {
+    this.scene = scene; this.hide = hide; this.records = [];
     const s = scene.settings || {};
     this.set = Object.fromEntries(Object.entries(DEFAULT_SETTINGS).map(([k, v]) => [k, { ...v, ...s[k] }]));
     this.mats = new Map(); this.index = new Map(); this.litAt = new Map(); this.view = [];
@@ -105,6 +106,18 @@ export class Baker {
     return { PROBES: 1, PNX: n[0], PNY: n[1], PNZ: n[2], PX0: lo[0], PY0: lo[1], PZ0: lo[2], PCELL: cell };
   }
 
+  /** Objects that walls hide, for each part of the level (see visibility.js). */
+  hidden(statics, light) {
+    const L = this.lists, none = { PVS: 0, VNX: 1, VNY: 1, VNZ: 1, VX0: 0, VY0: 0, VZ0: 0, VCELL: 1 }; L.visRow = []; L.visFrom = []; L.visCount = []; L.visIds = [];
+    if (!this.hide || !this.set.bake.occlusion) return none;
+    const walls = statics.filter(s => s.o.visible !== false && s.verts.length);
+    const key = JSON.stringify([walls.map(s => [s.verts, s.world.map(f => f.v), s.o.doubleSided]), this.records.map(r => [r.id, r.faces?.map(f => f.v)])]);
+    if (Baker.lastSeen?.key !== key) Baker.lastSeen = { key, pvs: visibility(walls.map(s => ({ verts: s.verts, faces: s.world, twoSided: s.o.doubleSided })), this.records, p => light.inside(p)) };
+    const v = Baker.lastSeen.pvs; this.pvs = v; if (!v) return none;
+    for (const r of v.row) L.visRow.push(r + 1); for (const r of v.rows) { L.visFrom.push(L.visIds.length); L.visCount.push(r.length); for (const id of r) L.visIds.push(id); }
+    return { PVS: 1, VNX: v.n[0], VNY: v.n[1], VNZ: v.n[2], VX0: v.lo[0], VY0: v.lo[1], VZ0: v.lo[2], VCELL: v.cell };
+  }
+
   bake(promoted = new Set()) {
     const objs = this.scene.objects;
     const L = this.lists = {}; const add = (k, v) => (L[k] ||= []).push(v);
@@ -167,6 +180,7 @@ export class Baker {
       if (own.length) { emit(o, dyn, verts, [], (k, v) => geo[k].push(v)); chunks.push({ it, own, view }); }
       else emit(o, dyn, verts, near, (k, v) => geo[k].push(v), view);
       const ref = dyn ? [0, 0, 0] : pos, R = Math.max(0.01, ...verts.map(v => Math.hypot(v[0] - ref[0], v[1] - ref[1], v[2] - ref[2])));
+      if (dyn ? near.length : near.length && !own.length) this.records.push(dyn ? { id: idx + 1 } : { id: idx + 1, verts, faces: near, twoSided: o.doubleSided });
       add('oR', own.length ? 0 : R3(R));
       // simpler versions, used when the object gets small on screen
       const size = R * (dyn ? Math.max(...scale.map(Math.abs)) : 1); let count = near.length, chain = [];
@@ -198,6 +212,7 @@ export class Baker {
       const near = flat(trees, 0); if (!near.length) continue;
       const used = [...new Set(near.flatMap(f => f.v))].map(i => it.verts[i]), lo = [0, 1, 2].map(k => Math.min(...used.map(v => v[k]))), hi = [0, 1, 2].map(k => Math.max(...used.map(v => v[k])));
       const c = lo.map((v, k) => (v + hi[k]) / 2), R = Math.max(...used.map(v => Math.hypot(...v.map((x, k) => x - c[k])))), idx = geo.oT0.length;
+      this.records.push({ id: idx + 1, verts: it.verts, faces: near, twoSided: it.o.doubleSided });
       emit(it.o, false, it.verts, near, (k, v) => geo[k].push(v), view);
       ['iX', 'iY', 'iZ'].forEach((k, i) => add(k, R3(c[i]))); for (const k of ['iRX', 'iRY', 'iRZ']) add(k, 0); for (const k of ['iSX', 'iSY', 'iSZ']) add(k, 1);
       add('iVis', it.o.visible === false ? 0 : 1); add('oDyn', 0); add('oLayer', (it.o.layer ?? 1) * NB); add('oR', R3(R));
@@ -206,7 +221,7 @@ export class Baker {
       add('oFar1', chain[0] ? R3(chain[0].d) : 1e9); add('oFar2', chain[1] ? R3(chain[1].d) : 1e9); add('oLod', 0);
       if (chain.length) extra.push({ idx, o: it.o, dyn: false, chain });
     }
-    const NDRAW = geo.oT0.length;
+    const NDRAW = geo.oT0.length, pvs = this.hidden(statics, light);
     this.nearFaces = L.fa.length;
     for (const { idx, o, dyn, chain } of extra) { L.oLod[idx] = geo.oT0.length + 1; for (const { fv, ff } of chain) emit(o, dyn, fv, ff, (k, v) => geo[k].push(v)); }
     for (const k of GEO) L[k] = geo[k];
@@ -232,7 +247,7 @@ export class Baker {
     this.consts = {
       NOBJ: NDRAW, NSOLID: L.solids.length, NV, NF, VMAX: NV + SV, FMAX: NF + SF, NB, NBUCKETS: NB * layers, NEAR, SAFE_NEAR,
       BUCKET_A: A, BUCKET_A3: A + Bk * Math.log(3), BUCKET_A4: A + Bk * Math.log(4), BUCKET_B: Bk,
-      ...probes, LODS: extra.length ? 1 : 0,
+      ...probes, ...pvs, LODS: extra.length ? 1 : 0,
       SKY: this.set.sky.enabled ? 1 : 0, SKY_BANDS: 12, SKY_STEP: 36
     };
     this.sunHalf = sun.map(v => v * this.half);

@@ -178,9 +178,9 @@ function expandEvents(unit, scene, self, S) {
   ast.body.push(...extra.body);
 }
 
-function compileOnce(scene, promoted) {
+function compileOnce(scene, promoted, hide) {
   const S = { promoted, request: new Set(), listed: new Set(), keys: new Set(), messages: new Map(), anyMoved: false };
-  const baker = new Baker(scene).bake(promoted);
+  const baker = new Baker(scene, { hide }).bake(promoted);
   const api = makeApi(scene, baker, S);
   const cx = new Compiler();
   // engine
@@ -256,17 +256,18 @@ function compileOnce(scene, promoted) {
   return { cx, baker, main, S };
 }
 
-/** Compile a scene. Returns { json, files, blockCount, stats }. */
-export function buildGame(scene) {
+/** Compile a scene. Returns { json, files, blockCount, stats }. `quick` skips the search for hidden objects. */
+export function buildGame(scene, { quick = false } = {}) {
   if (!scene.objects.length) scene = { ...scene, objects: [{ name: 'Empty', mesh: 'empty' }] };
   // Static objects that scripts turn out to move, hide or recolor are promoted to movable, then everything is compiled again.
   const promoted = new Set(); let r;
   for (let i = 0; i < 4; i++) {
-    r = compileOnce(scene, promoted);
+    r = compileOnce(scene, promoted, false);
     const more = new Set([...r.S.request, ...(r.S.anyMoved ? r.S.listed : [])].filter(o => !promoted.has(o) && scene.objects[o - 1].mobility !== 'movable'));
     if (!more.size) break;
     more.forEach(o => promoted.add(o));
   }
+  if (!quick) r = compileOnce(scene, promoted, true);
   const { cx, baker, main } = r;
   const sky = baker.set.sky;
   const backdrop = svgAsset('sky', `<svg version="1.1" width="480" height="360" viewBox="0 0 480 360" xmlns="http://www.w3.org/2000/svg"><rect width="480" height="360" fill="${sky.horizon}"/></svg>`, 240, 180);
@@ -274,9 +275,10 @@ export function buildGame(scene) {
   const sounds = Object.entries(scene.assets?.sounds || {}).map(([name, s]) => ({ name, data: Uint8Array.from(atob(s.data), c => c.charCodeAt(0)), format: s.format, rate: s.rate, samples: s.samples }));
   const p = buildProject({ vars: cx.vars, lists: cx.lists, procs: cx.procs, scripts: [{ op: 'event_whenflagclicked', body: main }] }, { costumes: [blank], sounds, backdrop },
     { spriteName: 'Game', comment: `${scene.name || 'Game'}\n\nMade with Atera Game Engine.\nThe blocks on the right are generated: edit the game in Atera and export it again.` });
-  p.stats = { blocks: p.blockCount, faces: baker.nearFaces, lodFaces: baker.consts.NF - baker.nearFaces, vertices: baker.consts.NV, objects: scene.objects.length, materials: baker.mats.size, promoted: [...promoted].map(i => scene.objects[i - 1].name) };
+  p.stats = { blocks: p.blockCount, faces: baker.nearFaces, lodFaces: baker.consts.NF - baker.nearFaces, vertices: baker.consts.NV, objects: scene.objects.length, materials: baker.mats.size, promoted: [...promoted].map(i => scene.objects[i - 1].name), hidden: baker.pvs ? 1 - baker.pvs.drawn : 0 };
+  p.pvs = baker.pvs; p.records = baker.records;
   p.baked = baker.view;
   p.stats.warnings = [...promoted].map(i => scene.objects[i - 1]).filter(o => o.light).map(o => `${o.name} is moved by a script, but its light stays where it was baked`);
   return p;
 }
-export const exportSb3 = scene => { const p = buildGame(scene); return { data: packSb3(p), stats: p.stats, baked: p.baked }; };
+export const exportSb3 = (scene, opt) => { const p = buildGame(scene, opt); return { data: packSb3(p), stats: p.stats, baked: p.baked }; };

@@ -317,52 +317,63 @@ function render() {
   const w1 = -(m1 * camX + m3 * camZ), w2 = -(m4 * camX + m5 * camY + m6 * camZ), w3 = -(m7 * camX + m8 * camY + m9 * camZ);
   nv = NV; nf = NF; drawn = 0;
 
-  for (let o = 1; o <= NOBJ; o++) if ($at(oVis, o)) {
-    const px = $at(oX, o) - camX, py = $at(oY, o) - camY, pz = $at(oZ, o) - camZ;
-    const zc = m7 * px + m8 * py + m9 * pz;
-    let R = $at(oR, o);
-    if ($at(oDyn, o)) {
-      let s = Math.abs($at(oSX, o));
-      if (Math.abs($at(oSY, o)) > s) s = Math.abs($at(oSY, o));
-      if (Math.abs($at(oSZ, o)) > s) s = Math.abs($at(oSZ, o));
-      R *= s;
-    }
-    if (zc > NEAR - R) if (zc - R < camFar) if (R * F > 0.8 * zc) { // in front, near enough, bigger than a pixel
-      const xc = Math.abs(m1 * px + m3 * pz);
-      if (xc - R * kx < 240 * zc) {
-        const yc = Math.abs(m4 * px + m5 * py + m6 * pz);
-        if (yc - R * ky < 180 * zc) {
-          const border = xc + R * kx > 240 * zc || yc + R * ky > 180 * zc;
-          lo = $at(oLayer, o);
-          let g = o;
-          if (LODS) if (zc > $at(oFar1, o)) { g = $at(oLod, o); if (zc > $at(oFar2, o)) g += 1; }
-          if ($at(oDyn, o)) {
-            const cx1 = $cos($at(oRX, o)), sx1 = $sin($at(oRX, o)), cy1 = $cos($at(oRY, o)), sy1 = $sin($at(oRY, o)), cz1 = $cos($at(oRZ, o)), sz1 = $sin($at(oRZ, o));
-            const r1 = cy1 * cz1 - sy1 * sx1 * sz1, r2 = -cy1 * sz1 - sy1 * sx1 * cz1, r3 = sy1 * cx1;
-            const r4 = cx1 * sz1, r5 = cx1 * cz1, r6 = sx1;
-            const r7 = -sy1 * cz1 - cy1 * sx1 * sz1, r8 = sy1 * sz1 - cy1 * sx1 * cz1, r9 = cy1 * cx1;
-            const s1 = $at(oSX, o), s2 = $at(oSY, o), s3 = $at(oSZ, o);
-            a1 = (m1 * r1 + m3 * r7) * s1; a2 = (m1 * r2 + m3 * r8) * s2; a3 = (m1 * r3 + m3 * r9) * s3;
-            a4 = (m4 * r1 + m5 * r4 + m6 * r7) * s1; a5 = (m4 * r2 + m5 * r5 + m6 * r8) * s2; a6 = (m4 * r3 + m5 * r6 + m6 * r9) * s3;
-            a7 = (m7 * r1 + m8 * r4 + m9 * r7) * s1; a8 = (m7 * r2 + m8 * r5 + m9 * r8) * s2; a9 = (m7 * r3 + m8 * r6 + m9 * r9) * s3;
-            b1 = m1 * px + m3 * pz; b2 = m4 * px + m5 * py + m6 * pz; b3 = zc;
-            // eye and sun in object space: every face test becomes a single dot product
-            ex = -(px * r1 + py * r4 + pz * r7) / s1; ey = -(px * r2 + py * r5 + pz * r8) / s2; ez = -(px * r3 + py * r6 + pz * r9) / s3;
-            if (PROBES) {
-              probe(o);
-              lx = $at(oPX, o) * r1 + $at(oPY, o) * r4 + $at(oPZ, o) * r7; ly = $at(oPX, o) * r2 + $at(oPY, o) * r5 + $at(oPZ, o) * r8; lz = $at(oPX, o) * r3 + $at(oPY, o) * r6 + $at(oPZ, o) * r9;
-              glo = $at(oPO, o);
+  let count = NOBJ, from = 0, o = 0;
+  if (PVS) {
+    // the part of the level where the camera is knows which objects are not behind a wall; outside: draw everything
+    const ix = Math.floor((camX - VX0) / VCELL), iy = Math.floor((camY - VY0) / VCELL), iz = Math.floor((camZ - VZ0) / VCELL);
+    let row = 1;
+    if (ix >= 0) if (ix < VNX) if (iy >= 0) if (iy < VNY) if (iz >= 0) if (iz < VNZ) row = $at(visRow, (iy * VNZ + iz) * VNX + ix + 1);
+    from = $at(visFrom, row); count = $at(visCount, row);
+  }
+  for (let k = 1; k <= count; k++) {
+    if (PVS) o = $at(visIds, from + k); else o = k;
+    if ($at(oVis, o)) {
+      const px = $at(oX, o) - camX, py = $at(oY, o) - camY, pz = $at(oZ, o) - camZ;
+      const zc = m7 * px + m8 * py + m9 * pz;
+      let R = $at(oR, o);
+      if ($at(oDyn, o)) {
+        let s = Math.abs($at(oSX, o));
+        if (Math.abs($at(oSY, o)) > s) s = Math.abs($at(oSY, o));
+        if (Math.abs($at(oSZ, o)) > s) s = Math.abs($at(oSZ, o));
+        R *= s;
+      }
+      if (zc > NEAR - R) if (zc - R < camFar) if (R * F > 0.8 * zc) { // in front, near enough, bigger than a pixel
+        const xc = Math.abs(m1 * px + m3 * pz);
+        if (xc - R * kx < 240 * zc) {
+          const yc = Math.abs(m4 * px + m5 * py + m6 * pz);
+          if (yc - R * ky < 180 * zc) {
+            const border = xc + R * kx > 240 * zc || yc + R * ky > 180 * zc;
+            lo = $at(oLayer, o);
+            let g = o;
+            if (LODS) if (zc > $at(oFar1, o)) { g = $at(oLod, o); if (zc > $at(oFar2, o)) g += 1; }
+            if ($at(oDyn, o)) {
+              const cx1 = $cos($at(oRX, o)), sx1 = $sin($at(oRX, o)), cy1 = $cos($at(oRY, o)), sy1 = $sin($at(oRY, o)), cz1 = $cos($at(oRZ, o)), sz1 = $sin($at(oRZ, o));
+              const r1 = cy1 * cz1 - sy1 * sx1 * sz1, r2 = -cy1 * sz1 - sy1 * sx1 * cz1, r3 = sy1 * cx1;
+              const r4 = cx1 * sz1, r5 = cx1 * cz1, r6 = sx1;
+              const r7 = -sy1 * cz1 - cy1 * sx1 * sz1, r8 = sy1 * sz1 - cy1 * sx1 * cz1, r9 = cy1 * cx1;
+              const s1 = $at(oSX, o), s2 = $at(oSY, o), s3 = $at(oSZ, o);
+              a1 = (m1 * r1 + m3 * r7) * s1; a2 = (m1 * r2 + m3 * r8) * s2; a3 = (m1 * r3 + m3 * r9) * s3;
+              a4 = (m4 * r1 + m5 * r4 + m6 * r7) * s1; a5 = (m4 * r2 + m5 * r5 + m6 * r8) * s2; a6 = (m4 * r3 + m5 * r6 + m6 * r9) * s3;
+              a7 = (m7 * r1 + m8 * r4 + m9 * r7) * s1; a8 = (m7 * r2 + m8 * r5 + m9 * r8) * s2; a9 = (m7 * r3 + m8 * r6 + m9 * r9) * s3;
+              b1 = m1 * px + m3 * pz; b2 = m4 * px + m5 * py + m6 * pz; b3 = zc;
+              // eye and sun in object space: every face test becomes a single dot product
+              ex = -(px * r1 + py * r4 + pz * r7) / s1; ey = -(px * r2 + py * r5 + pz * r8) / s2; ez = -(px * r3 + py * r6 + pz * r9) / s3;
+              if (PROBES) {
+                probe(o);
+                lx = $at(oPX, o) * r1 + $at(oPY, o) * r4 + $at(oPZ, o) * r7; ly = $at(oPX, o) * r2 + $at(oPY, o) * r5 + $at(oPZ, o) * r8; lz = $at(oPX, o) * r3 + $at(oPY, o) * r6 + $at(oPZ, o) * r9;
+                glo = $at(oPO, o);
+              } else {
+              lx = sunX * r1 + sunY * r4 + sunZ * r7; ly = sunX * r2 + sunY * r5 + sunZ * r8; lz = sunX * r3 + sunY * r6 + sunZ * r9;
+              }
+              mat = $at(oMat, o);
+              transform($at(oV0, g), $at(oVN, g), a1, a2, a3, a4, a5, a6, a7, a8, a9, b1, b2, b3);
+              emitFaces(g, true, zc, R, border);
             } else {
-            lx = sunX * r1 + sunY * r4 + sunZ * r7; ly = sunX * r2 + sunY * r5 + sunZ * r8; lz = sunX * r3 + sunY * r6 + sunZ * r9;
+              ex = camX; ey = camY; ez = camZ;
+              // already in world space: the camera matrix is enough (and it never tilts, so x ignores height)
+              transform($at(oV0, g), $at(oVN, g), m1, 0, m3, m4, m5, m6, m7, m8, m9, w1, w2, w3);
+              emitFaces(g, false, zc, R, border);
             }
-            mat = $at(oMat, o);
-            transform($at(oV0, g), $at(oVN, g), a1, a2, a3, a4, a5, a6, a7, a8, a9, b1, b2, b3);
-            emitFaces(g, true, zc, R, border);
-          } else {
-            ex = camX; ey = camY; ez = camZ;
-            // already in world space: the camera matrix is enough (and it never tilts, so x ignores height)
-            transform($at(oV0, g), $at(oVN, g), m1, 0, m3, m4, m5, m6, m7, m8, m9, w1, w2, w3);
-            emitFaces(g, false, zc, R, border);
           }
         }
       }

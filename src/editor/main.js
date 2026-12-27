@@ -68,15 +68,16 @@ const worker = new Worker(new URL('./build.worker.js', import.meta.url), { type:
 worker.onmessage = ({ data }) => { waiting.get(data.id)?.(data); waiting.delete(data.id); };
 worker.onerror = e => { console.error(e); for (const [id, f] of waiting) f({ id, problems: [{ message: 'The compiler stopped: ' + (e.message || 'unknown error') }], result: null }); waiting.clear(); };
 /** Build the game in the background. Returns null when there are errors. */
-async function compile() {
-  const id = ++buildId, me = ed, d = await new Promise(ok => { waiting.set(id, ok); worker.postMessage({ id, scene: S.scene }); });
+async function compile(quick) {
+  const id = ++buildId, me = ed, d = await new Promise(ok => { waiting.set(id, ok); worker.postMessage({ id, scene: S.scene, quick }); });
   if (id !== buildId || ed !== me) return d.result; // a newer build is on its way: let that one update the screen
   problems = d.problems; const r = d.result; for (const p of problems) if (p.crash) console.error(p.crash);
   ed.code.diagnose(problems.find(p => p.unit === ed.code.name)); ed.stats = r?.stats; ed.view.setBaked(r?.baked); ed.size = r?.data.length;
   if (r) for (const w of r.stats.warnings) if (!logs.some(l => l.text === w)) logs.push({ kind: 'warn', text: w });
+  if (r?.stats.hidden) log('info', `Hidden behind walls: on average ${Math.round(r.stats.hidden * 100)}% of the static objects are skipped`, true);
   status(); tabs(); drawLog(); return r;
 }
-let compileTimer; const later = () => { clearTimeout(compileTimer); compileTimer = setTimeout(() => { if (!ed || player) return; if (waiting.size) later(); else compile(); }, 450); };
+let compileTimer; const later = () => { clearTimeout(compileTimer); compileTimer = setTimeout(() => { if (!ed || player) return; if (waiting.size) later(); else compile(true); }, 450); };
 async function play() {
   if (player || starting) return stop();
   starting = true; toolbar(); const r = await compile(); if (!starting) return; if (!r) { stop(); showLog(); return toast('Fix the errors in the Output Log first', true); }
@@ -218,7 +219,7 @@ function worldSettings() {
     sec('Baked light', b('bake', 'shadows', 'Shadows'), n('bake', 'indoor', 'Light in closed rooms', { step: 0.05, min: 0, max: 1 }), n('bake', 'faces', 'Detail (extra faces)', { step: 50, min: 0, max: 3000 }), h('div.note', {}, 'Faces of static objects are split where light changes, up to this many times. More detail costs frame time.')),
     sec('Start camera', field('Location', h('div.v3', {}, ['x', 'y', 'z'].map(k => num(st.camera[k], v => { st.camera[k] = v; commit('cam' + k); }, { step: 0.5, axis: k, label: 'Camera ' + k })))), n('camera', 'yaw', 'Yaw', { step: 5 }), n('camera', 'pitch', 'Pitch', { step: 5, min: -90, max: 90 }), n('camera', 'fov', 'Field of view', { step: 5, min: 30, max: 120 }), n('camera', 'far', 'Draw distance', { step: 5, min: 5, max: 500 }),
       h('div.note', {}, h('button.btn', { onclick: () => { Object.assign(st.camera, ed.view.view()); commit(); } }, icon('camera', 14), 'Set from this view'))),
-    sec('Rendering', n('render', 'lod', 'LOD distance', { step: 0.25, min: 0, max: 10 }), h('div.note', {}, 'Objects that look small use simpler meshes, made automatically. Higher keeps detail for longer; 0 turns it off.'), n('render', 'maxFace', 'Split faces over', { step: 1, min: 1, max: 100 }), h('div.note', {}, 'Big faces are cut into pieces of this size so they sort correctly. Smaller is more accurate and slower.')));
+    sec('Rendering', n('render', 'lod', 'LOD distance', { step: 0.25, min: 0, max: 10 }), b('bake', 'occlusion', 'Skip hidden objects'), h('div.note', {}, 'Static objects behind walls are not drawn. This is worked out when you press Play or export.'), h('div.note', {}, 'Objects that look small use simpler meshes, made automatically. Higher keeps detail for longer; 0 turns it off.'), n('render', 'maxFace', 'Split faces over', { step: 1, min: 1, max: 100 }), h('div.note', {}, 'Big faces are cut into pieces of this size so they sort correctly. Smaller is more accurate and slower.')));
 }
 let filter = '';
 function outliner() {
