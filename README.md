@@ -99,6 +99,15 @@ The time of one example says little: that example can be tuned until it looks go
 - The times are estimates: the blocks and pen movements of the real Scratch VM are counted and multiplied by their price on one PC. In the browser the same games were within about 20% of them. A slower computer takes longer. With *Keep 30 FPS* on, the game sees a clock with the hiccups of a real browser.
 - There are limits. Some places take more than 33 ms even with everything reduced: hundreds of faces close to the camera, or in Sector 3D many small rooms, pillars and platforms in sight together.
 
+On scratch.mit.edu, in Chrome on the same PC, two of these games with the camera always turning, 18 seconds each:
+
+| | FPS | Median | 90% are under | 99% are under | Over 33 ms |
+|---|---|---|---|---|---|
+| Polygon 3D, about 1000 faces in a small space (seed 406) | 29.5 | 11 ms | 28 ms | 33 ms | 0.9% |
+| Sector 3D (seed 403) | 29.8 | 19 ms | 27 ms | 30 ms | 0.4% |
+
+In the first one the camera sees mostly sky for half of the turn. Towards the objects it stays at 26 to 28 ms by taking almost all the textures away.
+
 **How *Keep 30 FPS* works.** It draws less: textures lose lines and then disappear, far things get simpler, and in Sector 3D columns and rows get wider. What looks smallest on the screen goes first.
 - It looks at the last two frames and goes at once to about the right level. The faster of the two decides, so one hiccup of the browser changes nothing. Details come back a little at a time, so it is not seen as a jump.
 - When it is known what is in view, and nothing is painted yet, it looks at the clock. If finding it took longer than in the last frame there is more to paint too, and this same frame gets simpler.
