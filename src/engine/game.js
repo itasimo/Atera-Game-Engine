@@ -37,6 +37,7 @@ function makeApi(scene, baker, S) {
       return want && f.ret ? cx.spill(B.V(cx.retSlot(f))) : '';
     }
   });
+  const hud = rt('hudText', null, { label: 'text', hint: 'text(value, x, y, size, color)', defaults: [14, '#ffffff'], color: [4] }), stamped = rt('hudStamps', null, { label: 'text' }), label = rt('hudLabel', null, { label: 'text' });
   const method = (name, type, opt = {}) => {
     const r = rt(name, type, opt);
     return { type, fn(cx, obj, args, n, want) { if (opt.moves) move(cx, cx.expr(obj)); return r.fn(cx, [obj, ...args], n, want); } };
@@ -115,7 +116,19 @@ function makeApi(scene, baker, S) {
         ...Object.fromEntries(['abs', 'floor', 'ceil', 'round', 'sqrt', 'min', 'max', 'pow', 'exp', 'log', 'sign'].map(k => [k, mathFn(k)])),
         clamp: { fn: (cx, a) => { const v = cx.math('max', [a[0], a[1]]); return cx.math('min', [{ type: '_', ir: v }, a[2]]); } },
         lerp: { fn: (cx, a) => { let [x, y, t] = cx.many(a); if (!B.isLit(x) && x.op !== 'var') x = cx.spill(x); return B.add(x, B.mul(B.sub(y, x), t)); } },
-        text: rt('hudText', null, { label: 'text', hint: 'text(value, x, y, size, color)', defaults: [14, '#ffffff'], color: [4] }),
+        text: { type: null, fn(cx, args, n, want) { // stamped letters when the color is known now
+          const c = args[4], hex = args.length < 5 ? '#ffffff' : c.type === 'Literal' && /^#[0-9a-f]{6}$/i.test(c.value) ? c.value : null, lit = value => ({ type: 'Literal', value });
+          if (args.length < 3 || !hex) return hud.fn(cx, args, n, want);
+          let [text, x, y, size = lit(14)] = args; const num = a => a.type === 'Literal' ? +a.value : a.type === 'UnaryExpression' && a.operator === '-' && a.argument.type === 'Literal' ? -a.argument.value : NaN;
+          const head = text.type === 'Literal' ? String(text.value) : text.type === 'TemplateLiteral' ? text.quasis[0].value.cooked : '', only = text.type === 'Literal' || (text.type === 'TemplateLiteral' && !text.expressions.length);
+          if (only || (head.trim().length > 1 && !isNaN(num(x)) && !isNaN(num(size)))) { // the part that never changes is one picture
+            const k = head.trim() ? baker.label(head, hex) : 0;
+            if (k > 0) label.fn(cx, [x, y, size, lit(k)], n, false);
+            if (k >= 0) { if (only) return ''; x = lit(num(x) + head.length * num(size)); text = { ...text, quasis: [{ ...text.quasis[0], value: { raw: '', cooked: '' } }, ...text.quasis.slice(1)] }; }
+          }
+          const first = baker.letters(hex);
+          return first < 0 ? hud.fn(cx, [text, x, y, size, c || lit(hex)], n, want) : stamped.fn(cx, [text, x, y, size, lit(first)], n, want);
+        } },
         rect: rt('hudRect', null, { label: 'rect', hint: 'rect(x, y, width, height, color)', color: [4] }),
         bar: rt('hudBar', null, { label: 'bar', hint: 'bar(x, y, width, height, value 0..1, color, background)', defaults: ['#222222'], color: [5, 6] }),
         'camera.lookAt': rt('cameraLookAt', null, { label: 'camera.lookAt' }),
@@ -202,7 +215,7 @@ function compileOnce(scene, promoted, hide) {
   const cam = baker.set.camera;
   const camera = { camX: cam.x, camY: cam.y, camZ: cam.z, camYaw: cam.yaw, camPitch: cam.pitch, camFov: cam.fov, camFar: cam.far };
   for (const k in camera) cx.globalVar(k, camera[k]);
-  for (const k of ['dt', 'time', 'fps', 'restart']) cx.globalVar(k, 0);
+  for (const k of ['dt', 'time', 'fps', 'restart']) cx.globalVar(k, 0); cx.globalVar('detail', 1); cx.globalVar('load', 0);
   ['sunX', 'sunY', 'sunZ'].forEach((k, i) => cx.globalConst(k, baker.sunHalf[i]));
   const engine = cx.addUnit({ name: 'engine', prefix: '', src: runtime, runtime: true });
 
@@ -244,7 +257,10 @@ function compileOnce(scene, promoted, hide) {
     B.ifElse(B.gt(B.V('dt'), 0.1), [B.set('dt', 0.1)]),
     B.change('time', B.V('dt')),
     B.set('fps', B.add(B.mul(B.V('fps'), 0.9), B.div(0.1, B.add(B.V('dt'), 0.0001)))),
-    ...keyNow, ...ticks, ...render, ...guis
+    ...keyNow, ...ticks, ...render, ...guis,
+    // how long this frame took, in ms: when it gets close to the 33 that Scratch allows, use simpler versions of the objects sooner
+    ...(baker.consts.ADAPT ? [B.set('load', B.add(B.mul(B.V('load'), 0.9), B.mul(B.sub(days, B.V('clock')), 8640000))),
+      B.ifElse(B.gt(B.V('load'), 26), [B.ifElse(B.lt(B.V('detail'), 1.6), [B.change('detail', 0.04)])], [B.ifElse(B.and(B.lt(B.V('load'), 18), B.gt(B.V('detail'), 1)), [B.change('detail', -0.01)])])] : [])
   ];
   const main = [
     B.stack('looks_show'),
@@ -287,7 +303,7 @@ export function buildGame(scene, { quick = false } = {}) {
   p.stats = { blocks: p.blockCount, faces: baker.nearFaces, lodFaces: baker.consts.NF - baker.nearFaces, vertices: baker.consts.NV, objects: scene.objects.length, materials: baker.mats.size, promoted: [...promoted].map(i => scene.objects[i - 1].name), hidden: baker.pvs ? 1 - baker.pvs.drawn : 0 };
   p.pvs = baker.pvs; p.records = baker.records;
   p.baked = baker.view;
-  p.stats.warnings = []; p.stats.stamps = baker.costumes.length; p.stats.lamps = baker.lamps.map(i => scene.objects[i].name);
+  p.stats.warnings = []; p.stats.stamps = baker.pictures; p.stats.lamps = baker.lamps.map(i => scene.objects[i].name);
   return p;
 }
 export const exportSb3 = (scene, opt) => { const p = buildGame(scene, opt); return { data: packSb3(p), stats: p.stats, baked: p.baked }; };

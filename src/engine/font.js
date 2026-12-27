@@ -1,3 +1,4 @@
+import { svgAsset } from '../compiler/sb3.js';
 // 4x6 stroke font. Each glyph is a list of strokes, each stroke a run of "xy" digit pairs.
 const G = {
   A: '00041626444000 0343', B: '000636454433 03334241300', C: '45362615011030 3041', D: '0006264442200', E: '46060040 0333', F: '460600 0333',
@@ -19,3 +20,9 @@ export function buildFont() {
   at.push(x.length + 1);
   return { glyphs, at, x, y };
 }
+/** A text as one costume, 10 pixels per unit: stamping it costs far less than drawing the strokes with the pen. */
+export function textCostume(text, hex) {
+  const w = 60 * text.length, d = [...text.toUpperCase()].map((ch, k) => (G[ch] || '').split(' ').map(s => Array.from({ length: s.length >> 1 }, (_, i) => `${i ? 'L' : 'M'}${8 + 60 * k + 10 * s[2 * i]} ${68 - 10 * s[2 * i + 1]}`).join('')).join('')).join('');
+  return svgAsset(`${text} ${hex}`, `<svg version="1.1" width="${w}" height="76" viewBox="0 0 ${w} 76" xmlns="http://www.w3.org/2000/svg"><rect width="${w}" height="76" fill="none"/><path d="${d}" fill="none" stroke="${hex}" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/></svg>`, 8, 68);
+}
+export const LETTERS = Object.keys(G);

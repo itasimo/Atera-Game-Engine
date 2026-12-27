@@ -5,6 +5,8 @@ import { Lighting, lightTrees, leaves, isClosed } from './light.js';
 import { simplify } from './lod.js';
 import { visibility } from './visibility.js';
 import { bury, tree, hull } from './order.js';
+import { svgAsset } from '../compiler/sb3.js';
+import { textCostume, LETTERS } from './font.js';
 import { impostors, VIEWS, TILTS } from './impostor.js';
 import { reach, FALL, INV } from './moving.js';
 
@@ -15,7 +17,7 @@ export const DEFAULT_SETTINGS = {
   fog: { enabled: true, start: 0.35 },
   sun: { yaw: 40, pitch: 50, color: '#ffffff', ambient: 0.35 },
   camera: { x: 0, y: 3, z: -8, yaw: 0, pitch: -12, fov: 75, far: 60 },
-  render: { buckets: 450, maxFace: 8, lod: 1, stamps: true },
+  render: { buckets: 450, maxFace: 8, lod: 1, stamps: true, adapt: true },
   bake: { shadows: true, indoor: 0.35, faces: 80, occlusion: true, moving: 5 }
 };
 export const DEFAULT_LIGHT = { type: 'point', color: '#ffd9a0', intensity: 1, range: 8, angle: 60, shadows: true };
@@ -58,6 +60,16 @@ export class Baker {
     const key = hex.toLowerCase() + (glow ? '*' : '');
     if (!this.index.has(key)) { this.index.set(key, this.mats.size); this.mats.set(key, null); }
     return this.index.get(key) * LEVELS * this.fogs;
+  }
+  /** Register a color of the texts on screen; returns the number before its first letter costume, or -1 when there are too many. */
+  letters(hex) {
+    hex = hex.toLowerCase(); if (this.fonts.has(hex)) return this.fonts.get(hex); if (this.fonts.size === 4) return -1;
+    this.fonts.set(hex, 1 + this.costumes.length); this.costumes.push(...LETTERS.map(ch => textCostume(ch, hex))); return this.fonts.get(hex); // costume 1 is the blank one
+  }
+  /** Register a text that never changes: one costume for all of it. Returns its number, or -1 when there are too many. */
+  label(text, hex) {
+    const key = text + hex.toLowerCase(); if (!this.labels.has(key)) { if (this.labels.size === 200 || text.length > 80) return -1; this.costumes.push(textCostume(text, hex.toLowerCase())); this.labels.set(key, 1 + this.costumes.length); }
+    return this.labels.get(key);
   }
   /** Register a color that a moving lamp can have; returns where its numbers start in lStep, lGain and lMax. */
   lampColor(hex) { hex = hex.toLowerCase(); let i = this.lampColors.indexOf(hex); if (i < 0) i = this.lampColors.push(hex) - 1; return i * this.lampStride; }
@@ -324,7 +336,7 @@ export class Baker {
     L.oHot = new Array(NDRAW).fill(0); L.oPow = L.iX.map((_, i) => objs[i]?.light ? objs[i].light.intensity ?? DEFAULT_LIGHT.intensity : 0); L.iPow = L.oPow.slice();
     L.oLC = L.iX.map((_, i) => this.lamps.includes(i) ? this.lampColor(objs[i].light.color || DEFAULT_LIGHT.color) : 0); L.iLC = L.oLC.slice();
     const span = Math.hypot(...[L.iX, L.iY, L.iZ].map(a => a.reduce((m, v) => Math.max(m, v), -1e9) - a.reduce((m, v) => Math.min(m, v), 1e9)));
-    const imp = impostors(distant.filter(f => f.d < Math.min(this.set.camera.far, span) * 0.8 && f.R > 0)); this.costumes = imp.costumes; L.impAt = imp.table; L.oImp = new Array(NDRAW).fill(0); L.oImpD = new Array(NDRAW).fill(0); L.oImpB = new Array(NDRAW).fill(0);
+    const imp = impostors(distant.filter(f => f.d < Math.min(this.set.camera.far, span) * 0.8 && f.R > 0)); this.costumes = imp.costumes; this.pictures = imp.costumes.length; this.fonts = new Map(); this.labels = new Map(); L.impAt = imp.table; L.oImp = new Array(NDRAW).fill(0); L.oImpD = new Array(NDRAW).fill(0); L.oImpB = new Array(NDRAW).fill(0);
     for (const f of distant) if (imp.at.has(f.id)) { L.oImp[f.id - 1] = imp.at.get(f.id) + 1; L.oImpD[f.id - 1] = R3(f.unit || f.d); L.oImpB[f.id - 1] = f.dyn && !f.glow ? 2.5 : 0; }
     for (const [k, i] of [['oPO', 0], ['oPX', 1], ['oPY', 2], ['oPZ', 3]]) L[k] = L.iX.map(() => i ? sun[i - 1] * this.half : 0);
     const NV = L.vx.length, NF = L.fa.length, SV = 400 + (imp.at.size), SF = 250 + imp.at.size;
@@ -350,15 +362,33 @@ export class Baker {
     L.depth = Array.from({ length: 20001 }, (_, i) => Math.max(1, Math.min(NB, Math.round(A - Bk * Math.log(Math.max(SAFE_NEAR / 2, (i + 0.5) / DEPTH1))))));
     L.hazeAt = this.fogs > 1 ? L.depth.map(b => L.fogOf[b - 1]) : []; // the same for fog
     const clear = L.hazeAt.findIndex(v => v > 0), FOGZ = clear < 0 ? 1e9 : clear / DEPTH1;
+    if (this.set.sky.enabled) { // from the horizon up: one stamp
+      const { top, horizon } = this.set.sky; this.costumes.push(svgAsset('sky', `<svg version="1.1" width="500" height="900" viewBox="0 0 500 900" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="540" x2="0" y2="900"><stop offset="0" stop-color="${top}"/><stop offset="1" stop-color="${horizon}"/></linearGradient></defs><rect width="500" height="900" fill="url(#g)"/></svg>`, 250, 900));
+    }
+    const SKYC = 1 + this.costumes.length;
     this.consts = {
-      NOBJ: NDRAW, NSOLID: L.solids.length, NV, NF, VMAX: NV + SV, FMAX: NF + SF, NB, NEAR, SAFE_NEAR,
+      NOBJ: NDRAW, ...this.solidCells(), NV, NF, VMAX: NV + SV, FMAX: NF + SF, NB, NEAR, SAFE_NEAR,
       DEPTH1, DEPTH3: DEPTH1 / 3, DEPTH4: DEPTH1 / 4, GROUPS: L.pQ0.length ? 1 : 0,
       LAYERS: layers, GROUPED: L.tR.some(r => r > 0) ? 1 : 0, MOVERS: L.mov.length, FOG: this.fogs > 1 ? 1 : 0, FOGZ,
       ...probes, ...pvs, ...moving, STAMPS: imp.at.size ? 1 : 0, LIVE_STAMPS: distant.some(f => f.dyn && imp.at.has(f.id)) ? 1 : 0, VIEWS, TILT1: Math.tan((TILTS[0] + TILTS[1]) * Math.PI / 360) ** 2, TILT2: Math.tan((TILTS[1] + TILTS[2]) * Math.PI / 360) ** 2, TOP: LEVELS + 0.98 - this.mid, HALFL: this.half, FOGK: LEVELS * Math.max(1, this.fogs - 1), LODS: extra.length ? 1 : 0,
-      SKY: this.set.sky.enabled ? 1 : 0, SKY_BANDS: 12, SKY_STEP: 36
+      SKY: this.set.sky.enabled ? 1 : 0, SKYC, ADAPT: this.set.render.adapt ? 1 : 0
     };
     this.sunHalf = sun.map(v => v * this.half);
     return this;
+  }
+  /** Static solid objects by place: something that moves only looks at the ones around it. Each cell also has what is up to REACH away. */
+  solidCells() {
+    const L = this.lists, REACH = 2.5, fixed = L.solids.filter(s => !L.oDyn[s - 1]); L.solMove = L.solids.filter(s => L.oDyn[s - 1]);
+    const box = fixed.map(s => ['X', 'Z'].map(a => { const c = L['i' + a][s - 1] + L['c' + a][s - 1] * L['iS' + a][s - 1], h = Math.abs(L['h' + a][s - 1] * L['iS' + a][s - 1]) + REACH; return [c - h, c + h]; }));
+    L.solIn = fixed.slice(); L.solAt = []; L.solN = []; delete L.solids; // first all of them, for objects that are too big
+    const lo = [0, 1].map(k => Math.min(...box.map(b => b[k][0]))), hi = [0, 1].map(k => Math.max(...box.map(b => b[k][1])));
+    const none = { NFIXED: fixed.length, NMOVE: L.solMove.length, REACH, SX0: 0, SZ0: 0, SNX: 0, SNZ: 0, SCELL: 1 }; if (!fixed.length) return none;
+    for (let cell = 3; ; cell *= 1.5) {
+      const n = lo.map((v, k) => Math.ceil((hi[k] - v) / cell)); if (n[0] * n[1] > 4000) continue;
+      const at = [], count = [], list = []; for (let z = 0; z < n[1]; z++) for (let x = 0; x < n[0]; x++) { const x0 = lo[0] + x * cell, z0 = lo[1] + z * cell, near = fixed.filter((_, i) => box[i][0][0] < x0 + cell && box[i][0][1] > x0 && box[i][1][0] < z0 + cell && box[i][1][1] > z0); at.push(fixed.length + list.length); count.push(near.length); list.push(...near); }
+      if (list.length > 100000) continue;
+      L.solIn.push(...list); L.solAt = at; L.solN = count; return { ...none, SX0: lo[0], SZ0: lo[1], SNX: n[0], SNZ: n[1], SCELL: cell };
+    }
   }
   /** Color of a movable object at a place of its ramp, 0 to LEVELS - 1. */
   tone(c, glow, l) {
@@ -369,7 +399,7 @@ export class Baker {
   /** Colors as plain decimals: Scratch parses those faster than "#rrggbb" text. */
   finish() {
     const { sky } = this.set, L = this.lists;
-    const hz = rgb(sky.horizon), top = rgb(sky.top);
+    const hz = rgb(sky.horizon);
     L.ramp = [];
     for (const key of this.mats.keys()) {
       if (key[0] === '@') { const cs = this.mats.get(key); for (let f = 0; f < this.fogs; f++) for (let l = 0; l < LEVELS; l++) L.ramp.push(pack(mix(cs[l] || [0, 0, 0], hz, this.fogs > 1 ? f / (this.fogs - 1) : 0))); continue; }
@@ -386,8 +416,6 @@ export class Baker {
       const st = full.map(v => Math.round(v * 10 / top)), base = q.lit.map(v => Math.min(255, Math.round(Math.max(0, v) / 4) * 4));
       L.lStep.push(pack(st)); L.lGain.push(R3(top / 10)); L.lMax.push(Math.max(0, Math.min(...st.map((v, k) => v ? Math.floor((255 - base[k]) / v) : 99))));
     } }
-    // band 1 starts at the horizon; below it the backdrop shows the horizon color
-    L.sky = Array.from({ length: 12 }, (_, i) => pack(mix(hz, top, Math.min(1, i / 10))));
     return L;
   }
 }

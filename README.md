@@ -48,6 +48,10 @@ Far objects, static and movable, are drawn as one stamped costume. At export eac
 
 The costumes have readable names (`Coin 45° from 35° above`), but the game picks them by number: in a test with 193 costumes, building the name and letting Scratch look for it took 2.9 µs, the number 0.25 µs. Distance is not in the name because the costumes are vectors, so one picture works at every size.
 
+*Keep 30 FPS* (World Settings > Rendering, on by default): the game times its own frames. When one gets close to the 33 ms that Scratch allows, simpler meshes and pictures are used nearer to the camera, and they go back when there is time. On a test game, a forest of 120 solid trees with 6 moving enemies and three lines of text, the strongest setting takes 27.5 → 21.6 ms.
+
+Text on screen and sky are stamps too. The fixed part of a text is one picture, the part that changes is one stamp per letter (up to 4 colors, then the pen). Moving objects only check collisions with the solid objects around them, from lists made at export. Together, same PC and VM: the test game 32 → 26.6 ms, Coin Island 15.7 → 14.8 ms, House unchanged.
+
 A moving lamp that changes every frame adds roughly 2 to 5 ms, depending on how many faces it reaches (Coin Island 17 → 21 ms). One that stands still costs almost nothing.
 
 Not used: several sprites drawing in parallel. Scratch runs them one after another, so the same work took 172 ms with one sprite and 174 ms with eight.

@@ -17,6 +17,8 @@ let m1 = 0, m3 = 0, m4 = 0, m5 = 0, m6 = 0, m7 = 0, m8 = 0, m9 = 0;
 let a1 = 0, a2 = 0, a3 = 0, a4 = 0, a5 = 0, a6 = 0, a7 = 0, a8 = 0, a9 = 0, b1 = 0, b2 = 0, b3 = 0;
 let ex = 0, ey = 0, ez = 0, lx = 0, ly = 0, lz = 0, mat = 0, glo = 0;
 let w1 = 0, w2 = 0, w3 = 0;
+// costume numbers, kept in variables: a number written in the block is a text for Scratch, that looks for a costume with that name
+let none = 1, zero = 0, skyc = SKYC;
 let at_ = 0, rowIds = 0;
 let nv = 0, nf = 0, b = 0, drawn = 0;
 let nq = 0, haze_ = 0, foggy = 0, direct = 0, least = 0, most = 0, nt = 0, tick = 0;
@@ -626,9 +628,10 @@ function render() {
             const border = xc + R * kx > 240 * zc || yc + R * ky > 180 * zc;
             if (FOG) if (direct) { foggy = zc + R > FOGZ; haze_ = 0; }
             let g = o;
-            if (LODS) if (zc > $at(oFar1, o)) { g = $at(oLod, o); if (zc > $at(oFar2, o)) g += 1; }
+            const zq = ADAPT ? zc * detail : zc; // on a slow computer things count as farther than they are
+            if (LODS) if (zq > $at(oFar1, o)) { g = $at(oLod, o); if (zq > $at(oFar2, o)) g += 1; }
             let flat = 0;
-            if (LIVE_STAMPS) if ($at(oDyn, o)) if ($at(oImp, o) > 0) if (zc > $at(oImpD, o) * R) if ($at(oMat, o) == 0) if ($at(oRX, o) == $at(iRX, o)) if ($at(oRZ, o) == $at(iRZ, o)) flat = 1;
+            if (LIVE_STAMPS) if ($at(oDyn, o)) if ($at(oImp, o) > 0) if (zq > $at(oImpD, o) * R) if ($at(oMat, o) == 0) if ($at(oRX, o) == $at(iRX, o)) if ($at(oRZ, o) == $at(iRZ, o)) flat = 1;
             if (LIVE_STAMPS && flat == 1) {
               glo = 0; lx = 0; ly = 0; lz = 0;
               if (PROBES) { probe(o); glo = $at(oPO, o); }
@@ -662,7 +665,7 @@ function render() {
             } else {
               let hot = 0;
               if (DYN) { hot = $at(oHot, o); if (hot) g = hot; }
-              if (STAMPS && hot == 0 && $at(oImp, o) > 0 && zc > $at(oImpD, o)) {
+              if (STAMPS && hot == 0 && $at(oImp, o) > 0 && zq > $at(oImpD, o)) {
                 picture(o, 0, 0, R, px, py, pz, zc);
               } else {
                 ex = camX; ey = camY; ez = camZ;
@@ -690,11 +693,7 @@ function render() {
   if (SKY) {
     // sky gradient that follows the horizon
     const h = F * $tan(camPitch);
-    $size(SKY_STEP + 2);
-    for (let i = 1; i <= SKY_BANDS; i++) {
-      const yy = SKY_STEP * (i - 0.5) - h;
-      if (Math.abs(yy) < 180 + SKY_STEP) { $color($at(sky, i)); $goto(-240, yy); $down(); $goto(240, yy); $up(); }
-    }
+    if (h < 180) { $goto(0, -h); $scale(100); $costume(skyc); if (STAMPS) { $ghost(0); $bright(0); } $stamp(); $costume(none); $scale(1 / 0); }
   }
   let i = nq, fog = 0;
   $repeat(nq, () => {
@@ -703,7 +702,7 @@ function render() {
       if (STAMPS && $at(fd, f) < 0) {
         $goto($at(sx, $at(fa, f)), $at(sy, $at(fa, f))); // moved first: a sprite of infinite size is never stopped at the border
         $costume($at(fb, f)); $scale($at(fc, f)); $ghost(fog * (100 / FOGK)); if (LIVE_STAMPS) $bright($at(shade, f)); $stamp();
-        $costume(1); $scale(1 / 0);
+        $costume(none); $scale(1 / 0);
       } else {
       if (DYN && $at(dyn, f) > 0) {
         if (fog == 0) $color($at(ramp, $at(shade, f)) + $at(dyn, f));
@@ -774,18 +773,29 @@ function solveAxis(list, half, off, scale, o, d) {
   }
   return hit;
 }
+function meets(s, o, x, y, z, rx, ry, rz) {
+  "inline";
+  if (Math.abs(x - $at(oX, s) - $at(cX, s) * $at(oSX, s)) < rx + $at(hX, s) * $at(oSX, s))
+    if (Math.abs(z - $at(oZ, s) - $at(cZ, s) * $at(oSZ, s)) < rz + $at(hZ, s) * $at(oSZ, s))
+      if (Math.abs(y - $at(oY, s) - $at(cY, s) * $at(oSY, s)) < ry + $at(hY, s) * $at(oSY, s))
+        if ($at(oVis, s)) if (s != o) near_ids.push(s);
+}
 /** Move with sliding collisions against every solid object. Returns true if something was hit. */
 function moveAndSlide(o, dx, dy, dz) {
   near_ids.length = 0;
   const rx = $at(hX, o) * $at(oSX, o) + Math.abs(dx), ry = $at(hY, o) * $at(oSY, o) + Math.abs(dy), rz = $at(hZ, o) * $at(oSZ, o) + Math.abs(dz);
   const x = $at(oX, o) + $at(cX, o) * $at(oSX, o), y = $at(oY, o) + $at(cY, o) * $at(oSY, o), z = $at(oZ, o) + $at(cZ, o) * $at(oSZ, o);
-  for (let i = 1; i <= NSOLID; i++) {
-    const s = $at(solids, i);
-    if (Math.abs(x - $at(oX, s) - $at(cX, s) * $at(oSX, s)) < rx + $at(hX, s) * $at(oSX, s))
-      if (Math.abs(z - $at(oZ, s) - $at(cZ, s) * $at(oSZ, s)) < rz + $at(hZ, s) * $at(oSZ, s))
-        if (Math.abs(y - $at(oY, s) - $at(cY, s) * $at(oSY, s)) < ry + $at(hY, s) * $at(oSY, s))
-          if ($at(oVis, s)) if (s != o) near_ids.push(s);
+  if (NFIXED) {
+    // only the static ones around here, from lists made at export
+    let i = 0, n = NFIXED;
+    if (rx < REACH) if (rz < REACH) {
+      const ix = Math.floor((x - SX0) / SCELL), iz = Math.floor((z - SZ0) / SCELL);
+      n = 0;
+      if (ix >= 0) if (ix < SNX) if (iz >= 0) if (iz < SNZ) { i = $at(solAt, iz * SNX + ix + 1); n = $at(solN, iz * SNX + ix + 1); }
+    }
+    $repeat(n, () => { i += 1; const s = $at(solIn, i); meets(s, o, x, y, z, rx, ry, rz); });
   }
+  for (let i = 1; i <= NMOVE; i++) { const s = $at(solMove, i); meets(s, o, x, y, z, rx, ry, rz); }
   let hits = 0;
   $put(oX, o, $at(oX, o) + dx); if (near_ids.length > 0) hits += solveAxis(oX, hX, cX, oSX, o, dx);
   $put(oZ, o, $at(oZ, o) + dz); if (near_ids.length > 0) hits += solveAxis(oZ, hZ, cZ, oSZ, o, dz);
@@ -817,6 +827,21 @@ function hudText(text, x, y, size, color) {
     }
     cx += 6 * s;
   }
+}
+/** The same with one stamp per letter; first: number of the costume before "A" in this color. */
+function hudStamps(text, x, y, size, first) {
+  if (STAMPS) { $ghost(0); $bright(0); }
+  let cx = x;
+  for (let i = 1; i <= $len(text); i++) {
+    const g = $indexOf(glyphs, $letter(text, i));
+    if (g > 0) { $goto(cx, y); $costume(first + g); $scale(size * 1.6667); $stamp(); $costume(none); $scale(1 / 0); }
+    cx += size;
+  }
+}
+/** A text that never changes: one stamp. The costume arrives as text when it is a fixed number, so it is made a number first. */
+function hudLabel(x, y, size, costume) {
+  if (STAMPS) { $ghost(0); $bright(0); }
+  $goto(x, y); $costume(costume - zero); $scale(size * 1.6667); $stamp(); $costume(none); $scale(1 / 0);
 }
 function hudRect(x, y, w, h, color) { $color(color); quad(x, y, x + w, y, x + w, y + h, x, y + h); }
 function hudBar(x, y, w, h, value, color, back) {
