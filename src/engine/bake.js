@@ -110,7 +110,7 @@ export class Baker {
     this.consts = {
       NOBJ: objs.length, NSOLID: L.solids.length, NV, NF, VMAX: NV + SV, FMAX: NF + SF, NB, NBUCKETS: NB * layers, NEAR, SAFE_NEAR,
       BUCKET_A: A, BUCKET_A3: A + Bk * Math.log(3), BUCKET_A4: A + Bk * Math.log(4), BUCKET_B: Bk,
-      SKY: this.set.sky.enabled ? 1 : 0, SKY_BANDS: 7, SKY_STEP: 60
+      SKY: this.set.sky.enabled ? 1 : 0, SKY_BANDS: 12, SKY_STEP: 36
     };
     this.sunHalf = sun.map(v => v * this.half);
     return this;
@@ -129,7 +129,7 @@ export class Baker {
       }
     }
     // band 1 starts at the horizon; below it the backdrop shows the horizon color
-    L.sky = Array.from({ length: 7 }, (_, i) => pack(mix(hz, top, Math.min(1, i / 5))));
+    L.sky = Array.from({ length: 12 }, (_, i) => pack(mix(hz, top, Math.min(1, i / 10))));
     void camera;
     return L;
   }

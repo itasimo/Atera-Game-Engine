@@ -68,7 +68,11 @@ export function buildProject(program, assets, meta = {}) {
 }
 
 export function packSb3(project) {
-  const entries = { 'project.json': strToU8(JSON.stringify(project.json)) };
+  const json = strToU8(JSON.stringify(project.json));
+  // scratch.mit.edu refuses to save projects above these sizes
+  if (json.length > 5 * 1024 * 1024) throw new Error(`The project is ${(json.length / 1048576).toFixed(1)} MB: Scratch accepts at most 5 MB of blocks and data. Use simpler meshes or fewer scripted objects.`);
+  for (const f in project.files) if (project.files[f].length > 10 * 1024 * 1024) throw new Error('A sound is larger than 10 MB, the most Scratch accepts.');
+  const entries = { 'project.json': json };
   for (const f in project.files) entries[f] = project.files[f];
   return zipSync(entries, { level: 6 });
 }

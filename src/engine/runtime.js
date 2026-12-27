@@ -11,7 +11,7 @@
 //   4. buckets are walked far → near and filled with concentric pen rings
 export default String.raw`
 let F = 0, near = 0;
-let m1 = 0, m2 = 0, m3 = 0, m4 = 0, m5 = 0, m6 = 0, m7 = 0, m8 = 0, m9 = 0;
+let m1 = 0, m3 = 0, m4 = 0, m5 = 0, m6 = 0, m7 = 0, m8 = 0, m9 = 0;
 let a1 = 0, a2 = 0, a3 = 0, a4 = 0, a5 = 0, a6 = 0, a7 = 0, a8 = 0, a9 = 0, b1 = 0, b2 = 0, b3 = 0;
 let ex = 0, ey = 0, ez = 0, lx = 0, ly = 0, lz = 0, mat = 0, lo = 0;
 let nv = 0, nf = 0, b = 0, drawn = 0;
@@ -31,49 +31,62 @@ function reset() {
 // ------------------------------------------------------------------ polygon filling
 // A ring at inset d, drawn with a pen 2d wide, covers everything up to 2d from the border. What is left are the
 // corners, which are covered by smaller rings; k is the largest shrink factor that leaves no gap at the sharpest one.
+// The last ring sits 0.6 px inside the border with a 3 px pen: it covers the outer 2.1 px, so small faces need
+// nothing else, and it overlaps the neighbours by 0.9 px so no cracks show.
 function fillTri(x1, y1, x2, y2, x3, y3) {
   "inline";
-  const A = Math.sqrt((x2 - x3) * (x2 - x3) + (y2 - y3) * (y2 - y3));
-  const B = Math.sqrt((x3 - x1) * (x3 - x1) + (y3 - y1) * (y3 - y1));
-  const C = Math.sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1));
+  const ax = x3 - x2, ay = y3 - y2, bx = x1 - x3, by = y1 - y3, cx = x2 - x1, cy = y2 - y1;
+  const A = Math.sqrt(ax * ax + ay * ay), B = Math.sqrt(bx * bx + by * by), C = Math.sqrt(cx * cx + cy * cy);
   const P = A + B + C;
-  const r = ((x2 - x1) * (y3 - y1) - (x3 - x1) * (y2 - y1)) / P;
-  if (r > 0.9) {
-    const ix = (A * x1 + B * x2 + C * x3) / P;
-    const iy = (A * y1 + B * y2 + C * y3) / P;
-    let far = 0;
-    if (A < B && A < C) far = (x1 - ix) * (x1 - ix) + (y1 - iy) * (y1 - iy);
-    else if (B < C) far = (x2 - ix) * (x2 - ix) + (y2 - iy) * (y2 - iy);
-    else far = (x3 - ix) * (x3 - ix) + (y3 - iy) * (y3 - iy);
-    const k = 0.5 - 0.5 * r / Math.sqrt(far);
-    let t = k;
+  const r = (cx * ay - cy * ax) / P; // radius of the inscribed circle
+  const ix = (A * x1 + B * x2 + C * x3) / P, iy = (A * y1 + B * y2 + C * y3) / P;
+  let t = 0.5;
+  if (r > 2.1) {
+    const dx1 = ix - x1, dy1 = iy - y1, dx2 = ix - x2, dy2 = iy - y2, dx3 = ix - x3, dy3 = iy - y3;
+    // the sharpest corner is opposite to the shortest side
+    if (A < B && A < C) t = dx1 * dx1 + dy1 * dy1;
+    else if (B < C) t = dx2 * dx2 + dy2 * dy2;
+    else t = dx3 * dx3 + dy3 * dy3;
+    const k = 0.5 - 0.5 * r / Math.sqrt(t);
+    t = k;
     $size(2 * r); $goto(ix, iy); $down();
-    $repeat(Math.log(0.5 / r) / Math.log(k) - 0.6, () => {
+    $repeat(Math.log(1.05 / r) / Math.log(k) - 0.55, () => {
       $size(2 * r * t + 1);
-      $goto(x1 + t * (ix - x1), y1 + t * (iy - y1));
-      $goto(x2 + t * (ix - x2), y2 + t * (iy - y2));
-      $goto(x3 + t * (ix - x3), y3 + t * (iy - y3));
-      $goto(x1 + t * (ix - x1), y1 + t * (iy - y1));
+      const px = x1 + t * dx1, py = y1 + t * dy1;
+      $goto(px, py);
+      $goto(x2 + t * dx2, y2 + t * dy2);
+      $goto(x3 + t * dx3, y3 + t * dy3);
+      $goto(px, py);
       t *= k;
     });
-    $size(2);
-    $goto(x1, y1);
-  } else { $size(2); $goto(x1, y1); $down(); }
-  $goto(x2, y2); $goto(x3, y3); $goto(x1, y1);
+    t = 0.6 / r;
+    $size(3);
+    const qx = x1 + t * dx1, qy = y1 + t * dy1;
+    $goto(qx, qy);
+    $goto(x2 + t * dx2, y2 + t * dy2);
+    $goto(x3 + t * dx3, y3 + t * dy3);
+    $goto(qx, qy);
+  } else {
+    if (r > 1.2) { t = 0.6 / r; $size(3); } else $size(r + 1.8);
+    const qx = x1 + t * (ix - x1), qy = y1 + t * (iy - y1);
+    $goto(qx, qy); $down();
+    $goto(x2 + t * (ix - x2), y2 + t * (iy - y2));
+    $goto(x3 + t * (ix - x3), y3 + t * (iy - y3));
+    $goto(qx, qy);
+  }
   $up();
 }
 function triangle(x1, y1, x2, y2, x3, y3) { fillTri(x1, y1, x2, y2, x3, y3); }
 
 function fillQuad(x1, y1, x2, y2, x3, y3, x4, y4) {
   "inline";
-  const L1 = Math.sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1));
-  const L2 = Math.sqrt((x3 - x2) * (x3 - x2) + (y3 - y2) * (y3 - y2));
-  const L3 = Math.sqrt((x4 - x3) * (x4 - x3) + (y4 - y3) * (y4 - y3));
-  const L4 = Math.sqrt((x1 - x4) * (x1 - x4) + (y1 - y4) * (y1 - y4));
+  const ex1 = x2 - x1, ey1 = y2 - y1, ex2 = x3 - x2, ey2 = y3 - y2, ex3 = x4 - x3, ey3 = y4 - y3, ex4 = x1 - x4, ey4 = y1 - y4;
+  const L1 = Math.sqrt(ex1 * ex1 + ey1 * ey1), L2 = Math.sqrt(ex2 * ex2 + ey2 * ey2);
+  const L3 = Math.sqrt(ex3 * ex3 + ey3 * ey3), L4 = Math.sqrt(ex4 * ex4 + ey4 * ey4);
   let d = ((x3 - x1) * (y4 - y2) - (x4 - x2) * (y3 - y1)) / (2 * (L1 + L2 + L3 + L4)); // area / perimeter
-  if (d > 0.9) {
-    const ux1 = (x2 - x1) / L1, uy1 = (y2 - y1) / L1, ux2 = (x3 - x2) / L2, uy2 = (y3 - y2) / L2;
-    const ux3 = (x4 - x3) / L3, uy3 = (y4 - y3) / L3, ux4 = (x1 - x4) / L4, uy4 = (y1 - y4) / L4;
+  if (d > 1.05) {
+    const ux1 = ex1 / L1, uy1 = ey1 / L1, ux2 = ex2 / L2, uy2 = ey2 / L2;
+    const ux3 = ex3 / L3, uy3 = ey3 / L3, ux4 = ex4 / L4, uy4 = ey4 / L4;
     const c1 = ux4 * uy1 - uy4 * ux1, c2 = ux1 * uy2 - uy1 * ux2, c3 = ux2 * uy3 - uy2 * ux3, c4 = ux3 * uy4 - uy3 * ux4;
     let ok = 0;
     if (c1 > 0.05) if (c2 > 0.05) if (c3 > 0.05) if (c4 > 0.05) {
@@ -91,23 +104,36 @@ function fillQuad(x1, y1, x2, y2, x3, y3, x4, y4) {
         const vx3 = (ux3 - ux2) / c3, vy3 = (uy3 - uy2) / c3, vx4 = (ux4 - ux3) / c4, vy4 = (uy4 - uy3) / c4;
         $size(2 * d + 1);
         $goto(x1 + d * vx1, y1 + d * vy1); $down();
-        $repeat(Math.log(0.5 / d) / Math.log(k) + 0.4, () => {
+        $repeat(Math.log(1.05 / d) / Math.log(k) + 0.45, () => {
           $size(2 * d + 1);
-          $goto(x1 + d * vx1, y1 + d * vy1);
+          const px = x1 + d * vx1, py = y1 + d * vy1;
+          $goto(px, py);
           $goto(x2 + d * vx2, y2 + d * vy2);
           $goto(x3 + d * vx3, y3 + d * vy3);
           $goto(x4 + d * vx4, y4 + d * vy4);
-          $goto(x1 + d * vx1, y1 + d * vy1);
+          $goto(px, py);
           d *= k;
         });
-        $size(2);
-        $goto(x1, y1); $goto(x2, y2); $goto(x3, y3); $goto(x4, y4); $goto(x1, y1);
+        $size(3);
+        $goto(x1 + 0.6 * vx1, y1 + 0.6 * vy1);
+        $goto(x2 + 0.6 * vx2, y2 + 0.6 * vy2);
+        $goto(x3 + 0.6 * vx3, y3 + 0.6 * vy3);
+        $goto(x4 + 0.6 * vx4, y4 + 0.6 * vy4);
+        $goto(x1 + 0.6 * vx1, y1 + 0.6 * vy1);
         $up();
       }
     }
     if (ok == 0) { triangle(x1, y1, x2, y2, x3, y3); triangle(x1, y1, x3, y3, x4, y4); }
   } else {
-    $size(2 + d); $goto(x1, y1); $down(); $goto(x2, y2); $goto(x3, y3); $goto(x4, y4); $goto(x1, y1); $up();
+    // tiny: one ring, inset towards the centre
+    const mx = (x1 + x2 + x3 + x4) * 0.25, my = (y1 + y2 + y3 + y4) * 0.25;
+    if (d > 0.6) { $size(3); d = 0.3 / d; } else { $size(1.8 + d); d = 0.5; }
+    $goto(x1 + d * (mx - x1), y1 + d * (my - y1)); $down();
+    $goto(x2 + d * (mx - x2), y2 + d * (my - y2));
+    $goto(x3 + d * (mx - x3), y3 + d * (my - y3));
+    $goto(x4 + d * (mx - x4), y4 + d * (my - y4));
+    $goto(x1 + d * (mx - x1), y1 + d * (my - y1));
+    $up();
   }
 }
 function quad(x1, y1, x2, y2, x3, y3, x4, y4) { fillQuad(x1, y1, x2, y2, x3, y3, x4, y4); }
@@ -244,14 +270,14 @@ function facesNear(first, count, isQuad, moving) {
     f += 1;
   });
 }
-function transform(first, count) {
+function transform(first, count, r1, r2, r3, r4, r5, r6, r7, r8, r9, tx, ty, tz) {
   "inline";
   let i = first, z = 0;
   $repeat(count, () => {
-    z = $at(vx, i) * a7 + $at(vy, i) * a8 + $at(vz, i) * a9 + b3;
+    z = $at(vx, i) * r7 + $at(vy, i) * r8 + $at(vz, i) * r9 + tz;
     $put(cz, i, z);
-    $put(sx, i, ($at(vx, i) * a1 + $at(vy, i) * a2 + $at(vz, i) * a3 + b1) / z);
-    $put(sy, i, ($at(vx, i) * a4 + $at(vy, i) * a5 + $at(vz, i) * a6 + b2) / z);
+    $put(sx, i, ($at(vx, i) * r1 + $at(vy, i) * r2 + $at(vz, i) * r3 + tx) / z);
+    $put(sy, i, ($at(vx, i) * r4 + $at(vy, i) * r5 + $at(vz, i) * r6 + ty) / z);
     i += 1;
   });
 }
@@ -267,10 +293,11 @@ function render() {
   // camera matrix, rows already multiplied by the focal length
   F = 240 / $tan(camFov / 2);
   const cp = $cos(camPitch), sp = $sin(camPitch), cy = $cos(camYaw), sy_ = $sin(camYaw);
-  m1 = cy * F; m2 = 0; m3 = -sy_ * F;
+  m1 = cy * F; m3 = -sy_ * F;
   m4 = -sy_ * sp * F; m5 = cp * F; m6 = -cy * sp * F;
   m7 = sy_ * cp; m8 = sp; m9 = cy * cp;
   const kx = Math.sqrt(F * F + 57600), ky = Math.sqrt(F * F + 32400);
+  const w1 = -(m1 * camX + m3 * camZ), w2 = -(m4 * camX + m5 * camY + m6 * camZ), w3 = -(m7 * camX + m8 * camY + m9 * camZ);
   nv = NV; nf = NF; drawn = 0;
 
   for (let o = 1; o <= NOBJ; o++) if ($at(oVis, o)) {
@@ -304,13 +331,12 @@ function render() {
             ex = -(px * r1 + py * r4 + pz * r7) / s1; ey = -(px * r2 + py * r5 + pz * r8) / s2; ez = -(px * r3 + py * r6 + pz * r9) / s3;
             lx = sunX * r1 + sunY * r4 + sunZ * r7; ly = sunX * r2 + sunY * r5 + sunZ * r8; lz = sunX * r3 + sunY * r6 + sunZ * r9;
             mat = $at(oMat, o);
-            transform($at(oV0, o), $at(oVN, o));
+            transform($at(oV0, o), $at(oVN, o), a1, a2, a3, a4, a5, a6, a7, a8, a9, b1, b2, b3);
             emitFaces(o, true, zc, R, border);
           } else {
-            a1 = m1; a2 = m2; a3 = m3; a4 = m4; a5 = m5; a6 = m6; a7 = m7; a8 = m8; a9 = m9;
-            b1 = -(m1 * camX + m3 * camZ); b2 = -(m4 * camX + m5 * camY + m6 * camZ); b3 = -(m7 * camX + m8 * camY + m9 * camZ);
             ex = camX; ey = camY; ez = camZ;
-            transform($at(oV0, o), $at(oVN, o));
+            // already in world space: the camera matrix is enough (and it never tilts, so x ignores height)
+            transform($at(oV0, o), $at(oVN, o), m1, 0, m3, m4, m5, m6, m7, m8, m9, w1, w2, w3);
             emitFaces(o, false, zc, R, border);
           }
         }

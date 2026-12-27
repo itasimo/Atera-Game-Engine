@@ -3,6 +3,7 @@
 import { Player } from '/src/editor/player.js';
 import * as game from '/src/engine/game.js';
 import * as templates from '/src/engine/templates.js';
+import '/bench/compare.js';
 Object.assign(window, { Player, game, templates });
 window.load = async data => { window.p?.stop(); const old = document.getElementById('c'); const c = old.cloneNode(); old.replaceWith(c); window.p = new Player(c); await window.p.load(data); return window.p; };
 </script>

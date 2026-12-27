@@ -43,7 +43,8 @@ export const PRIMITIVES = {
 };
 
 /** Pair up coplanar triangles that form a convex quad: a quad costs far fewer pen strokes than two triangles. */
-export function mergeQuads(mesh) {
+export function mergeQuads(mesh, angle = 1.5) {
+  const flat = Math.cos(angle * Math.PI / 180);
   const { verts, faces } = mesh;
   const out = faces.filter(f => f.v.length === 4), tris = faces.filter(f => f.v.length === 3);
   const N = tris.map(f => normal(verts, f.v));
@@ -52,14 +53,14 @@ export function mergeQuads(mesh) {
   tris.forEach((f, i) => f.v.forEach((a, k) => {
     const e = edges.get(f.v[(k + 1) % 3] + '_' + a); if (!e || e[0] <= i) return;
     const [j, kj] = e; const g = tris[j];
-    if (f.color !== g.color || dot(N[i], N[j]) < 0.9995) return;
+    if (f.color !== g.color || dot(N[i], N[j]) < flat) return;
     const q = [f.v[(k + 2) % 3], a, g.v[(kj + 2) % 3], f.v[(k + 1) % 3]];
     let worst = 1; // sine of the flattest corner: prefer well-shaped quads
     for (let c = 0; c < 4; c++) {
       const u = sub(verts[q[c]], verts[q[(c + 3) % 4]]), w = sub(verts[q[(c + 1) % 4]], verts[q[c]]);
       worst = Math.min(worst, dot(cross(u, w), N[i]) / (len(u) * len(w) || 1));
     }
-    if (worst > 0.15) cand.push([worst, i, j, q]);
+    if (worst > 0.15) cand.push([worst + dot(N[i], N[j]) * 4, i, j, q]);
   }));
   cand.sort((a, b) => b[0] - a[0]);
   for (const [, i, j, q] of cand) if (!used.has(i) && !used.has(j)) { used.add(i); used.add(j); out.push({ ...tris[i], v: q }); }
@@ -93,7 +94,7 @@ export function tessellate(mesh, max) {
 }
 
 /** Wavefront OBJ (with optional MTL text) → mesh, centred and scaled to fit a unit cube. */
-export function parseObj(text, mtl = '') {
+export function parseObj(text, mtl = '', angle = 12) {
   const colors = {}; let cur = null;
   for (const l of mtl.split('\n')) { const p = l.trim().split(/\s+/); if (p[0] === 'newmtl') cur = p.slice(1).join(' '); if (p[0] === 'Kd' && cur) colors[cur] = '#' + p.slice(1, 4).map(v => Math.round(Math.min(1, Math.max(0, +v)) ** (1 / 2.2) * 255).toString(16).padStart(2, '0')).join(''); }
   const raw = [], verts = [], faces = [], seen = new Map(); let color;
@@ -111,7 +112,7 @@ export function parseObj(text, mtl = '') {
   const lo = [0, 1, 2].map(k => Math.min(...verts.map(v => v[k]))), hi = [0, 1, 2].map(k => Math.max(...verts.map(v => v[k])));
   const s = 1 / (Math.max(...hi.map((h, k) => h - lo[k])) || 1);
   for (let i = 0; i < verts.length; i++) verts[i] = verts[i].map((v, k) => +((v - (lo[k] + hi[k]) / 2) * s).toFixed(5));
-  return mergeQuads({ verts, faces });
+  return mergeQuads({ verts, faces }, angle);
 }
 
 export function rotation(rx, ry, rz) { // Ry · Rx · Rz, degrees

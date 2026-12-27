@@ -1,7 +1,7 @@
 // Runs an .sb3 inside the official Scratch VM and renderer: what you see here is what Scratch will do.
 let loading;
 const script = src => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('Cannot load ' + src)); document.head.append(s); });
-const libs = () => loading ||= (async () => { for (const f of ['scratch-storage', 'scratch-render', 'scratch-vm']) await script(`${import.meta.env.BASE_URL}vendor/${f}.js`);
+const libs = () => loading ||= (async () => { for (const f of ['scratch-storage', 'scratch-render', 'scratch-vm']) await script(`${window.SCRATCH_LIBS || import.meta.env.BASE_URL + 'vendor/'}${f}.js`);
   window.Buffer ||= class extends Uint8Array { static isBuffer(v) { return v instanceof Uint8Array; } }; // all scratch-parser needs
 })();
 const pick = v => v?.default || v;
@@ -16,6 +16,10 @@ export class Player {
     vm.attachStorage(new (Storage.ScratchStorage || Storage)());
     this.renderer = new Render(this.canvas);
     vm.attachRenderer(this.renderer);
+    vm.attachV2BitmapAdapter({ // bitmap costumes: draw to the requested size
+      resize(img, w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(img, 0, 0, w, h); return c; },
+      convertResolution1Bitmap: (uri, done) => done(null, uri)
+    });
     if (window.AudioEngine) vm.attachAudioEngine(new window.AudioEngine());
     vm.setCompatibilityMode?.(true); // Scratch runs at 30 frames per second
     await vm.loadProject(sb3);
