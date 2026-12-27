@@ -47,6 +47,8 @@ The same check on every single face (scratch-vm 5.0.300, same PC, median of 40-5
 
 Far objects, static and movable, are drawn as one stamped costume. At export each kind of object is drawn from 16 directions and 3 heights (8°, 35° and 62° from above); similar objects share the pictures. In the game a few blocks work out the direction, the height, the position and the size. Same PC and VM: the forest 72 → 24 ms, Coin Island 18.8 → 16 ms. Near objects stay on the pen: a stamp can only be turned and scaled evenly, so it cannot follow a face in perspective.
 
+Static objects on top of each other, like a trunk and its leaves, share one picture when they are far, and one check decides for all of them. Up to six neighbours also have a sphere around them: when it is out of view, none of them is looked at. Both are worked out at export. Same PC, scratch-vm 5.0.300, *Keep 30 FPS* off: 450 trees on a 200 x 200 map 31 → 24 ms, 120 trees 24 → 20 ms, the test game described below 28 → 25 ms; Coin Island, which has few objects, stays at 15 ms. Trees standing side by side are not joined: every pair looks different and would need 48 pictures of its own. With moving lamps in the scene the objects keep separate pictures, because a lamp may light only one of them.
+
 The costumes have readable names (`Coin 45° from 35° above`), but the game picks them by number: in a test with 193 costumes, building the name and letting Scratch look for it took 2.9 µs, the number 0.25 µs. Distance is not in the name because the costumes are vectors, so one picture works at every size.
 
 *Keep 30 FPS* (World Settings > Rendering, on by default): the game times its own frames. When one gets close to the 33 ms that Scratch allows, simpler meshes and pictures are used nearer to the camera, and they go back when there is time. On a test game, a forest of 120 solid trees with 6 moving enemies and three lines of text, the strongest setting takes 27.5 → 21.6 ms.
@@ -73,7 +75,7 @@ What each project does, read from its blocks, and what Atera does instead. Scrat
 | Shapes | triangles | triangles and quads | triangles and quads, and flat neighbouring triangles joined at export |
 | Filling a face | rings towards the centre, then an outline | fewer rings (one logarithm per face), then an outline | wider rings, fewer strokes: 1,687 instead of 3,198 on Lunar's mesh, 1,256 instead of 1,705 on Interstellar's |
 | Out of sight | faces off screen, after projecting every corner | the same | whole objects first, with a sphere around each; then what is behind walls, object by object and face by face |
-| Far away | full detail | full detail | simpler meshes, then one stamped picture |
+| Far away | full detail | full detail | simpler meshes, then one stamped picture, shared by objects on top of each other |
 | Light | sun | sun | sun, lamps and shadows baked at export, plus moving lamps |
 
 **[Crystal Seeker](https://scratch.mit.edu/projects/463553665)** (ggenije) is a game, not an engine, so there is no measure on the same geometry.

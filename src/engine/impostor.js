@@ -38,3 +38,44 @@ export function impostors(items, limit = 400) {
   }
   return { costumes, table, at };
 }
+
+/**
+ * Small static objects on top of each other, like a trunk and its leaves, share one picture when they are far.
+ * @param T the tree of order.js: only objects in the same place can be together. Its ids are reordered, so that each pack is in a row
+ * @param items objects that may become a picture, by id: { name, key, verts, faces, R, pos }, with vertices relative to pos
+ * @param join false: only make rows
+ * @returns { packs: [{ ids, first: place of the first in tIds, name, key, verts, faces, R, pos }], rows: [{ first, count, pos, R }] }
+ *   rows: neighbours that are out of view together, so that one test is enough for all of them
+ */
+export function packs(T, items, join = true) {
+  const out = [], rows = [], sphere = ids => {
+    const pts = ids.flatMap(id => { const o = items.get(id); return o.faces.flatMap(f => f.v).map(i => o.verts[i].map((v, k) => v + o.pos[k])); }), lo = [0, 1, 2].map(k => pts.reduce((m, p) => Math.min(m, p[k]), 1e9)), hi = [0, 1, 2].map(k => pts.reduce((m, p) => Math.max(m, p[k]), -1e9)), c = lo.map((v, k) => (v + hi[k]) / 2);
+    return { ids, lo, hi, c, R: pts.reduce((m, p) => Math.max(m, Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2])), 0) };
+  };
+  T.tCount.forEach((count, n) => {
+    if (T.tA[n] || count < 2) return; const from = T.tFrom[n], ids = T.tIds.slice(from, from + count);
+    let sets = ids.map(id => items.has(id) ? { ...sphere([id]) } : { ids: [id] }); for (const s of sets) s.most = s.R;
+    if (join) for (let i = 0; i < sets.length; i++) for (let j = 0; j < sets.length; j++) {
+      const a = sets[i], b = sets[j]; if (i === j || !a?.R || !b?.R || [0, 1, 2].some(k => a.lo[k] > b.hi[k] + 0.1 || b.lo[k] > a.hi[k] + 0.1)) continue;
+      const u = sphere([...a.ids, ...b.ids]); u.most = Math.max(a.most, b.most); if (u.R > 1.7 * u.most || Math.hypot(a.c[0] - b.c[0], a.c[2] - b.c[2]) > 0.4 * u.most) continue; // side by side: every pair would need pictures of its own
+      sets[i] = u; sets[j] = null; j = -1;
+    }
+    sets = sets.filter(Boolean); let at = from; const starts = new Map();
+    const split = l => { // in halves along the longest side, down to a few neighbours
+      if (l.length <= 6) { if (l.length > 2) starts.set(l[0], l); return l; }
+      const size = k => Math.max(...l.map(s => s.c[k])) - Math.min(...l.map(s => s.c[k])), k = [0, 1, 2].reduce((a, b) => size(b) > size(a) ? b : a), o = l.slice().sort((a, b) => a.c[k] - b.c[k]), half = Math.ceil(l.length / 2); return [...split(o.slice(0, half)), ...split(o.slice(half))];
+    };
+    if (sets.length >= 8) sets = [...split(sets.filter(s => s.R)), ...sets.filter(s => !s.R)];
+    for (const s of sets) {
+      const row = starts.get(s);
+      if (row) { const lo = [0, 1, 2].map(k => Math.min(...row.map(q => q.lo[k]))), pos = lo.map((v, k) => (v + Math.max(...row.map(q => q.hi[k]))) / 2); rows.push({ first: at, count: row.reduce((n, q) => n + q.ids.length, 0), pos, R: Math.max(...row.map(q => q.R + Math.hypot(...q.c.map((v, k) => v - pos[k])))) }); }
+      if (s.ids.length > 1) {
+        const all = s.ids.map(id => items.get(id)), verts = [], faces = [];
+        for (const o of all) { const v0 = verts.length; verts.push(...o.verts.map(v => v.map((x, k) => x + o.pos[k] - s.c[k]))); faces.push(...o.faces.map(f => ({ v: f.v.map(i => i + v0), rgb: f.rgb }))); }
+        out.push({ ids: s.ids, first: at, name: [...new Set(all.map(o => o.name))].join(' + '), key: JSON.stringify(all.map(o => [o.key, (o.R / s.R).toFixed(2), o.pos.map((v, k) => Math.round((v - s.c[k]) / s.R * 10))])), verts, faces, R: s.R, pos: s.c });
+      }
+      for (const id of s.ids) T.tIds[at++] = id;
+    }
+  });
+  return { packs: out, rows };
+}

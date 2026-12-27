@@ -6,7 +6,7 @@ import { simplify } from './lod.js';
 import { visibility } from './visibility.js';
 import { bury, tree, hull } from './order.js';
 import { svgAsset } from '../compiler/sb3.js';
-import { impostors, VIEWS, TILTS } from './impostor.js';
+import { impostors, packs, VIEWS, TILTS } from './impostor.js';
 import { reach, FALL, INV } from './moving.js';
 
 // A ramp has 20 shades: 1-4 are darker than the ambient light (closed rooms), 5-20 go from ambient to full sun.
@@ -277,7 +277,7 @@ export class Baker {
           const m = rotation(o.rx || 0, 0, o.rz || 0), vs = verts.map(v => apply(m, v.map((c, k) => c * scale[k])));
           distant.push({ id: idx + 1, dyn, name, glow: o.glow, d: size * F0 / STAMP * lod, unit: F0 / STAMP * lod, R: size, verts: vs, key: JSON.stringify(['live', o.mesh, o.color, o.overrideColor, o.glow, o.doubleSided, scale, o.rx, o.rz]),
             faces: near.map(f => ({ v: f.v, rgb: this.tone(rgb(hexOf(f)), o.glow, this.mid - 1 + normal(vs, f.v)[1] * sun[1] * this.half) })) });
-        } else distant.push({ id: idx + 1, name, d: R * F0 / STAMP * lod, key: JSON.stringify([o.mesh, o.color, o.overrideColor, o.glow, o.doubleSided, scale.map(v => (v / by).toFixed(1)), [o.rx, o.ry, o.rz].map(v => Math.round((v || 0) / 15))]), R, verts: verts.map(v => v.map((c, k) => c - pos[k])), faces: it.trees.map(t => ({ v: t.v, rgb: rgb(hexOf(t.f)).map((v, k) => v * t.rgb[k]) })) });
+        } else distant.push({ id: idx + 1, name, pos, d: R * F0 / STAMP * lod, key: JSON.stringify([o.mesh, o.color, o.overrideColor, o.glow, o.doubleSided, scale.map(v => (v / by).toFixed(1)), [o.rx, o.ry, o.rz].map(v => Math.round((v || 0) / 15))]), R, verts: verts.map(v => v.map((c, k) => c - pos[k])), faces: it.trees.map(t => ({ v: t.v, rgb: rgb(hexOf(t.f)).map((v, k) => v * t.rgb[k]) })) });
       }
       add('oFar1', chain[0] ? R3(chain[0].d) : 1e9); add('oFar2', chain[1] ? R3(chain[1].d) : 1e9); add('oLod', 0);
       if (chain.length) extra.push({ idx, o, dyn, chain });
@@ -309,7 +309,10 @@ export class Baker {
       if (chain.length) extra.push({ idx, o: it.o, dyn: false, chain });
     }
     const NDRAW = geo.oT0.length, T = tree(this.records.filter(r => r.faces), layers); Object.assign(L, T); const TN = T.tA.length;
-    L.mov = this.records.filter(r => !r.faces).map(r => r.id); L.tHas = new Array(TN).fill(0); L.tHead = new Array(TN).fill(0); L.mNext = new Array(NDRAW).fill(0); L.oFront = new Array(NDRAW).fill(0); L.stack = new Array(TN + 2).fill(0); L.todo = new Array(NDRAW * 3 + 9).fill(0);
+    L.mov = this.records.filter(r => !r.faces).map(r => r.id); L.tHas = new Array(TN).fill(0); L.tHead = new Array(TN).fill(0); L.mNext = new Array(NDRAW).fill(0); L.oFront = new Array(NDRAW).fill(0); L.stack = new Array(TN + 2).fill(0);
+    // far away: single objects, and groups of them that touch
+    const alone = distant.filter(f => !f.dyn && f.R > 0), { packs: together, rows } = packs(L, new Map(alone.map(f => [f.id, f])), !this.lamps.length); together.forEach((p, i) => { p.id = 'pack ' + i; p.d = p.R * F0 / STAMP * lod; distant.push(p); });
+    L.todo = new Array(NDRAW * 3 + 9).fill(0);
     for (const r of this.records) r.near = drawAs.get(r.id);
     this.nearFaces = L.fa.length;
     for (const { idx, o, dyn, chain } of extra) { L.oLod[idx] = geo.oT0.length + 1; for (const { fv, ff } of chain) emit(o, dyn, fv, ff, (k, v) => geo[k].push(v)); }
@@ -331,7 +334,12 @@ export class Baker {
     L.oLC = L.iX.map((_, i) => this.lamps.includes(i) ? this.lampColor(objs[i].light.color || DEFAULT_LIGHT.color) : 0); L.iLC = L.oLC.slice();
     const span = Math.hypot(...[L.iX, L.iY, L.iZ].map(a => a.reduce((m, v) => Math.max(m, v), -1e9) - a.reduce((m, v) => Math.min(m, v), 1e9)));
     const imp = impostors(distant.filter(f => f.d < Math.min(this.set.camera.far, span) * 0.8 && f.R > 0)); this.costumes = imp.costumes; this.pictures = imp.costumes.length; L.impAt = imp.table; L.oImp = new Array(NDRAW).fill(0); L.oImpD = new Array(NDRAW).fill(0); L.oImpB = new Array(NDRAW).fill(0);
-    for (const f of distant) if (imp.at.has(f.id)) { L.oImp[f.id - 1] = imp.at.get(f.id) + 1; L.oImpD[f.id - 1] = R3(f.unit || f.d); L.oImpB[f.id - 1] = f.dyn && !f.glow ? 2.5 : 0; }
+    for (const f of distant) if (f.dyn && imp.at.has(f.id)) { L.oImp[f.id - 1] = imp.at.get(f.id) + 1; L.oImpD[f.id - 1] = R3(f.unit || f.d); L.oImpB[f.id - 1] = f.dyn && !f.glow ? 2.5 : 0; }
+    L.tPack = new Array(L.tIds.length).fill(0); L.tOne = L.tPack.slice(); L.tRow = L.tPack.slice(); for (const k of ['kX', 'kY', 'kZ', 'kR', 'kD', 'kImp', 'kN']) L[k] = [];
+    const place = new Map(L.tIds.map((id, i) => [id, i])), kept = f => imp.at.has(f.id) && L.kImp.push(imp.at.get(f.id) + 1) && ['X', 'Y', 'Z'].forEach((a, k) => L['k' + a].push(R3(f.pos[k]))) === undefined && L.kR.push(R3(f.R)) && L.kD.push(R3(f.d)) && L.kN.push(f.ids?.length || 1);
+    for (const f of together) if (kept(f)) L.tPack[f.first] = L.kN.length; for (const f of alone) if (kept(f)) L.tOne[place.get(f.id)] = L.kN.length;
+    for (const r of rows) { ['X', 'Y', 'Z'].forEach((a, k) => L['k' + a].push(R3(r.pos[k]))); L.kR.push(R3(r.R)); L.kD.push(1e9); L.kImp.push(0); L.kN.push(r.count); L.tRow[r.first] = L.kN.length; } // never a picture, only a test
+    this.packs = together.filter(f => imp.at.has(f.id));
     for (const [k, i] of [['oPO', 0], ['oPX', 1], ['oPY', 2], ['oPZ', 3]]) L[k] = L.iX.map(() => i ? sun[i - 1] * this.half : 0);
     const NV = L.vx.length, NF = L.fa.length, SV = 400 + (imp.at.size), SF = 250 + imp.at.size;
     const zeros = n => new Array(n).fill(0);
@@ -364,7 +372,7 @@ export class Baker {
       NOBJ: NDRAW, ...this.solidCells(), NV, NF, VMAX: NV + SV, FMAX: NF + SF, NB, NEAR, SAFE_NEAR,
       DEPTH1, DEPTH3: DEPTH1 / 3, DEPTH4: DEPTH1 / 4, GROUPS: L.pQ0.length ? 1 : 0,
       LAYERS: layers, GROUPED: L.tR.some(r => r > 0) ? 1 : 0, MOVERS: L.mov.length, FOG: this.fogs > 1 ? 1 : 0, FOGZ,
-      ...probes, ...pvs, ...moving, STAMPS: imp.at.size ? 1 : 0, LIVE_STAMPS: distant.some(f => f.dyn && imp.at.has(f.id)) ? 1 : 0, VIEWS, TILT1: Math.tan((TILTS[0] + TILTS[1]) * Math.PI / 360) ** 2, TILT2: Math.tan((TILTS[1] + TILTS[2]) * Math.PI / 360) ** 2, TOP: LEVELS + 0.98 - this.mid, HALFL: this.half, FOGK: LEVELS * Math.max(1, this.fogs - 1), LODS: extra.length ? 1 : 0,
+      ...probes, ...pvs, ...moving, STAMPS: imp.at.size ? 1 : 0, PACKS: L.kN.length ? 1 : 0, TOGETHER: this.packs.length ? 1 : 0, ROWS: rows.length ? 1 : 0, LIVE_STAMPS: distant.some(f => f.dyn && imp.at.has(f.id)) ? 1 : 0, VIEWS, TILT1: Math.tan((TILTS[0] + TILTS[1]) * Math.PI / 360) ** 2, TILT2: Math.tan((TILTS[1] + TILTS[2]) * Math.PI / 360) ** 2, TOP: LEVELS + 0.98 - this.mid, HALFL: this.half, FOGK: LEVELS * Math.max(1, this.fogs - 1), LODS: extra.length ? 1 : 0,
       SKY: this.set.sky.enabled ? 1 : 0, SKYC, ADAPT: this.set.render.adapt ? 1 : 0
     };
     this.sunHalf = sun.map(v => v * this.half);

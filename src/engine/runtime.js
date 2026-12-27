@@ -482,8 +482,30 @@ function closeGroup(start) {
   else if (nt == start + 1) { $put(todo, start, $at(todo, nt)); nt = start; }
   else { nt += 1; $put(todo, nt, -2); }
 }
-/** Fill "todo" with the objects from the nearest to the farthest. -1 ... -2: sort the faces of these together. */
-function arrange(row, kx) {
+let gone = 0;
+/** One static object, or a few that touch: out of view it is dropped here, and far away it becomes one stamp. Then gone = 1. */
+function far(b, kx, ky) {
+  "inline";
+  const px = $at(kX, b) - camX, py = $at(kY, b) - camY, pz = $at(kZ, b) - camZ, R = $at(kR, b), zc = m7 * px + m8 * py + m9 * pz;
+  gone = 1;
+  if (zc > NEAR - R) if (zc - R < camFar) if (R * F > 0.8 * zc) {
+    const x = m1 * px + m3 * pz;
+    if (Math.abs(x) - R * kx < 240 * zc) {
+      if ((ADAPT ? zc * detail : zc) > $at(kD, b)) {
+        const y = m4 * px + m5 * py + m6 * pz;
+        if (Math.abs(y) - R * ky < 180 * zc) {
+          nf += 1; nv += 1;
+          $put(sx, nv, x / zc); $put(sy, nv, y / zc); $put(cz, nv, zc);
+          $put(fa, nf, nv); $put(fb, nf, $at(impAt, side($at(kImp, b), 0, px, py, pz))); $put(fc, nf, R * 2 * F / zc); $put(fd, nf, -1);
+          if (LIVE_STAMPS) $put(shade, nf, 0);
+          nt += 1; $put(todo, nt, -9 - nf);
+        }
+      } else gone = 0;
+    }
+  }
+}
+/** Fill "todo" with the objects from the nearest to the farthest. -1 ... -2: sort the faces of these together; below -9: a stamp that is ready. */
+function arrange(row, kx, ky) {
   "inline";
   tick += 1; nt = 0;
   // find the place of each movable object, and mark the way to it
@@ -540,10 +562,20 @@ function arrange(row, kx) {
         }
         if (seen) {
           let i = $at(tFrom, n);
-          $repeat($at(tCount, n), () => {
+          const end = i + $at(tCount, n);
+          $until(i == end, () => {
             i += 1;
-            if (PVS) { const s = $at(visIds, rowIds + i); if (s) { nt += 1; $put(todo, nt, $at(tIds, i)); $put(oSet, $at(tIds, i), s); } }
-            else { nt += 1; $put(todo, nt, $at(tIds, i)); }
+            let s = 1;
+            if (ROWS) if ($at(tRow, i)) { far($at(tRow, i), kx, ky); if (gone) { i += $at(kN, $at(tRow, i)) - 1; s = 0; } }
+            if (PVS) if (s) s = $at(visIds, rowIds + i);
+            if (s) {
+              gone = 0; // a row in view, or none: one by one
+              if (TOGETHER) if ($at(tPack, i)) { far($at(tPack, i), kx, ky); if (gone) i += $at(kN, $at(tPack, i)) - 1; }
+              if (gone == 0) {
+                if (PACKS) if ($at(tOne, i)) { if (DYN) { if ($at(oHot, $at(tIds, i)) == 0) far($at(tOne, i), kx, ky); } else far($at(tOne, i), kx, ky); }
+                if (gone == 0) { nt += 1; $put(todo, nt, $at(tIds, i)); if (PVS) $put(oSet, $at(tIds, i), s); }
+              }
+            }
           });
           if (has) if (joint == 0) {
             nt += 1; start = nt; $put(todo, nt, -1);
@@ -557,14 +589,19 @@ function arrange(row, kx) {
     }
   });
 }
+/** Which picture shows an object from here. */
+function side(first, turn, px, py, pz) {
+  "inline";
+  let p = first;
+  if (py < 0) { const up = py * py, along = px * px + pz * pz; if (up > along * TILT1) { p += VIEWS; if (up > along * TILT2) p += VIEWS; } }
+  return p + Math.floor(($atan2(px, pz) - turn) / (360 / VIEWS) + 0.5) % VIEWS;
+}
 /** One stamp instead of the faces: the picture of the object from the nearest of the directions prepared at export. */
 function picture(o, turn, bright, R, px, py, pz, zc) {
   "inline";
-  let p = $at(oImp, o);
-  if (py < 0) { const up = py * py, along = px * px + pz * pz; if (up > along * TILT1) { p += VIEWS; if (up > along * TILT2) p += VIEWS; } }
   nf += 1; nv += 1;
   $put(sx, nv, (m1 * px + m3 * pz) / zc); $put(sy, nv, (m4 * px + m5 * py + m6 * pz) / zc);
-  $put(fa, nf, nv); $put(fb, nf, $at(impAt, p + Math.floor(($atan2(px, pz) - turn) / (360 / VIEWS) + 0.5) % VIEWS)); $put(fc, nf, R * 2 * F / zc); $put(fd, nf, -1);
+  $put(fa, nf, nv); $put(fb, nf, $at(impAt, side($at(oImp, o), turn, px, py, pz))); $put(fc, nf, R * 2 * F / zc); $put(fd, nf, -1);
   if (LIVE_STAMPS) $put(shade, nf, bright);
   where(zc * DEPTH1 + 1);
   enqueue(nf);
@@ -605,7 +642,7 @@ function render() {
     if (ix >= 0) if (ix < VNX) if (iy >= 0) if (iy < VNY) if (iz >= 0) if (iz < VNZ) { row = $at(visRow, (iy * VNZ + iz) * VNX + ix + 1); rowIds = $at(visAt, (iy * VNZ + iz) * VNX + ix + 1); }
   }
   direct = 1; least = NB; most = 0;
-  arrange(row, kx);
+  arrange(row, kx, ky);
   for (let k = 1; k <= nt; k++) {
     o = $at(todo, k);
     if (o > 0) {
@@ -665,9 +702,7 @@ function render() {
             } else {
               let hot = 0;
               if (DYN) { hot = $at(oHot, o); if (hot) g = hot; }
-              if (STAMPS && hot == 0 && $at(oImp, o) > 0 && zq > $at(oImpD, o)) {
-                picture(o, 0, 0, R, px, py, pz, zc);
-              } else {
+              {
                 ex = camX; ey = camY; ez = camZ;
                 // already in world space: the camera matrix is enough (and it never tilts, so x ignores height)
                 if (PVS && (g == o || hot > 0)) {
@@ -684,6 +719,12 @@ function render() {
         }
       }
     }
+    }
+    else if (PACKS && o < -9) {
+      const f = -9 - o;
+      foggy = 1; haze_ = 0;
+      where($at(cz, $at(fa, f)) * DEPTH1 + 1);
+      enqueue(f);
     }
     else { batch = 0; if (o == -1) batch = 1; }
     if (batch) direct = 0; else if (direct == 0) { flush(); direct = 1; }
