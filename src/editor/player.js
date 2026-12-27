@@ -1,0 +1,46 @@
+// Runs an .sb3 inside the official Scratch VM and renderer: what you see here is what Scratch will do.
+let loading;
+const script = src => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('Cannot load ' + src)); document.head.append(s); });
+const libs = () => loading ||= (async () => { for (const f of ['scratch-storage', 'scratch-render', 'scratch-vm']) await script(`${import.meta.env.BASE_URL}vendor/${f}.js`);
+  window.Buffer ||= class extends Uint8Array { static isBuffer(v) { return v instanceof Uint8Array; } }; // all scratch-parser needs
+})();
+const pick = v => v?.default || v;
+const KEY = { ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight', ArrowUp: 'ArrowUp', ArrowDown: 'ArrowDown' };
+
+export class Player {
+  constructor(canvas) { this.canvas = canvas; }
+  async load(sb3) {
+    await libs();
+    const VM = pick(window.VirtualMachine), Render = pick(window.ScratchRender), Storage = window.Scratch?.Storage || pick(window.ScratchStorage);
+    const vm = this.vm = new VM();
+    vm.attachStorage(new (Storage.ScratchStorage || Storage)());
+    this.renderer = new Render(this.canvas);
+    vm.attachRenderer(this.renderer);
+    if (window.AudioEngine) vm.attachAudioEngine(new window.AudioEngine());
+    vm.setCompatibilityMode?.(true); // Scratch runs at 30 frames per second
+    await vm.loadProject(sb3);
+    return this;
+  }
+  start() {
+    const { vm, canvas } = this;
+    const post = (e, isDown) => { const r = canvas.getBoundingClientRect(); vm.postIOData('mouse', { x: e.clientX - r.left, y: e.clientY - r.top, canvasWidth: r.width, canvasHeight: r.height, isDown }); };
+    this.on = [
+      [window, 'keydown', e => { if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return; vm.postIOData('keyboard', { key: KEY[e.key] || e.key, isDown: true }); if (/Arrow| /.test(e.key)) e.preventDefault(); }],
+      [window, 'keyup', e => vm.postIOData('keyboard', { key: KEY[e.key] || e.key, isDown: false })],
+      [canvas, 'mousemove', e => post(e)], [canvas, 'mousedown', e => post(e, true)], [window, 'mouseup', e => post(e, false)]
+    ];
+    for (const [t, n, f] of this.on) t.addEventListener(n, f);
+    // measure how long each Scratch frame takes: it has to stay under 33 ms
+    const step = vm.runtime._step.bind(vm.runtime); this.ms = 0; this.frames = 0;
+    vm.runtime._step = () => { const t = performance.now(); step(); const d = performance.now() - t; this.ms = this.ms ? this.ms * 0.9 + d * 0.1 : d; this.frames++; };
+    vm.start(); vm.greenFlag();
+  }
+  get target() { return this.vm.runtime.targets.find(t => !t.isStage); }
+  read(name) { const t = this.target; if (!t) return; return Object.values(t.variables).find(v => v.name === name)?.value; }
+  stop() {
+    for (const [t, n, f] of this.on || []) t.removeEventListener(n, f);
+    if (this.vm) { this.vm.stopAll(); this.vm.quit?.(); clearInterval(this.vm.runtime._steppingInterval); this.vm.runtime._steppingInterval = null; }
+    this.renderer?._gl?.getExtension('WEBGL_lose_context')?.loseContext();
+    this.vm = this.renderer = null;
+  }
+}

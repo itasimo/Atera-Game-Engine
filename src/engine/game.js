@@ -1,0 +1,280 @@
+// Scene + AteraScript → Scratch project.
+import { parse as parseJs } from 'acorn';
+import { Compiler, CompileError } from '../compiler/compile.js';
+import * as B from '../compiler/ir.js';
+import { buildProject, packSb3, svgAsset } from '../compiler/sb3.js';
+import { parseAteraScript } from '../lang/aterascript.js';
+import { Baker } from './bake.js';
+import { buildFont } from './font.js';
+import runtime from './runtime.js';
+
+export { CompileError };
+const pen = (op, i) => B.stack('pen_' + op, i);
+const at = (l, i) => B.item(l, i);
+const KEYS = { left: 'left arrow', right: 'right arrow', up: 'up arrow', down: 'down arrow', arrowleft: 'left arrow', arrowright: 'right arrow', arrowup: 'up arrow', arrowdown: 'down arrow' };
+
+/** Objects matching a tag: same tag, same name, or numbered copies ("Coin 1", "Coin_2"). */
+export const idsOf = (scene, tag) => scene.objects.map((o, i) => [o, i + 1]).filter(([o]) => o.tag === tag || o.name === tag || (o.name.startsWith(tag) && /^[ _-]?\d+$/.test(o.name.slice(tag.length)))).map(([, i]) => i);
+
+function makeApi(scene, baker, S) {
+  const str = (cx, n, what) => { if (n?.type !== 'Literal' || typeof n.value !== 'string') cx.fail(`${what} must be written directly in quotes`, n); return n.value; };
+  const color = (cx, e) => typeof e === 'string' && /^#[0-9a-f]{6}$/i.test(e) ? e : e;
+  const move = (cx, o) => { if (typeof o === 'number') { if (scene.objects[o - 1]?.mobility !== 'movable' && !S.promoted.has(o)) S.request.add(o); } else S.anyMoved = true; };
+  /** Call an engine function with user arguments. */
+  const rt = (name, type, opt = {}) => ({
+    type,
+    fn(cx, args, n, want) {
+      const f = cx.globals.get(name);
+      const need = f.params.length, have = args.length;
+      if (have > need || have < need - (opt.defaults?.length || 0)) cx.fail(`${opt.label || name}() needs ${need} values${opt.hint ? ': ' + opt.hint : ''}`, n);
+      const es = cx.many(args);
+      for (let k = have; k < need; k++) es.push(opt.defaults[k - (need - opt.defaults.length)]);
+      if (opt.color) for (const k of opt.color) es[k] = color(cx, es[k]);
+      f.used = true;
+      cx.emit(B.call(cx.procOf(f), es));
+      return want && f.ret ? cx.spill(B.V(cx.retSlot(f))) : '';
+    }
+  });
+  const method = (name, type, opt = {}) => {
+    const r = rt(name, type, opt);
+    return { type, fn(cx, obj, args, n, want) { if (opt.moves) move(cx, cx.expr(obj)); return r.fn(cx, [obj, ...args], n, want); } };
+  };
+  const prop = (list, opt = {}) => ({ list, type: opt.type || 'num', readonly: opt.readonly, set: opt.moves ? (cx, o, v) => { move(cx, o); cx.emit(B.setItem(list, o, v)); } : undefined });
+  const op1 = (f, type) => ({ type, fn: (cx, a, n) => { if (a.length !== 1) cx.fail('One value expected', n); return f(cx.expr(a[0])); } });
+  const mathFn = name => ({ fn: (cx, a, n) => cx.math(name, a, n) });
+  const trig = name => op1(e => B.mathop(name, e));
+  const keyOf = (cx, a) => { const k = cx.expr(a[0]); return typeof k === 'string' ? KEYS[k.toLowerCase()] || k.toLowerCase() : k; };
+  const soundOf = (cx, a) => { const s = str(cx, a[0], 'The sound name'); if (!scene.assets?.sounds?.[s]) cx.fail(`Sound "${s}" does not exist: import it in the Content Browser`, a[0]); return s; };
+  const ref = (cx, a, n) => { const name = str(cx, a[0], 'The object name'); const i = scene.objects.findIndex(o => o.name === name); if (i < 0) cx.fail(`There is no object called "${name}" in the scene`, n); return i + 1; };
+  const setColor = (cx, o, n) => {
+    if (n.type === 'ConditionalExpression') {
+      const c = cx.test(n.test);
+      const [, x] = cx.capture(() => setColor(cx, o, n.consequent)), [, y] = cx.capture(() => setColor(cx, o, n.alternate));
+      return cx.emit(B.ifElse(c, x, y));
+    }
+    const v = cx.expr(n);
+    if (typeof v !== 'string' || !/^#[0-9a-f]{6}$/i.test(v)) cx.fail('Colors must be written directly, like #ff8800 (or come from a prop): the engine prepares their shades in advance', n);
+    move(cx, o);
+    cx.emit(B.setItem('oMat', o, baker.material(v) + baker.mid));
+  };
+  const intrinsics = {
+    $at: { fn: (cx, a) => { const L = cx.listOf(a[0]); return at(L.list, cx.expr(a[1])); } },
+    $put: { fn: (cx, a) => { const L = cx.listOf(a[0]); const [i, v] = cx.many([a[1], a[2]]); cx.emit(B.setItem(L.list, i, v)); } },
+    $sin: trig('sin'), $cos: trig('cos'), $tan: trig('tan'),
+    $atan2: { fn: (cx, a) => cx.atan2(a) },
+    $goto: { fn: (cx, a) => { const [x, y] = cx.many(a); cx.emit(B.stack('motion_gotoxy', { X: x, Y: y })); } },
+    $down: { fn: cx => { cx.emit(pen('penDown')); } }, $up: { fn: cx => { cx.emit(pen('penUp')); } }, $clear: { fn: cx => { cx.emit(pen('clear')); } },
+    $size: { fn: (cx, a) => { cx.emit(pen('setPenSizeTo', { SIZE: cx.expr(a[0]) })); } },
+    // the "set pen color to" block fed with a reporter: takes a decimal RGB number
+    $color: { fn: (cx, a) => { cx.emit(pen('setPenColorToColor', { COLOR: cx.expr(a[0]) })); } },
+    $len: { fn: (cx, a) => B.strlen(cx.expr(a[0])) },
+    $letter: { type: 'str', fn: (cx, a) => { const [s, i] = cx.many(a); return B.letter(s, i); } },
+    $indexOf: { fn: (cx, a) => B.listIndex(cx.listOf(a[0]).list, cx.expr(a[1])) }
+  };
+  const V = (v, type = 'num', extra = {}) => ({ var: v, type, ...extra });
+  const mouse = (op, type = 'num') => ({ type, get: () => B.reporter(op, {}, {}) });
+  const objRef = { type: 'num', fn: ref };
+  return {
+    runtime: { calls: intrinsics },
+    user: {
+      values: {
+        dt: V('dt', 'num', { readonly: true }), time: V('time', 'num', { readonly: true }), fps: V('fps', 'num', { readonly: true }),
+        'camera.x': V('camX'), 'camera.y': V('camY'), 'camera.z': V('camZ'), 'camera.yaw': V('camYaw'), 'camera.pitch': V('camPitch'), 'camera.fov': V('camFov'), 'camera.far': V('camFar'),
+        'camera.rx': V('camPitch'), 'camera.ry': V('camYaw'),
+        'mouse.x': mouse('sensing_mousex'), 'mouse.y': mouse('sensing_mousey'), 'mouse.down': mouse('sensing_mousedown', 'bool'),
+        PI: { const: Math.PI }, 'stats.faces': V('drawn', 'num', { readonly: true })
+      },
+      calls: {
+        $ref: objRef, $touches: rt('touches', 'bool'),
+        $send: {
+          fn(cx, a, n) {
+            const m = str(cx, a[0], 'The message name'); const hs = S.messages.get(m);
+            if (!hs) cx.fail(`Nobody listens to "${m}": add on message "${m}" { ... } to a script`, n);
+            for (const h of hs) { const f = h.unit.scope.get(h.fn); f.used = true; const c = [B.call(cx.procOf(f), [])]; if (h.state) cx.emit(B.ifElse(B.eq(B.V(cx.slot(h.unit.scope.get('$state'))), h.state), c)); else cx.emit(c[0]); }
+          }
+        },
+        all: { type: 'arr', fn: (cx, a, n) => { const tag = str(cx, a[0], 'The tag'); const ids = idsOf(scene, tag); if (!ids.length) cx.fail(`No object has the tag or name "${tag}"`, n); ids.forEach(i => S.listed.add(i)); return ids; } },
+        key: { type: 'bool', fn: (cx, a) => B.reporter('sensing_keypressed', { KEY_OPTION: keyOf(cx, a) }, {}) },
+        pressed: {
+          type: 'bool', fn: (cx, a) => {
+            const k = keyOf(cx, a); if (typeof k !== 'string') cx.fail('The key must be written directly in quotes', a[0]);
+            S.keys.add(k); cx.variable('key ' + k); cx.variable('key was ' + k); return B.gt(B.V('key ' + k), B.V('key was ' + k));
+          }
+        },
+        random: { fn: (cx, a) => { if (!a.length) return B.random('0.0', '1.0'); const [x, y] = cx.many(a); return B.add(x, B.mul(B.random('0.0', '1.0'), B.sub(y, x))); } },
+        randomInt: { fn: (cx, a) => { const [x, y] = cx.many(a); return B.random(x, y); } },
+        sin: trig('sin'), cos: trig('cos'), tan: trig('tan'), asin: trig('asin'), acos: trig('acos'), atan: trig('atan'), atan2: { fn: (cx, a) => cx.atan2(a) },
+        ...Object.fromEntries(['abs', 'floor', 'ceil', 'round', 'sqrt', 'min', 'max', 'pow', 'exp', 'log', 'sign'].map(k => [k, mathFn(k)])),
+        clamp: { fn: (cx, a) => { const v = cx.math('max', [a[0], a[1]]); return cx.math('min', [{ type: '_', ir: v }, a[2]]); } },
+        lerp: { fn: (cx, a) => { let [x, y, t] = cx.many(a); if (!B.isLit(x) && x.op !== 'var') x = cx.spill(x); return B.add(x, B.mul(B.sub(y, x), t)); } },
+        text: rt('hudText', null, { label: 'text', hint: 'text(value, x, y, size, color)', defaults: [14, '#ffffff'], color: [4] }),
+        rect: rt('hudRect', null, { label: 'rect', hint: 'rect(x, y, width, height, color)', color: [4] }),
+        bar: rt('hudBar', null, { label: 'bar', hint: 'bar(x, y, width, height, value 0..1, color, background)', defaults: ['#222222'], color: [5, 6] }),
+        'camera.lookAt': rt('cameraLookAt', null, { label: 'camera.lookAt' }),
+        'camera.follow': rt('cameraFollow', null, { label: 'camera.follow', hint: 'camera.follow(object, distance, height, smoothness)', defaults: [7, 3, 0] }),
+        play: { fn: (cx, a) => { cx.emit(B.stack('sound_play', { SOUND_MENU: soundOf(cx, a) })); } },
+        stopSounds: { fn: cx => { cx.emit(B.stack('sound_stopallsounds')); } },
+        log: { fn: (cx, a) => { cx.list('console'); cx.emit(B.push('console', cx.expr(a[0]))); } },
+        restart: { fn: cx => { cx.emit(B.set('restart', 1)); } }
+      },
+      props: {
+        x: prop('oX', { moves: 1 }), y: prop('oY', { moves: 1 }), z: prop('oZ', { moves: 1 }),
+        rx: prop('oRX', { moves: 1 }), ry: prop('oRY', { moves: 1 }), rz: prop('oRZ', { moves: 1 }), yaw: prop('oRY', { moves: 1 }), pitch: prop('oRX', { moves: 1 }), roll: prop('oRZ', { moves: 1 }),
+        sx: prop('oSX', { moves: 1 }), sy: prop('oSY', { moves: 1 }), sz: prop('oSZ', { moves: 1 }),
+        scale: { type: 'num', list: 'oSX', set(cx, o, v) { move(cx, o); if (!B.isLit(v) && v.op !== 'var') v = cx.spill(v); for (const l of ['oSX', 'oSY', 'oSZ']) cx.emit(B.setItem(l, o, v)); } },
+        visible: prop('oVis', { type: 'bool' }), grounded: prop('oGround', { type: 'bool', readonly: true }),
+        color: { type: 'str', list: 'oMat', setNode: (cx, o, n) => setColor(cx, o, n) }
+      },
+      methods: {
+        forward: method('moveForward', null, { moves: 1, label: 'forward' }), right: method('moveRight', null, { moves: 1, label: 'right' }),
+        slide: method('moveAndSlide', 'bool', { moves: 1, label: 'slide', hint: 'object.slide(dx, dy, dz)' }),
+        lookAt: method('lookAt', null, { moves: 1, label: 'lookAt' }), distanceTo: method('distanceTo', 'num'), touches: method('touches', 'bool'),
+        hide: { fn: (cx, o) => { cx.emit(B.setItem('oVis', cx.expr(o), 0)); } }, show: { fn: (cx, o) => { cx.emit(B.setItem('oVis', cx.expr(o), 1)); } }
+      }
+    }
+  };
+}
+
+const walk = (n, f) => { if (!n || typeof n !== 'object') return; if (n.type) f(n); for (const k in n) if (k !== 'loc' && k[0] !== '_' && typeof n[k] === 'object') { if (Array.isArray(n[k])) n[k].forEach(c => walk(c, f)); else walk(n[k], f); } };
+
+/** Turn the event handlers of a script into $start / $tick / $gui functions appended to its tree. */
+function expandEvents(unit, scene, self, S) {
+  const { ast } = unit; const { handlers, states, timers } = ast;
+  const exprs = {}; let src = '', start = '', tick = '', gui = '';
+  const guard = (h, code) => h.state ? `if ($state == ${states.indexOf(h.state) + 1}) { ${code} }\n` : code + '\n';
+  if (states.length) {
+    const on = (type, v) => handlers.filter(h => h.type === type).map(h => `if (${v} == ${states.indexOf(h.state) + 1}) ${h.fn}();`).join(' ');
+    src += `let $state = 1;\nfunction $go(s) { ${on('leave', '$state')} $state = s; ${on('enter', 's')} }\n`;
+    start += '$go(1);\n';
+  }
+  for (const t of timers) tick += `if (${t.v} > 0) { ${t.v} -= dt; if (${t.v} <= 0) ${t.fn}(); }\n`;
+  handlers.forEach((h, k) => {
+    if (h.type === 'start') start += guard(h, `${h.fn}();`);
+    if (h.type === 'gui') gui += guard(h, `${h.fn}();`);
+    if (h.type === 'update') tick += guard(h, `${h.fn}();`);
+    if (h.type === 'key') tick += guard(h, `if (pressed(${JSON.stringify(h.arg.value)})) ${h.fn}();`);
+    if (h.type === 'every') { src += `let $e${k} = 0;\n`; exprs['$x' + k] = h.time; tick += guard(h, `$e${k} += dt; if ($e${k} >= $x${k}) { $e${k} = 0; ${h.fn}(); }`); }
+    if (h.type === 'touch') {
+      const { value, ref, tok } = h.arg;
+      const ids = (ref ? [scene.objects.findIndex(o => o.name === value) + 1].filter(Boolean) : idsOf(scene, value)).filter(i => i !== self);
+      if (!ids.length) throw Object.assign(new CompileError(`Nothing in the scene is called or tagged "${value}"`, unit.name), { line: tok.line, column: tok.col, start: tok.start, end: tok.end });
+      ids.forEach(i => S.listed.add(i));
+      src += `const $i${k} = ${JSON.stringify(ids)};\nlet $t${k} = Array(${ids.length}).fill(0);\n`;
+      tick += guard(h, `for (let i = 0; i < ${ids.length}; i++) { if ($touches(self, $i${k}[i])) { if ($t${k}[i] == 0) { $t${k}[i] = 1; ${h.fn}($i${k}[i]); } } else $t${k}[i] = 0; }`);
+    }
+    if (h.type === 'message') { if (!S.messages.has(h.arg.value)) S.messages.set(h.arg.value, []); S.messages.get(h.arg.value).push({ unit, fn: h.fn, state: h.state ? states.indexOf(h.state) + 1 : 0 }); }
+  });
+  src += `function $start() { ${start} }\nfunction $tick() { ${tick} }\nfunction $gui() { ${gui} }`;
+  unit.has = { start: !!start, tick: !!tick, gui: !!gui };
+  const extra = parseJs(src, { ecmaVersion: 'latest', sourceType: 'module', locations: true });
+  walk(extra, n => { if (n.type === 'Identifier' && exprs[n.name]) { const e = exprs[n.name]; delete n.name; Object.assign(n, e); } });
+  walk(ast, n => {
+    if (n.type === 'CallExpression' && n.callee.name === '$become') {
+      const s = states.indexOf(n.arguments[0].value) + 1;
+      if (!s) throw Object.assign(new CompileError(`There is no state called "${n.arguments[0].value}"`, unit.name), { line: n.loc.start.line, column: n.loc.start.column, start: n.start, end: n.end });
+      n.callee.name = '$go'; n.arguments = [{ type: 'Literal', value: s }];
+    }
+  });
+  ast.body.push(...extra.body);
+}
+
+function compileOnce(scene, promoted) {
+  const S = { promoted, request: new Set(), listed: new Set(), keys: new Set(), messages: new Map(), anyMoved: false };
+  const baker = new Baker(scene).bake(promoted);
+  const api = makeApi(scene, baker, S);
+  const cx = new Compiler();
+  // engine
+  cx.api = { values: {}, calls: api.runtime.calls, props: {}, methods: {} };
+  for (const k in baker.consts) cx.globalConst(k, baker.consts[k]);
+  for (const k in baker.lists) cx.globalList(k, baker.lists[k]);
+  cx.globalList('ramp', []); cx.globalList('sky', []);
+  const font = buildFont();
+  cx.globalList('glyphs', font.glyphs, 'str'); cx.globalList('glyphAt', font.at); cx.globalList('strokeX', font.x); cx.globalList('strokeY', font.y);
+  const cam = baker.set.camera;
+  const camera = { camX: cam.x, camY: cam.y, camZ: cam.z, camYaw: cam.yaw, camPitch: cam.pitch, camFov: cam.fov, camFar: cam.far };
+  for (const k in camera) cx.globalVar(k, camera[k]);
+  for (const k of ['dt', 'time', 'fps', 'restart']) cx.globalVar(k, 0);
+  ['sunX', 'sunY', 'sunZ'].forEach((k, i) => cx.globalConst(k, baker.sunHalf[i]));
+  const engine = cx.addUnit({ name: 'engine', prefix: '', src: runtime, runtime: true });
+
+  // scripts: one specialised copy per object, so `self` is a compile-time constant
+  const units = [];
+  cx.api = { ...cx.api, ...api.user };
+  scene.objects.forEach((o, i) => (o.scripts || []).forEach(s => {
+    const src = scene.assets?.scripts?.[s.asset];
+    if (src === undefined) throw new CompileError(`Script "${s.asset}" does not exist`, o.name);
+    const self = i + 1;
+    units.push(cx.addUnit({
+      name: s.asset, object: o.name, prefix: `${o.name}.`, consts: { self: { value: self, type: 'num' } }, src,
+      parse: text => {
+        const ast = parseAteraScript(text);
+        for (const d of ast.body) if (d.type === 'VariableDeclaration' && d.declarations[0].prop) {
+          const v = s.props?.[d.declarations[0].id.name]; if (v !== undefined && v !== '') d.declarations[0].init.value = v;
+        }
+        return ast;
+      },
+      expand: u => expandEvents(u, scene, self, S)
+    }));
+  }));
+  cx.api = { values: { ...api.user.values }, calls: { ...api.runtime.calls, ...api.user.calls }, props: api.user.props, methods: api.user.methods };
+  cx.inferTypes();
+
+  const engineInit = cx.lowerInit(engine);
+  const inits = units.flatMap(u => cx.lowerInit(u));
+  const invoke = name => units.filter(u => u.has[name.slice(1)]).flatMap(u => cx.invoke(u, name));
+  const starts = invoke('$start'), ticks = invoke('$tick'), guis = invoke('$gui');
+  const reset = cx.invoke(engine, 'reset'), render = cx.invoke(engine, 'render');
+  cx.lowerFunctions();
+
+  const days = B.reporter('sensing_dayssince2000', {}, {});
+  const shared = [...cx.globals.values()].filter(b => b.name.startsWith('game.') && b.v).map(b => B.set(b.v, b.t === 'str' ? '' : 0));
+  const keyNow = [...S.keys].flatMap(k => [B.set('key was ' + k, B.V('key ' + k)), B.set('key ' + k, B.add(B.reporter('sensing_keypressed', { KEY_OPTION: k }, {}), 0))]);
+  cx.variable('clock');
+  const frame = [
+    B.set('dt', B.mul(B.sub(days, B.V('clock')), 86400)), B.set('clock', days),
+    B.ifElse(B.gt(B.V('dt'), 0.1), [B.set('dt', 0.1)]),
+    B.change('time', B.V('dt')),
+    B.set('fps', B.add(B.mul(B.V('fps'), 0.9), B.div(0.1, B.add(B.V('dt'), 0.0001)))),
+    ...keyNow, ...ticks, ...render, ...guis
+  ];
+  const main = [
+    B.stack('looks_show'),
+    B.stack('looks_switchcostumeto', { COSTUME: 'blank' }),
+    B.stack('looks_setsizeto', { SIZE: B.reporter('operator_divide', { NUM1: 1, NUM2: 0 }, {}) }), // infinite size: no stage fencing
+    B.stack('pen_penUp'),
+    B.set('fps', 30),
+    B.forever([
+      ...Object.entries(camera).map(([k, v]) => B.set(k, v)), B.set('time', 0), B.set('restart', 0), B.set('clock', days),
+      ...[...S.keys].map(k => B.set('key ' + k, 1)),
+      ...(cx.lists.has('console') ? [B.clearList('console')] : []),
+      ...engineInit, ...reset, ...shared, ...inits, ...starts,
+      B.until(B.eq(B.V('restart'), 1), frame)
+    ])
+  ];
+  Object.assign(baker.finish());
+  for (const k of ['ramp', 'sky']) cx.lists.set(k, baker.lists[k]);
+  return { cx, baker, main, S };
+}
+
+/** Compile a scene. Returns { json, files, blockCount, stats }. */
+export function buildGame(scene) {
+  if (!scene.objects.length) scene = { ...scene, objects: [{ name: 'Empty', mesh: 'empty' }] };
+  // Static objects that scripts turn out to move are promoted to movable, then everything is compiled again.
+  const promoted = new Set(); let r;
+  for (let i = 0; i < 4; i++) {
+    r = compileOnce(scene, promoted);
+    const more = new Set([...r.S.request, ...(r.S.anyMoved ? r.S.listed : [])].filter(o => !promoted.has(o) && scene.objects[o - 1].mobility !== 'movable'));
+    if (!more.size) break;
+    more.forEach(o => promoted.add(o));
+  }
+  const { cx, baker, main } = r;
+  const sky = baker.set.sky;
+  const backdrop = svgAsset('sky', `<svg version="1.1" width="480" height="360" viewBox="0 0 480 360" xmlns="http://www.w3.org/2000/svg"><rect width="480" height="360" fill="${sky.horizon}"/></svg>`, 240, 180);
+  const blank = svgAsset('blank', '<svg version="1.1" width="0" height="0" viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"></svg>');
+  const sounds = Object.entries(scene.assets?.sounds || {}).map(([name, s]) => ({ name, data: Uint8Array.from(atob(s.data), c => c.charCodeAt(0)), format: s.format, rate: s.rate, samples: s.samples }));
+  const p = buildProject({ vars: cx.vars, lists: cx.lists, procs: cx.procs, scripts: [{ op: 'event_whenflagclicked', body: main }] }, { costumes: [blank], sounds, backdrop },
+    { spriteName: 'Game', comment: `${scene.name || 'Game'}\n\nMade with Atera Game Engine.\nThe blocks on the right are generated: edit the game in Atera and export it again.` });
+  p.stats = { blocks: p.blockCount, faces: baker.consts.NF, vertices: baker.consts.NV, objects: scene.objects.length, materials: baker.mats.size, promoted: [...promoted].map(i => scene.objects[i - 1].name) };
+  return p;
+}
+export const exportSb3 = scene => { const p = buildGame(scene); return { data: packSb3(p), stats: p.stats }; };
