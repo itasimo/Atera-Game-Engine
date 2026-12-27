@@ -45,7 +45,7 @@ export class Player {
     for (const [t, n, f] of this.on || []) t.removeEventListener(n, f);
     if (this.vm) { this.vm.stopAll(); this.vm.quit?.(); clearInterval(this.vm.runtime._steppingInterval); this.vm.runtime._steppingInterval = null; }
     this.renderer?._gl?.getExtension('WEBGL_lose_context')?.loseContext();
-    this.audio?.audioContext?.close?.();
+    // the audio context is shared by every AudioEngine: closing it would mute the next Play
     this.vm = this.renderer = this.audio = null;
   }
 }

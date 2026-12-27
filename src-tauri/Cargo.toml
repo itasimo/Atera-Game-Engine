@@ -21,4 +21,4 @@ serde_json = "1"
 
 [profile.release]
 strip = true
-lto = "thin"
+incremental = true
