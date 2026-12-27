@@ -11,6 +11,7 @@ import { KEYWORDS, EVENTS } from '../lang/aterascript.js';
 import { API } from '../lang/api.js';
 import { S } from './state.js';
 
+const ROOMS = API.find(g => g[0].startsWith('Rooms'))[1], TOP = new Set(['room', 'portal', 'on press']);
 const FN = new Set(API.flatMap(g => g[1].map(a => a[0].split('.')[0])));
 const lang = StreamLanguage.define({
   name: 'aterascript', startState: () => ({ c: false }),
@@ -44,10 +45,10 @@ function complete(cx) {
   const cam = cx.matchBefore(/\b(camera|mouse)\.\w*/), dot = cx.matchBefore(/\.\w*/), w = cx.matchBefore(/\w+/);
   const mk = (l, t, info, label = l) => t ? snip(t.replace(/\$(?!\{)/g, '$'), { label, detail: info, type: 'function' }) : { label, detail: info, type: 'property' };
   if (cam) { const p = cam.text.split('.')[0] + '.'; return { from: cam.from, options: API.flatMap(g => g[1]).filter(a => a[0].startsWith(p)).map(a => mk(a[0], a[1], a[2])) }; }
-  if (dot) return { from: dot.from + 1, options: [...API[1][1].map(a => mk(a[0], a[1], a[2])), ...['x', 'y', 'z', 'rx', 'ry', 'rz', 'yaw', 'pitch', 'scale'].map(label => ({ label, type: 'property' }))] };
+  if (dot) return { from: dot.from + 1, options: [...API[1][1], ...ROOMS.filter(a => !TOP.has(a[0]))].map(a => mk(a[0], a[1], a[2])).concat( ...['x', 'y', 'z', 'rx', 'ry', 'rz', 'yaw', 'pitch', 'scale'].map(label => ({ label, type: 'property' }))) };
   if (!w && !cx.explicit) return null;
   const doc = cx.state.doc.toString(); const own = [...new Set([...doc.matchAll(/\b(?:var|const|prop|fn|state)\s+(\w+)/g)].map(m => m[1]))].map(label => ({ label, type: 'variable', boost: 2 }));
-  return { from: w ? w.from : cx.pos, options: [...own, ...API.filter((_, i) => i !== 1).flatMap(g => g[1]).map(a => mk(a[0], a[1], a[2])), ...KEYWORDS.map(label => ({ label, type: 'keyword' }))] };
+  return { from: w ? w.from : cx.pos, options: [...own, ...API.filter((g, i) => i !== 1 && g[1] !== ROOMS).flatMap(g => g[1]).concat(ROOMS.filter(a => TOP.has(a[0]))).map(a => mk(a[0], a[1], a[2])), ...KEYWORDS.map(label => ({ label, type: 'keyword' }))] };
 }
 
 export class CodeEditor {

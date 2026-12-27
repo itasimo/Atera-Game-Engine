@@ -9,6 +9,8 @@ import { buildFont } from './font.js';
 import { Hud } from './hud.js';
 import { withCopies } from './spawn.js';
 import runtime from './runtime.js';
+import { SectorBaker } from '../sector/bake.js';
+import sectorRuntime from '../sector/runtime.js';
 
 export { CompileError };
 const pen = (op, i) => B.stack('pen_' + op, i);
@@ -21,6 +23,7 @@ const KEYS = { left: 'left arrow', right: 'right arrow', up: 'up arrow', down: '
 export const idsOf = (scene, tag) => scene.objects.map((o, i) => [o, i + 1]).filter(([o]) => o.tag === tag || o.name === tag || (o.name.startsWith(tag) && /^[ _-]?\d+$/.test(o.name.slice(tag.length)))).map(([, i]) => i);
 
 function makeApi(scene, baker, S) {
+  const rooms = scene.type === 'sector' ? scene.map?.rooms || [] : null;
   const str = (cx, n, what) => { if (n?.type !== 'Literal' || typeof n.value !== 'string') cx.fail(`${what} must be written directly in quotes`, n); return n.value; };
   const color = (cx, e) => typeof e === 'string' && /^#[0-9a-f]{6}$/i.test(e) ? e : e;
   const move = (cx, o) => { if (typeof o === 'number') { if (!realTime(scene.objects[o - 1] || {}) && !S.promoted.has(o)) S.request.add(o); } else S.anyMoved = true; };
@@ -58,6 +61,7 @@ function makeApi(scene, baker, S) {
   const soundOf = (cx, a) => { const s = str(cx, a[0], 'The sound name'); if (!scene.assets?.sounds?.[s]) cx.fail(`Sound "${s}" does not exist: import it in the Content Browser`, a[0]); return s; };
   const ref = (cx, a, n) => { const name = str(cx, a[0], 'The object name'); const i = scene.objects.findIndex(o => o.name === name); if (i < 0) cx.fail(`There is no object called "${name}" in the scene`, n); return i + 1; };
   const setColor = (cx, o, n) => {
+    if (rooms) cx.fail('Things in a map are pictures: change object.picture instead of the color', n);
     if (n.type === 'ConditionalExpression') {
       const c = cx.test(n.test);
       const [, x] = cx.capture(() => setColor(cx, o, n.consequent)), [, y] = cx.capture(() => setColor(cx, o, n.alternate));
@@ -89,6 +93,12 @@ function makeApi(scene, baker, S) {
     $letter: { type: 'str', fn: (cx, a) => { const [s, i] = cx.many(a); return B.letter(s, i); } },
     $indexOf: { fn: (cx, a) => B.listIndex(cx.listOf(a[0]).list, cx.expr(a[1])) }
   };
+  const setPicture = (cx, o, n) => {
+    if (n.type === 'ConditionalExpression') { const c = cx.test(n.test), [, x] = cx.capture(() => setPicture(cx, o, n.consequent)), [, y] = cx.capture(() => setPicture(cx, o, n.alternate)); return cx.emit(B.ifElse(c, x, y)); }
+    const p = baker.picture(str(cx, n, 'The name of the picture')); if (p < 0) cx.fail(`There is no picture called "${n.value}"`, n); cx.emit(B.setItem('oPic', o, p));
+  };
+  // height and light of a room can change; the export has to know which rooms move, for the collisions
+  const roomProp = list => ({ list, type: 'num', set(cx, o, v) { if (list !== 'sL') { if (typeof o === 'number') S.movingRooms.add(o - 1); else rooms.forEach((_, i) => S.movingRooms.add(i)); } cx.emit(B.setItem(list, o, v)); } });
   const V = (v, type = 'num', extra = {}) => ({ var: v, type, ...extra });
   const mouse = (op, type = 'num') => ({ type, get: () => B.reporter(op, {}, {}) });
   const objRef = { type: 'num', fn: ref };
@@ -167,7 +177,9 @@ function makeApi(scene, baker, S) {
         play: { fn: (cx, a) => { cx.emit(B.stack('sound_play', { SOUND_MENU: soundOf(cx, a) })); } },
         stopSounds: { fn: cx => { cx.emit(B.stack('sound_stopallsounds')); } },
         log: { fn: (cx, a) => { cx.list('console'); cx.emit(B.push('console', cx.expr(a[0]))); } },
-        restart: { fn: cx => { cx.emit(B.set('restart', 1)); } }
+        restart: { fn: cx => { cx.emit(B.set('restart', 1)); } },
+        ...(rooms && { room: { type: 'num', fn: (cx, a, n) => { const name = str(cx, a[0], 'The name of the room'), i = rooms.findIndex(r => r.name === name); if (i < 0) cx.fail(`There is no room called "${name}" in the map`, n); return i + 1; } },
+          portal: { type: 'num', fn: (cx, a, n) => { const name = str(cx, a[0], 'The name of the portal'), i = (scene.map.portals || []).findIndex(p => p.name === name); if (i < 0) cx.fail(`There is no portal called "${name}" in the map`, n); return i + 1; } } })
       },
       props: {
         x: prop('oX', { moves: 1 }), y: prop('oY', { moves: 1 }), z: prop('oZ', { moves: 1 }),
@@ -176,12 +188,15 @@ function makeApi(scene, baker, S) {
         scale: { type: 'num', list: 'oSX', set(cx, o, v) { move(cx, o); if (!B.isLit(v) && v.op !== 'var') v = cx.spill(v); for (const l of ['oSX', 'oSY', 'oSZ']) cx.emit(B.setItem(l, o, v)); } },
         intensity: prop('oPow', { moves: 1 }),
         visible: prop('oVis', { type: 'bool', moves: 1 }), grounded: prop('oGround', { type: 'bool', readonly: true }),
-        color: { type: 'str', list: 'oMat', setNode: (cx, o, n) => setColor(cx, o, n) }
+        color: { type: 'str', list: 'oMat', setNode: (cx, o, n) => setColor(cx, o, n) },
+        ...(rooms && { floor: roomProp('sF'), ceiling: roomProp('sC'), light: roomProp('sL'), picture: { type: 'str', list: 'oPic', setNode: setPicture },
+          on: { list: 'oOn', type: 'bool', set(cx, o, v) { cx.emit(B.setItem('oOn', o, v)); } }, pressed: { list: 'oPressed', type: 'bool', readonly: true },
+          open: { list: 'pOpen', type: 'bool', set(cx, o, v) { cx.emit(B.setItem('pOpen', o, v)); } }, to: { list: 'pTo', type: 'num', set(cx, o, v) { cx.emit(B.setItem('pTo', o, v)); } } })
       },
       methods: {
         forward: method('moveForward', null, { moves: 1, label: 'forward' }), right: method('moveRight', null, { moves: 1, label: 'right' }),
         slide: method('moveAndSlide', 'bool', { moves: 1, label: 'slide', hint: 'object.slide(dx, dy, dz)' }),
-        lookAt: method('lookAt', null, { moves: 1, label: 'lookAt' }), distanceTo: method('distanceTo', 'num'), touches: method('touches', 'bool'),
+        lookAt: method('lookAt', null, { moves: 1, label: 'lookAt' }), distanceTo: method('distanceTo', 'num'), touches: method('touches', 'bool'), ...(rooms && { sees: method('sees', 'bool'), use: method('use', 'bool') }),
         destroy: { fn: (cx, o) => { let i = cx.expr(o); move(cx, i); if (!B.isLit(i) && i.op !== 'var') i = cx.spill(i); cx.emit(B.setItem('oVis', i, 0)); cx.emit(B.setItem('oLive', i, 0)); } },
         hide: { fn: (cx, o) => { move(cx, cx.expr(o)); cx.emit(B.setItem('oVis', cx.expr(o), 0)); } }, show: { fn: (cx, o) => { move(cx, cx.expr(o)); cx.emit(B.setItem('oVis', cx.expr(o), 1)); } }
       }
@@ -206,6 +221,7 @@ function expandEvents(unit, scene, self, S) {
     if (h.type === 'start') start += guard(h, `${h.fn}();`);
     if (h.type === 'gui') gui += guard(h, `${h.fn}();`);
     if (h.type === 'update') tick += guard(h, `${h.fn}();`);
+    if (h.type === 'press') { if (scene.type !== 'sector' || scene.objects[self - 1].picture !== 'button') throw Object.assign(new CompileError('on press works in the script of a button', unit.name), { line: h.line || 1, column: 0 }); tick += guard(h, `if (self.pressed) ${h.fn}();`); }
     if (h.type === 'key') tick += guard(h, `if (pressed(${JSON.stringify(h.arg.value)})) ${h.fn}();`);
     if (h.type === 'every') { src += `let $e${k} = 0;\n`; exprs['$x' + k] = h.time; tick += guard(h, `$e${k} += dt; if ($e${k} >= $x${k}) { $e${k} = 0; ${h.fn}(); }`); }
     if (h.type === 'touch') {
@@ -233,9 +249,9 @@ function expandEvents(unit, scene, self, S) {
 }
 
 function compileOnce(scene, promoted, hide, { pools, mortal }) {
-  const S = { mortal, pools: new Map(), pool: [], promoted, request: new Set(), listed: new Set(), keys: new Set(), messages: new Map(), anyMoved: false, hud: new Hud() };
+  const S = { mortal, pools: new Map(), pool: [], promoted, request: new Set(), listed: new Set(), movingRooms: new Set(), keys: new Set(), messages: new Map(), anyMoved: false, hud: new Hud() };
   for (const [name, ids] of pools) { S.pools.set(name, { first: S.pool.length, ids }); S.pool.push(...ids); }
-  const baker = new Baker(scene, { hide }).bake(promoted);
+  const sector = scene.type === 'sector', baker = sector ? new SectorBaker(scene).bake() : new Baker(scene, { hide }).bake(promoted);
   const api = makeApi(scene, baker, S);
   const cx = new Compiler();
   // engine
@@ -253,7 +269,7 @@ function compileOnce(scene, promoted, hide, { pools, mortal }) {
   for (const k in camera) cx.globalVar(k, camera[k]);
   for (const k of ['dt', 'time', 'fps', 'restart']) cx.globalVar(k, 0); cx.globalVar('detail', 1); cx.globalVar('load', 0);
   ['sunX', 'sunY', 'sunZ'].forEach((k, i) => cx.globalConst(k, baker.sunHalf[i]));
-  const engine = cx.addUnit({ name: 'engine', prefix: '', src: runtime, runtime: true });
+  const engine = cx.addUnit({ name: 'engine', prefix: '', src: sector ? sectorRuntime : runtime, runtime: true });
 
   // scripts: one specialised copy per object, so `self` is a compile-time constant
   const units = [];
@@ -336,6 +352,7 @@ function compileOnce(scene, promoted, hide, { pools, mortal }) {
 /** Compile a scene. Returns { json, files, blockCount, stats }. `quick` skips the search for hidden objects. */
 export function buildGame(scene, { quick = false } = {}) {
   if (!scene.objects.length) scene = { ...scene, objects: [{ name: 'Empty', mesh: 'empty' }] };
+  if (scene.type === 'sector') { scene = { ...scene, objects: scene.objects.map(o => ({ ...o, mobility: 'movable' })) }; quick = true; }
   const real = scene.objects.length, all = withCopies(scene); scene = all.scene;
   // Static objects that scripts turn out to move, hide or recolor are promoted to movable, then everything is compiled again.
   const promoted = new Set(); let r;
@@ -345,6 +362,7 @@ export function buildGame(scene, { quick = false } = {}) {
     if (!more.size) break;
     more.forEach(o => promoted.add(o));
   }
+  if (r.S.movingRooms.size) r = compileOnce({ ...scene, movingRooms: [...r.S.movingRooms] }, promoted, false, all);
   if (!quick) r = compileOnce(scene, promoted, true, all);
   const { cx, baker, main } = r;
   const sky = baker.set.sky;

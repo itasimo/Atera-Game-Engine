@@ -8,7 +8,9 @@ A desktop 3D game editor that exports to **vanilla Scratch** (not TurboWarp). Bu
 - **Renderer**: pen based; fog, sky, collisions, HUD text, walkable ramps and steps, automatic LODs, rooms and objects behind walls skipped, near things drawn over far ones in the right order. OBJ/MTL import.
 - **Lights**: sun, point lights and spotlights, with shadows and dark interiors, baked into static objects at export. Movable objects have a round shadow below them, and get lighter or darker from a baked light grid, and so does any object with *Bake light* turned off. Lights set to *Movable*, or moved by a script, work in real time: they can move, blink, dim and change color, and walls stop them. Their shadows are approximate, worked out per area of the level, and movable objects cast only the round one below them.
 
-Only *Polygon 3D* projects exist today. *Sector 3D* (Doom-style rooms) is planned.
+There are two types of project, chosen when you create one:
+- **Polygon 3D**: free camera, meshes, lights and shadows. Most of this page is about it.
+- **[Sector 3D](#sector-3d)**: Doom-style rooms drawn on a map, with different heights, pixel textures, doors, lifts, buttons and portals.
 
 ## Run
 ```
@@ -66,6 +68,39 @@ Movable objects have a round shadow on the ground below them: one stamp, faded w
 Not used: several sprites drawing in parallel. Scratch runs them one after another, so the same work took 172 ms with one sprite and 174 ms with eight.
 
 Big static objects are cut into blocks, so that the parts out of view are skipped: 10 units wide, or wider to have at most 48 per object. Without that limit an imported model in a large scale became hundreds of tiny blocks: the Lunar mesh took 32.5 ms instead of 18.1.
+
+## Sector 3D
+![An endless corridor made with a portal](docs/sector-corridor.png) ![Open sky, a pond and a rock](docs/sector-garden.png)
+
+You draw rooms on a map seen from above. Each one has the height of its floor and ceiling, a texture, colors, light, and a ceiling or the sky. A small room over a big one is a platform, a pit or a pillar. As in Doom, there cannot be a room above another.
+
+**It is not a raycaster that sends a ray for each column.** At export the map is cut into convex cells (a BSP tree). In the game:
+1. The cells are visited from near to far. Each one knows between which columns, and which heights, of the screen it can be seen, and passes them on through its openings. When no cell is waiting, the visit ends: what is behind a wall costs nothing.
+2. For each wall in sight only the two ends are projected. Depth and texture position of all the columns in between are found with sums.
+3. Cells are painted from far to near: floors and ceilings in rows, walls in textured columns, then the things in them.
+
+**Textures** are 32 x 32 pixels. Each column is stored as a list of strokes, one for each change of color, and rows of a single color are drawn along the whole wall. Far walls use versions of 16 and 8 pixels. You can import your own pictures: they are reduced to 12 colors.
+
+**Portals** are one more visit, with the camera moved and turned as if the two walls touched, and only inside the columns of the portal. A portal can show another portal, up to 6 views in a frame.
+
+**Why is it not faster than Polygon 3D?** Because of the textures. A polygon is filled with one color in a few lines, however big it is. A textured wall needs up to 120 columns, each with many short strokes. In the same four places, with the textures and with plain walls:
+
+| | Cell | Hall | Garden | Corridor |
+|---|---|---|---|---|
+| Plain walls | 4 ms | 19 ms | 13 ms | 13 ms |
+| Textures | 14 ms | 32 ms | 26 ms | 24 ms |
+
+The texture *Plain* is there for games that need the time for something else. Painting the wall in its main color and then only the pixels that differ was tried too: it was as slow or slower, up to 34 ms in the garden.
+
+*The Vault*, the example level, took from 15 to 30 ms per frame in 12 places on the development PC, measured in Scratch's own VM and renderer with *Keep 30 FPS* on. When a frame takes too long, this option makes columns and rows wider and textures simpler. In 400 random views of two test maps, 3 had 1 to 3 pixels left out at the edge of a far floor; now a plain background in the floor color is under everything.
+
+What came from the raycasters studied:
+| Project | Idea | Here |
+|---|---|---|
+| [3D Laser Tag](https://scratch.mit.edu/projects/17783489/), griffpatch | Different floor and ceiling heights: each column keeps the part still open between bottom and top, and stops when it closes | The same window, kept for whole cells instead of single columns |
+| [Raycaster E7 Assets](https://scratch.mit.edu/projects/688745226/), griffpatch_tutor | Pictures turned into lists of colors for the pen | Done at export; strokes instead of pixels, and smaller versions for far walls |
+| [Non-Euclidean Lemon Grab](https://scratch.mit.edu/projects/411192040/), griffpatch | The visit of the map carries both where a place seems to be and where it really is | The same for cells, with rotation and different heights |
+| [Raycaster](https://scratch.mit.edu/projects/414675446/), -Rex- | If two rays hit the same wall, what is between them does not need more rays | No rays at all: walls are known from their ends |
 
 ## Compared with the projects studied
 What each project does, read from its blocks, and what Atera does instead. Scratch spends most of the time on the number of blocks run, so nearly every change moves work from the game to the export.

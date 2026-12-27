@@ -3,12 +3,20 @@ import test from 'node:test';
 import assert from 'node:assert';
 import { API } from '../src/lang/api.js';
 import { blankGame } from '../src/engine/templates.js';
+import { blankLevel } from '../src/sector/levels.js';
 import { buildGame } from '../src/engine/game.js';
 
 const FILL = { dx: 1, dy: 0, dz: 1, distance: 1, x: 1, y: 1, w: 1, h: 1, v: 1, a: 1, b: 2, t: 0.5, value: 1, sound: 'ding', message: 'hi', State: 'Idle', name: 'hi', Tag: 'Coin', Bullet: 'Player', Enemy: 'Coin' };
 const fill = s => s.replace(/\$\{([^{}]*)\}/g, (_, k) => k in FILL ? FILL[k] : k);
 for (const [group, list] of API) for (const [name, snippet] of list) test(`${group}: ${name}`, () => {
   const code = fill(snippet || name); let src;
+  if (group === 'Rooms (Sector 3D)') {
+    const s = blankLevel(), room = s.map.rooms[0], base = { ...s.objects[0], scripts: [] }; room.name = 'Door'; s.map.portals = [{ name: 'Room', room: room.id, wall: 1, to: 'Other', open: true }, { name: 'Other', room: room.id, wall: 3, to: 'Room', open: true }];
+    s.objects.push({ ...base, id: 'b', name: 'Button', picture: 'button', x: 0, y: 1.1, z: 4.98, ry: 180, scripts: [{ asset: 'T.as', props: {} }] }); const e = name === 'room' || name === 'portal' ? code : 'self.' + code;
+    s.assets.scripts['T.as'] = name === 'on press' ? code.replace('{', '{ self.y += 0').replace('+= 0', '+= 0.1') : `on update {\n  ${name === 'room' ? e + '.ceiling = 2\n  ' + e + '.light = 0.5' : name === 'portal' ? `${e}.open = false\n  ${e}.to = portal("Other")` : name === 'picture' ? 'self.picture = "demon"' : `log(${e})`}\n}`;
+    try { assert.ok(buildGame(s).stats.blocks > 100); } catch (x) { x.message += '\n' + s.assets.scripts['T.as']; throw x; }
+    return;
+  }
   if (group === 'Events') src = name === 'after' ? `on start {\n${code.replace('{  }', '{ self.x = 1 }')}\n}` : code;
   else if (name === 'send') src = `on message "hi" { self.x = 1 }\non start { ${code} }`;
   else if (name === 'become') src = `state Idle { on update { self.x += 1 } }\non start { ${code} }`;

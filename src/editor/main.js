@@ -11,37 +11,43 @@ import { DEFAULT_SETTINGS, DEFAULT_LIGHT, realTime } from '../engine/bake.js';
 import { coinGame, blankGame, houseGame, arenaGame } from '../engine/templates.js';
 import { usesOf, COPIES, MOST } from '../engine/spawn.js';
 import { scriptProps } from '../lang/aterascript.js';
+import { MapView, selectedRoom, pictureUrl, wallLength, uniqueIn } from './mapview.js';
+import { NEW_ROOM, SECTOR_SETTINGS } from '../sector/bake.js';
+import { PATTERNS, PICTURES, TEXELS } from '../sector/textures.js';
+import { readImage } from './images.js';
+import { vaultGame, blankLevel } from '../sector/levels.js';
 
 const app = document.getElementById('app');
 const NEW_SCRIPT = `// Runs on every object that has this script. "self" is that object.\nprop speed = 90\n\non start {\n\n}\n\non update {\n  self.yaw += speed * dt\n}\n`;
+const sector = () => S.scene?.type === 'sector';
 let ed = null; // the editor's live pieces: { view, code, els }
 let player = null, starting = false, meterTimer = 0;
 const logs = []; let problems = [];
 
 // ---------------------------------------------------------------- start screen
-const DOOM_ART = `<svg viewBox="0 0 320 180"><rect width="320" height="90" fill="#33302e"/><rect y="90" width="320" height="90" fill="#4b4136"/><path d="M0 0 90 45V135L0 180z" fill="#7d4a35"/><path d="M320 0 230 45V120L320 150z" fill="#6a3e2d"/><path d="M90 45H230V108H90z" fill="#5b5f58"/><path d="M125 58H195V108H125z" fill="#1c1a19"/><path d="M90 108H230L250 120H70z" fill="#8a7a5d"/><path d="M70 120H250V134H70z" fill="#665a45"/><path d="M125 58H195L185 66H135z" fill="#3b3733"/></svg>`;
-let homeType = 'coin';
+const TYPES = {
+  polygon: { label: 'Polygon 3D', img: '/polygon.png', alt: 'Low-poly island rendered by Atera', text: 'Free camera, meshes, lighting and fog. For platformers, racing, exploration.', start: [['coin', 'Coin Island (playable example)', coinGame], ['arena', 'Arena with enemies (example)', arenaGame], ['house', 'House with lamps (example)', houseGame], ['blank', 'Blank scene', blankGame]] },
+  sector: { label: 'Sector 3D', img: '/sector.png', alt: 'A textured corridor rendered by Atera', text: 'Doom-style rooms with different heights, pixel textures, doors, buttons and portals. Drawn on a map.', start: [['vault', 'The Vault (playable example)', vaultGame], ['level', 'Blank level', blankLevel]] }
+};
+let homeType = 'polygon', homeStart = { polygon: 'coin', sector: 'vault' };
 function home() {
-  stop(); ed = null; document.title = 'Atera';
-  const name = h('input', { value: 'My Game', id: 'pn' });
-  const tpl = h('select', { id: 'pt', onchange: () => { homeType = tpl.value; } }, h('option', { value: 'coin' }, 'Coin Island (playable example)'), h('option', { value: 'arena' }, 'Arena with enemies (example)'), h('option', { value: 'house' }, 'House with lamps (example)'), h('option', { value: 'blank' }, 'Blank scene')); tpl.value = homeType;
-  const create = () => { const s = { coin: coinGame, house: houseGame, arena: arenaGame, blank: blankGame }[homeType](); s.name = name.value.trim() || 'My Game'; open(s); };
+  stop(); ed = null; document.title = 'Atera'; const T = TYPES[homeType];
+  const name = h('input', { value: 'My Game', id: 'pn' }), tpl = h('select', { id: 'pt', onchange: () => { homeStart[homeType] = tpl.value; } }, T.start.map(([k, l]) => h('option', { value: k }, l))); tpl.value = homeStart[homeType];
+  const create = () => { const s = T.start.find(([k]) => k === tpl.value)[2](); s.name = name.value.trim() || 'My Game'; open(s); };
   const rec = files.desktop ? files.recents() : [];
   app.replaceChildren(h('div.home', {},
     h('aside', {}, h('div.brand', {}, h('img', { src: '/icon.svg', alt: '' }), 'Atera'),
       h('button.btn', { onclick: openFile }, icon('folder'), 'Open project…'),
       rec.length ? h('h4', {}, 'Recent') : null, rec.map(r => h('button.recent', { title: r.path, onclick: () => openPath(r.path) }, r.name))),
     h('main', {}, h('h1', {}, 'New project'),
-      h('div.types', {},
-        h('button.type.on', { 'aria-pressed': 'true' }, h('img', { src: '/polygon.png', alt: 'Low-poly island rendered by Atera' }), h('div', {}, h('b', {}, 'Polygon 3D'), h('span', {}, 'Free camera, meshes, lighting and fog. For platformers, racing, exploration.'))),
-        h('button.type', { disabled: true, html: DOOM_ART + '<div><b>Sector 3D (not available yet)</b><span>Doom-style rooms with different floor and ceiling heights. Simpler and faster.</span></div>' })),
+      h('div.types', {}, Object.entries(TYPES).map(([k, t]) => h('button.type' + (k === homeType ? '.on' : ''), { 'aria-pressed': String(k === homeType), onclick: () => { homeType = k; home(); } }, h('img', { src: t.img, alt: t.alt }), h('div', {}, h('b', {}, t.label), h('span', {}, t.text))))),
       h('div.setup', {}, h('label', { htmlFor: 'pn' }, 'Project name', name), h('label', { htmlFor: 'pt' }, 'Start from', tpl), h('button.btn.primary', { onclick: create }, 'Create')))));
 }
 
 // ---------------------------------------------------------------- project files
 function open(scene, path) {
-  if (scene?.type !== 'polygon' || !Array.isArray(scene.objects)) { toast('This is not an Atera project', true); return; }
-  stop(); logs.length = 0; build(); openScene(scene, path);
+  if (!TYPES[scene?.type] || !Array.isArray(scene.objects) || (scene.type === 'sector' && !Array.isArray(scene.map?.rooms))) { toast('This is not an Atera project', true); return; }
+  stop(); logs.length = 0; S.scene = scene; S.tool = 'translate'; build(); openScene(scene, path); if (sector()) requestAnimationFrame(() => ed?.view.focus());
 }
 async function openFile() { if (!await leave()) return; const [f] = await files.pick(['atera'], 'Atera project'); if (f) load(new TextDecoder().decode(f.bytes), f.path); }
 async function openPath(p) { try { load(await files.readProject(p), p); } catch (e) { toast('Cannot open ' + p + ': ' + (e.message || e), true); files.forget(p); home(); } }
@@ -108,6 +114,58 @@ function drawLog() {
 }
 const showLog = () => { ed.bottomTab = 'log'; bottom(); };
 
+// ---------------------------------------------------------------- rooms and things
+function addThing(picture, at) {
+  const [x, y, z] = at || ed.view.dropPoint(), P = PICTURES[picture], own = S.scene.assets.images[picture], [w, t] = picture === 'button' ? [0.5, 0.5] : P ? P.size : own ? [own.w / own.h * 1.5, 1.5] : [0.8, 1.7];
+  const o = { id: newId(), name: uniqueName(picture === 'none' ? 'Empty' : P?.label || picture[0].toUpperCase() + picture.slice(1)), tag: '', picture, x, y: y + (picture === 'button' ? 1.1 : 0), z, ry: 0, sx: +w.toFixed(2), sy: t, solid: false, visible: true, scripts: [] };
+  if (picture === 'button') ed.view.stick(o, [x, z]);
+  S.scene.objects.push(o); S.sel = o.id; commit(); emit('select');
+}
+const thingItems = () => [{ title: 'Map' }, { label: 'Room (drag a rectangle)', icon: 'cube', run: () => setTool('room') }, { label: 'Room (click corners)', icon: 'cube', run: () => setTool('poly') }, { label: 'Portal (click two walls)', icon: 'portal', run: () => setTool('portal') }, '-', { title: 'Things' }, { label: 'Button', icon: 'plus', run: () => addThing('button') }, ...Object.entries(PICTURES).map(([k, p]) => ({ label: p.label, icon: 'cube', run: () => addThing(k) })), ...Object.keys(S.scene.assets.images).map(k => ({ label: k, icon: 'cube', run: () => addThing(k) })), { label: 'Empty (only scripts)', icon: 'empty', run: () => addThing('none') }];
+const texThumbs = new Map();
+/** Small picture of a wall texture in a color. */
+function texUrl(name, hex) {
+  const own = S.scene.assets.textures[name], key = own ? name + own.pixels.join('') : name + hex; if (texThumbs.has(key)) return texThumbs.get(key);
+  const c = h('canvas', { width: TEXELS, height: TEXELS }), g = c.getContext('2d'), rgb = [1, 3, 5].map(k => parseInt(hex.slice(k, k + 2), 16)), P = PATTERNS[name];
+  for (let y = 0; y < TEXELS; y++) for (let x = 0; x < TEXELS; x++) { const v = own ? own.pixels[y * TEXELS + x] : P?.at ? P.at(x, y) : 1; g.fillStyle = typeof v === 'string' ? v : `rgb(${rgb.map(k => Math.min(255, Math.round(k * v))).join()})`; g.fillRect(x, y, 1, 1); }
+  const u = c.toDataURL(); texThumbs.set(key, u); return u;
+}
+const textures = () => [...Object.entries(PATTERNS).map(([k, p]) => [k, p.label]), ...Object.keys(S.scene.assets.textures).map(k => [k, k])];
+function renameRoom(r, v) { v = v.trim(); if (!v || v === r.name) return; r.name = uniqueIn(S.scene.map.rooms, v); commit(); }
+function roomDetails(r) {
+  const M = S.scene.map, put = (k, v) => { r[k] = v; commit(r.id + k); }, n = (k, label, opt) => field(label, num(r[k] ?? NEW_ROOM[k], v => put(k, v), { step: 0.25, label, ...opt })), c = (k, label) => pickColor(label, r[k] ?? NEW_ROOM[k], v => put(k, v)), w = ed.view.wall, i = M.rooms.indexOf(r);
+  const own = S.scene.assets.textures[r.wall], portals = M.portals.filter(p => p.room === r.id), at = w >= 0 && r.points[w] ? w : -1;
+  ed.details.replaceChildren(...[
+    h('div.dhead', {}, icon('cube'), h('input', { value: r.name, 'aria-label': 'Name', onchange: e => renameRoom(r, e.target.value) })),
+    sec('Heights', n('floor', 'Floor'), n('ceiling', 'Ceiling'), check('Open sky', !!r.sky, v => { put('sky', v); details(); }), h('div.note', {}, `Scripts can move them: room("${r.name}").ceiling = 0 closes it like a door, room("${r.name}").floor moves it like a lift. Steps up to 0.5 are climbed.`)),
+    sec('Look', field('Wall', h('div.row', {}, h('img.tex', { src: texUrl(r.wall || NEW_ROOM.wall, r.wallColor || NEW_ROOM.wallColor), alt: '' }), (() => { const s = h('select', { 'aria-label': 'Wall texture', onchange: () => { put('wall', s.value); details(); } }, textures().map(([k, l]) => h('option', { value: k }, l))); s.value = r.wall || NEW_ROOM.wall; return s; })())), own ? null : c('wallColor', 'Wall color'), c('floorColor', 'Floor color'), r.sky ? null : c('ceilingColor', 'Ceiling color'), n('light', 'Light', { step: 0.05, min: 0, max: 1 })),
+    sec('Portals', portals.map(p => { const to = M.portals.find(q => q.name === p.to), room = to && M.rooms.find(x => x.id === to.room); return h('div.scr', {}, h('header', {}, icon('portal', 14), h('input', { value: p.name, 'aria-label': 'Portal name', onchange: e => { const v = uniqueIn(M.portals.filter(q => q !== p), e.target.value.trim() || p.name); for (const q of M.portals) if (q.to === p.name) q.to = v; p.name = v; commit(); } }), h('button.mini', { title: 'Remove portal', 'aria-label': 'Remove portal ' + p.name, onclick: () => { M.portals = M.portals.filter(q => q !== p && !(q.name === p.to && q.to === p.name)); commit(); details(); } }, icon('x', 13))),
+      (() => { const opts = [['', 'Nowhere (a script decides)'], ...M.portals.filter(q => q !== p && Math.abs(wallLength(M.rooms.find(x => x.id === q.room), q.wall) - wallLength(r, p.wall)) < 0.01).map(q => [q.name, `${q.name} (${M.rooms.find(x => x.id === q.room)?.name})`])]; return choose('Leads to', p.to || '', opts, v => { p.to = v || undefined; commit(); }); })(), check('Open', p.open !== false, v => { p.open = v; commit(); }), room ? h('div.note', {}, h('button.btn', { onclick: () => { select(room.id); ed.view.focus(); } }, `Go to ${room.name}`)) : null); }),
+      h('div.note', {}, h('button.btn', { onclick: () => { setTool('portal'); if (at >= 0) { ed.view.link = { r, i: at }; ed.view.draw(); } } }, icon('portal', 14), at >= 0 ? `Portal from this wall (${wallLength(r, at).toFixed(2)} long)` : 'Make a portal'), h('p', {}, 'A portal joins two walls of the same length, wherever they are: what is beyond is seen and walked into without a jump.'))),
+    sec('Order', h('div.note', {}, h('div.row', {}, h('button.btn', { disabled: i === M.rooms.length - 1, onclick: () => { M.rooms.splice(i, 1); M.rooms.push(r); commit(); details(); } }, 'Bring to front'), h('button.btn', { disabled: i === 0, onclick: () => { M.rooms.splice(i, 1); M.rooms.unshift(r); commit(); details(); } }, 'Send to back')), h('p', {}, 'Where rooms overlap, the one in front counts: draw a small room over a big one for a platform, a pit or a pillar (floor as high as the ceiling).')))
+  ].filter(Boolean));
+}
+function thingDetails(o) {
+  const put = (k, v) => { o[k] = v; commit(o.id + k); }, n3 = (label, ks, step, min) => field(label, h('div.v3', {}, ks.map((k, i) => { const f = num(o[k] || 0, v => put(k, v), { step, axis: 'xyz'[i], label: `${label} ${k}`, min }); live.push([f, k]); return f; })));
+  const button = o.picture === 'button', pics = [['none', 'None (only scripts)'], ['button', 'Button (on a wall)'], ...Object.entries(PICTURES).map(([k, p]) => [k, p.label]), ...Object.keys(S.scene.assets.images).map(k => [k, k])]; const dir = num(o.ry || 0, v => put('ry', v), { step: 5, label: 'Direction' }); live.push([dir, 'ry']);
+  ed.details.replaceChildren(...[
+    h('div.dhead', {}, icon('cube'), h('input', { value: o.name, 'aria-label': 'Name', onchange: e => { const v = e.target.value.trim(); if (!v) return void (e.target.value = o.name); o.name = v === o.name ? v : uniqueName(v); commit(); } })),
+    sec('Transform', n3('Location', ['x', 'y', 'z'], 0.25), field('Direction', dir), n3('Width, height', ['sx', 'sy'], 0.1, 0.05), h('div.note', {}, h('button.btn', { onclick: () => { put('y', ed.view.floorAt(o.x, o.z) + (button ? 1.1 : 0)); details(); } }, 'Put on the floor'))),
+    sec('Look', choose('Picture', o.picture || 'none', pics, v => { o.picture = v; if (v === 'button') ed.view.stick(o, [o.x, o.z]); commit(); details(); }), button ? check('On at the start', !!o.on, v => put('on', v)) : check('Glow (not darkened)', !!o.glow, v => put('glow', v)), check('Visible', o.visible !== false, v => put('visible', v)), button ? h('div.note', {}, 'The player presses it with self.use() when it is in front. In the script of the button: on press { ... }, self.on, self.pressed.') : null),
+    sec('Gameplay', button ? null : check('Solid', !!o.solid, v => put('solid', v)), field('Tag', h('input', { value: o.tag || '', placeholder: 'e.g. Enemy', 'aria-label': 'Tag', onchange: e => put('tag', e.target.value.trim()) })),
+      ...(!spawned(o.name) ? [] : [field('Copies', num(o.copies ?? COPIES, v => put('copies', Math.round(v)), { step: 1, min: 1, max: MOST, label: 'Copies' })), check('There at the start', !!o.atStart, v => put('atStart', v))])),
+    scriptSection(o)].filter(Boolean));
+}
+function mapSettings() {
+  const st = S.scene.settings; for (const k in SECTOR_SETTINGS) st[k] = { ...SECTOR_SETTINGS[k], ...st[k] };
+  const n = (g, k, label, o = {}) => field(label, num(st[g][k], v => { st[g][k] = v; commit(g + k); }, { step: 0.5, label, ...o })), c = (g, k, label) => pickColor(label, st[g][k], v => { st[g][k] = v; commit(g + k); });
+  ed.details.replaceChildren(h('div.dhead', {}, icon('gear'), h('b', {}, 'World Settings')),
+    sec('Sky', c('sky', 'top', 'Sky color'), c('sky', 'horizon', 'Horizon'), h('div.note', {}, 'Seen in the rooms with Open sky.')),
+    sec('Darkness', c('light', 'color', 'Color'), n('light', 'distance', 'Distance', { step: 2, min: 4, max: 300 }), h('div.note', {}, 'Rooms fade into this color with distance. Use a pale color for fog.')),
+    sec('Start camera', field('Location', h('div.v3', {}, ['x', 'y', 'z'].map(k => num(st.camera[k], v => { st.camera[k] = v; commit('cam' + k); }, { step: 0.5, axis: k, label: 'Camera ' + k })))), n('camera', 'yaw', 'Yaw', { step: 5 }), n('camera', 'fov', 'Field of view', { step: 5, min: 30, max: 120 }), h('div.note', {}, 'The blue dot on the map. A player script usually moves the camera by itself.')),
+    sec('Rendering', n('render', 'column', 'Wall column', { step: 1, min: 2, max: 12 }), h('div.note', {}, 'Walls are drawn in vertical stripes this wide, in pixels. Wider is faster.'), check('Keep 30 FPS', st.render.adapt, v => { st.render.adapt = v; commit(); }), h('div.note', {}, 'When a computer is too slow, the stripes get wider and far textures simpler, and go back when there is time.')));
+}
+
 // ---------------------------------------------------------------- object actions
 function addLight(type) {
   const [x, , z] = ed.view.dropPoint(); const o = { id: newId(), name: uniqueName(type === 'spot' ? 'Spotlight' : 'Lamp'), tag: '', mesh: 'empty', x, y: 3, z, rx: type === 'spot' ? -90 : 0, ry: 0, rz: 0, sx: 1, sy: 1, sz: 1, color: '#ffffff', mobility: 'static', solid: false, visible: true, layer: 1, scripts: [], light: { ...DEFAULT_LIGHT, type, ...(type === 'spot' ? { range: 12, intensity: 1.3 } : {}) } };
@@ -120,23 +178,27 @@ function add(mesh, at) {
   if (mesh === 'plane') o.sx = o.sz = 4;
   S.scene.objects.push(o); S.sel = o.id; commit(); emit('select');
 }
-function duplicate() { const o = selected(); if (!o) return; const c = { ...structuredClone(o), id: newId(), name: uniqueName(o.name), x: o.x + 1 }; S.scene.objects.splice(S.scene.objects.indexOf(o) + 1, 0, c); S.sel = c.id; commit(); emit('select'); }
-function remove() { const o = selected(); if (!o) return; S.scene.objects = S.scene.objects.filter(x => x !== o); S.sel = null; commit(); emit('select'); }
+const objectMenuItems = () => [{ label: 'Focus', key: 'F', run: () => ed.view.focus() }, { label: 'Duplicate', key: 'Ctrl+D', run: duplicate }, { label: 'Delete', key: 'Del', run: remove }];
+function duplicate() { const q = sector() && selectedRoom(); if (q) { const c = { ...structuredClone(q), id: 'r' + newId(), name: uniqueIn(S.scene.map.rooms, q.name) }, w = Math.max(...c.points.map(p => p[0])) - Math.min(...c.points.map(p => p[0])); c.points = c.points.map(p => [p[0] + w + 1, p[1]]); S.scene.map.rooms.push(c); S.sel = c.id; commit(); emit('select'); return; } const o = selected(); if (!o) return; const c = { ...structuredClone(o), id: newId(), name: uniqueName(o.name), x: o.x + 1 }; S.scene.objects.splice(S.scene.objects.indexOf(o) + 1, 0, c); S.sel = c.id; commit(); emit('select'); }
+function remove() { const q = sector() && selectedRoom(); if (q) { const M = S.scene.map, gone = new Set(M.portals.filter(p => p.room === q.id).map(p => p.name)); M.rooms = M.rooms.filter(x => x !== q); M.portals = M.portals.filter(p => !gone.has(p.name)); for (const p of M.portals) if (gone.has(p.to)) delete p.to; S.sel = null; commit(); emit('select'); return; } const o = selected(); if (!o) return; S.scene.objects = S.scene.objects.filter(x => x !== o); S.sel = null; commit(); emit('select'); }
 let clip = null;
 const paste = () => { if (!clip) return; const c = { ...structuredClone(clip), id: newId(), name: uniqueName(clip.name), x: clip.x + 1 }; S.scene.objects.push(c); S.sel = c.id; commit(); emit('select'); };
-const objectMenu = e => { e.preventDefault(); menu(e.clientX, e.clientY, [{ label: 'Focus', key: 'F', run: () => ed.view.focus() }, { label: 'Duplicate', key: 'Ctrl+D', run: duplicate }, { label: 'Delete', key: 'Del', run: remove }]); };
-const addItems = () => [{ title: 'Shapes' }, ...Object.entries(PRIMITIVES).map(([k, p]) => ({ label: p.label, icon: 'cube', run: () => add(k) })), '-', { title: 'Lights' }, { label: 'Point light', icon: 'bulb', run: () => addLight('point') }, { label: 'Spotlight', icon: 'spot', run: () => addLight('spot') }, '-', { label: 'Empty (for scripts)', icon: 'empty', run: () => add('empty') }, ...(Object.keys(S.scene.assets.meshes).length ? ['-', { title: 'Imported meshes' }, ...Object.keys(S.scene.assets.meshes).map(k => ({ label: k, icon: 'cube', run: () => add(k) }))] : [])];
+const objectMenu = e => { e.preventDefault(); menu(e.clientX, e.clientY, objectMenuItems()); };
+const addItems = () => sector() ? thingItems() : [{ title: 'Shapes' }, ...Object.entries(PRIMITIVES).map(([k, p]) => ({ label: p.label, icon: 'cube', run: () => add(k) })), '-', { title: 'Lights' }, { label: 'Point light', icon: 'bulb', run: () => addLight('point') }, { label: 'Spotlight', icon: 'spot', run: () => addLight('spot') }, '-', { label: 'Empty (for scripts)', icon: 'empty', run: () => add('empty') }, ...(Object.keys(S.scene.assets.meshes).length ? ['-', { title: 'Imported meshes' }, ...Object.keys(S.scene.assets.meshes).map(k => ({ label: k, icon: 'cube', run: () => add(k) }))] : [])];
 
 // ---------------------------------------------------------------- assets
 async function importFiles() {
-  const list = await files.pick(['obj', 'mtl', 'wav', 'mp3', 'as'], 'Meshes, sounds and scripts', true); if (list.length) importList(list);
+  const list = await (sector() ? files.pick(['png', 'jpg', 'jpeg', 'wav', 'mp3', 'as'], 'Pictures, sounds and scripts', true) : files.pick(['obj', 'mtl', 'wav', 'mp3', 'as'], 'Meshes, sounds and scripts', true)); if (list.length) importList(list);
 }
 async function importList(list) {
   const A = S.scene.assets, text = f => new TextDecoder().decode(f.bytes);
   for (const f of list) {
     const [, base, ext] = /^(.*)\.(\w+)$/.exec(f.name) || [, f.name, '']; const k = ext.toLowerCase();
     try {
-      if (k === 'obj') {
+      if (sector() && ['png', 'jpg', 'jpeg'].includes(k)) {
+        const a = await dialog(`Use ${f.name} as`, h('p', {}, 'A wall texture becomes 32 x 32 pixels with 12 colors. A picture is for things: enemies, objects, trees.'), ['Cancel', 'Picture of a thing', 'Wall texture']); if (!a || a === 'Cancel') continue;
+        if (a === 'Wall texture') A.textures[PATTERNS[base] ? base + ' texture' : base] = await readImage(f.bytes, 'texture'); else A.images[PICTURES[base] || ['none', 'button'].includes(base) ? base + ' picture' : base] = await readImage(f.bytes, 'picture');
+      } else if (k === 'obj' && !sector()) {
         const m = list.find(x => x.name.toLowerCase() === base.toLowerCase() + '.mtl') || list.find(x => /\.mtl$/i.test(x.name));
         const mesh = parseObj(text(f), m ? text(m) : ''); const n = PRIMITIVES[base] || base === 'empty' ? base + ' mesh' : base; A.meshes[n] = mesh; ed.view.geo.delete(n);
         log('info', `Imported ${n}: ${mesh.faces.length} faces after merging`);
@@ -160,6 +222,8 @@ async function newScript(attach) {
 function openScript(n) { if (!S.open.includes(n)) S.open.push(n); setTab(n); }
 function closeScript(n) { S.open = S.open.filter(x => x !== n); if (S.tab === n) setTab('viewport'); else tabs(); }
 async function deleteAsset(kind, n) {
+  if (kind === 'textures') for (const q of S.scene.map.rooms) if (q.wall === n) q.wall = NEW_ROOM.wall;
+  if (kind === 'images') for (const o of S.scene.objects) if (o.picture === n) o.picture = 'none';
   const used = S.scene.objects.filter(o => kind === 'meshes' ? o.mesh === n : kind === 'scripts' && (o.scripts || []).some(s => s.asset === n));
   if (used.length && await dialog(`Delete ${n}?`, h('p', {}, `It is used by ${used.length} object${used.length > 1 ? 's' : ''}. ${kind === 'meshes' ? 'They will become cubes.' : 'It will be removed from them.'}`), ['Cancel', 'Delete']) !== 'Delete') return;
   for (const o of used) if (kind === 'meshes') o.mesh = 'cube'; else o.scripts = o.scripts.filter(s => s.asset !== n);
@@ -167,8 +231,8 @@ async function deleteAsset(kind, n) {
 }
 async function renameAsset(kind, n) {
   let v = await ask('Rename', n.replace(/\.as$/, '')); if (!v) return; if (kind === 'scripts') v = v.replace(/\.as$/, '') + '.as'; const A = S.scene.assets[kind];
-  if (v === n) return; if (v in A || PRIMITIVES[v] || v === 'empty') return toast('That name is already used', true);
-  A[v] = A[n]; delete A[n]; for (const o of S.scene.objects) { if (kind === 'meshes' && o.mesh === n) o.mesh = v; if (kind === 'scripts') (o.scripts || []).forEach(s => { if (s.asset === n) s.asset = v; }); }
+  if (v === n) return; if (v in A || PRIMITIVES[v] || v === 'empty' || (sector() && (PICTURES[v] || PATTERNS[v] || v === 'button'))) return toast('That name is already used', true);
+  A[v] = A[n]; delete A[n]; if (kind === 'textures') for (const q of S.scene.map.rooms) if (q.wall === n) q.wall = v; if (kind === 'images') for (const o of S.scene.objects) if (o.picture === n) o.picture = v; for (const o of S.scene.objects) { if (kind === 'meshes' && o.mesh === n) o.mesh = v; if (kind === 'scripts') (o.scripts || []).forEach(s => { if (s.asset === n) s.asset = v; }); }
   S.open = S.open.map(x => x === n ? v : x); if (S.tab === n) setTab(v); commit(null, 'assets'); emit('scene');
 }
 
@@ -181,7 +245,7 @@ const sec = (title, ...kids) => { const d = h('details.sec', { open: !closed.has
 
 let live = [];
 function details() {
-  if (!ed) return; live = []; const o = selected(); if (!o) return worldSettings();
+  if (!ed) return; live = []; const o = selected(); if (sector()) { const q = selectedRoom(); return q ? roomDetails(q) : o ? thingDetails(o) : mapSettings(); } if (!o) return worldSettings();
   const put = (k, v, key = k) => { o[k] = v; commit(o.id + key); };
   const n3 = (label, ks, step, min) => field(label, h('div.v3', {}, ks.map((k, i) => { const f = num(o[k], v => put(k, v), { step, axis: 'xyz'[i], label: label + ' ' + 'XYZ'[i], min }); live.push([f, k]); return f; })));
   const meshes = [...Object.entries(PRIMITIVES).map(([k, p]) => [k, p.label]), ['empty', 'None (empty)'], ...Object.keys(S.scene.assets.meshes).map(k => [k, k])];
@@ -200,15 +264,16 @@ function details() {
       ...(!spawned(o.name) ? [] : [field('Copies', num(o.copies ?? COPIES, v => put('copies', Math.round(v)), { step: 1, min: 1, max: MOST, label: 'Copies' })), check('There at the start', !!o.atStart, v => put('atStart', v)),
         h('div.note', {}, 'A script makes this object with spawn(). Copies: how many can be in the game together. Each one makes the project bigger, but costs almost nothing while it is not in the game.')]),
       choose('Draw order', String(o.layer ?? 1), [['0', 'Background (floors)'], ['1', 'Normal'], ['2', 'Foreground']], v => put('layer', +v))),
-    sec('Scripts', (o.scripts || []).map((s, i) => {
+    scriptSection(o)].filter(Boolean));
+}
+const scriptSection = o => sec('Scripts', (o.scripts || []).map((s, i) => {
       const src = S.scene.assets.scripts[s.asset], ps = src != null ? scriptProps(src) : [];
       return h('div.scr', {}, h('header', {}, icon('code', 14), h('button.nm', { title: 'Edit', onclick: () => openScript(s.asset) }, s.asset), h('button.mini', { title: 'Remove from object', 'aria-label': 'Remove ' + s.asset, onclick: () => { o.scripts.splice(i, 1); commit(); } }, icon('x', 13))),
         ps === null ? h('div.note', {}, 'Fix the script to see its props.') : ps.map(p => {
           const v = s.props?.[p.name] ?? p.value, set = x => { (s.props ||= {})[p.name] = x; commit(o.id + s.asset + p.name); };
           return p.type === 'number' ? field(p.name, num(v, set, { step: Math.abs(p.value) >= 20 ? 5 : Math.abs(p.value) >= 2 ? 0.5 : 0.1, label: p.name })) : p.type === 'boolean' ? check(p.name, v, set) : p.type === 'color' ? pickColor(p.name, v, set) : field(p.name, h('input', { value: v, 'aria-label': p.name, onchange: e => set(e.target.value) }));
         }));
-    }), h('div.note', {}, h('button.btn', { onclick: e => menu(e.clientX, e.clientY, [...Object.keys(S.scene.assets.scripts).filter(k => !o.scripts?.some(s => s.asset === k)).map(k => ({ label: k, icon: 'code', run: () => { (o.scripts ||= []).push({ asset: k, props: {} }); commit(); } })), '-', { label: 'New script…', icon: 'plus', run: () => newScript(o) }]) }, icon('plus', 14), 'Add script')))].filter(Boolean));
-}
+    }), h('div.note', {}, h('button.btn', { onclick: e => menu(e.clientX, e.clientY, [...Object.keys(S.scene.assets.scripts).filter(k => !o.scripts?.some(s => s.asset === k)).map(k => ({ label: k, icon: 'code', run: () => { (o.scripts ||= []).push({ asset: k, props: {} }); commit(); } })), '-', { label: 'New script…', icon: 'plus', run: () => newScript(o) }]) }, icon('plus', 14), 'Add script')));
 function lightSection(o) {
   const l = o.light = { ...DEFAULT_LIGHT, ...o.light }, put = (k, v) => { l[k] = v; commit(o.id + 'light' + k); }, n = (k, label, opt) => field(label, num(l[k], v => put(k, v), { label, ...opt }));
   return sec('Light', choose('Mobility', o.mobility, [['static', 'Static (baked, free)'], ['movable', 'Movable (real time)']], v => { o.mobility = v; commit(); details(); }), choose('Type', l.type, [['point', 'Point (all around)'], ['spot', 'Spotlight (cone)']], v => { put('type', v); details(); }), pickColor('Light color', l.color, v => put('color', v)), n('intensity', 'Intensity', { step: 0.1, min: 0, max: 10 }), n('range', 'Range', { step: 0.5, min: 0.5, max: 200 }), l.type === 'spot' ? n('angle', 'Cone angle', { step: 5, min: 5, max: 170 }) : null,
@@ -229,9 +294,10 @@ const spawned = name => S.scene.objects.some(o => (o.scripts || []).some(s => us
 let filter = '';
 function outliner() {
   if (!ed) return; const f = filter.toLowerCase();
-  ed.outliner.replaceChildren(...S.scene.objects.filter(o => !f || (o.name + ' ' + o.tag + ' ' + o.mesh).toLowerCase().includes(f)).map(o => h('div.item' + (o.id === S.sel ? '.on' : ''), { role: 'option', tabIndex: -1, 'aria-selected': o.id === S.sel, onclick: () => select(o.id), ondblclick: () => { select(o.id); ed.view.focus(); }, oncontextmenu: e => { select(o.id); objectMenu(e); } },
-    h('button', { title: 'Hide in editor', 'aria-label': 'Hide in editor', onclick: e => { e.stopPropagation(); o.hiddenInEditor = !o.hiddenInEditor; commit(); } }, icon(o.hiddenInEditor ? 'eyeoff' : 'eye', 14)), h('span.sw', { style: `background:${o.light ? o.light.color : o.mesh === 'empty' ? 'transparent' : o.color}` }), h('span.nm', {}, o.name), h('span.ty', {}, o.tag || (o.scripts?.length ? o.scripts[0].asset : '')))));
-  ed.count.textContent = `${S.scene.objects.length} objects`; ed.outliner.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+  const rooms = !sector() ? [] : S.scene.map.rooms.filter(r => !f || r.name.toLowerCase().includes(f)).map(r => h('div.item' + (r.id === S.sel ? '.on' : ''), { role: 'option', tabIndex: -1, 'aria-selected': r.id === S.sel, onclick: () => { ed.view.wall = -1; select(r.id); }, ondblclick: () => { select(r.id); ed.view.focus(); }, oncontextmenu: e => { select(r.id); objectMenu(e); } }, h('span.gap'), h('img.sw', { src: texUrl(r.wall || NEW_ROOM.wall, r.wallColor || NEW_ROOM.wallColor), alt: '' }), h('span.nm', {}, r.name), h('span.ty', {}, S.scene.map.portals.some(p => p.room === r.id) ? 'portal' : 'room')));
+  ed.outliner.replaceChildren(...rooms, ...S.scene.objects.filter(o => !f || (o.name + ' ' + o.tag + ' ' + (o.mesh || o.picture)).toLowerCase().includes(f)).map(o => h('div.item' + (o.id === S.sel ? '.on' : ''), { role: 'option', tabIndex: -1, 'aria-selected': o.id === S.sel, onclick: () => select(o.id), ondblclick: () => { select(o.id); ed.view.focus(); }, oncontextmenu: e => { select(o.id); objectMenu(e); } },
+    h('button', { title: 'Hide in editor', 'aria-label': 'Hide in editor', onclick: e => { e.stopPropagation(); o.hiddenInEditor = !o.hiddenInEditor; commit(); } }, icon(o.hiddenInEditor ? 'eyeoff' : 'eye', 14)), h('span.sw', { style: `background:${o.light ? o.light.color : o.mesh === 'empty' ? 'transparent' : o.color || '#6db3ff'}` }), h('span.nm', {}, o.name), h('span.ty', {}, o.tag || (o.scripts?.length ? o.scripts[0].asset : '')))));
+  ed.count.textContent = sector() ? `${rooms.length} rooms, ${S.scene.objects.length} things` : `${S.scene.objects.length} objects`; ed.outliner.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
 }
 let cat = 'all';
 function bottom() {
@@ -239,17 +305,19 @@ function bottom() {
   const A = S.scene.assets, show = k => cat === 'all' || cat === k;
   const card = (k, n, label, ty, th, opts = {}) => h('button.asset', { 'data-k': k, title: opts.tip || label, draggable: !!opts.drag, ondragstart: e => e.dataTransfer.setData('atera', JSON.stringify({ k, n })), ondblclick: opts.open, onkeydown: e => { if (e.key === 'Enter') opts.open?.(); }, oncontextmenu: e => { e.preventDefault(); if (opts.kind) menu(e.clientX, e.clientY, [{ label: 'Rename…', run: () => renameAsset(opts.kind, n) }, { label: 'Delete', run: () => deleteAsset(opts.kind, n) }]); } }, h('span.th', {}, th), h('span.nm', {}, label), h('span.ty', {}, ty));
   const img = (k) => h('img', { src: k in PRIMITIVES ? thumbnails()[k] : meshThumb(S.scene, k), alt: '', draggable: false });
-  ed.bottom.replaceChildren(h('div.bar', {}, h('button.btn.primary', { onclick: importFiles }, 'Import…'), h('button.btn', { onclick: () => newScript() }, icon('plus', 14), 'Script'), h('span.sep'), [['all', 'All'], ['shape', 'Shapes'], ['mesh', 'Meshes'], ['script', 'Scripts'], ['sound', 'Sounds']].map(([k, l]) => h('button.cat' + (cat === k ? '.on' : ''), { onclick: () => { cat = k; bottom(); } }, l)), h('span.grow'), h('span.dim', {}, 'Drag onto the scene, or double-click')),
+  ed.bottom.replaceChildren(h('div.bar', {}, h('button.btn.primary', { onclick: importFiles }, 'Import…'), h('button.btn', { onclick: () => newScript() }, icon('plus', 14), 'Script'), h('span.sep'), (sector() ? [['all', 'All'], ['picture', 'Things'], ['texture', 'Wall textures'], ['script', 'Scripts'], ['sound', 'Sounds']] : [['all', 'All'], ['shape', 'Shapes'], ['mesh', 'Meshes'], ['script', 'Scripts'], ['sound', 'Sounds']]).map(([k, l]) => h('button.cat' + (cat === k ? '.on' : ''), { onclick: () => { cat = k; bottom(); } }, l)), h('span.grow'), h('span.dim', {}, sector() ? 'Drag things onto the map and textures onto a room' : 'Drag onto the scene, or double-click')),
     h('div.assets', {},
       show('script') && Object.entries(A.scripts).map(([n, s]) => card('script', n, n, `${s.split('\n').length} lines`, icon('code', 34), { drag: 1, open: () => openScript(n), kind: 'scripts', tip: n + ': drag onto an object to attach' })),
-      show('mesh') && Object.entries(A.meshes).map(([n, m]) => card('mesh', n, n, `${m.faces.length} faces`, img(n), { drag: 1, open: () => add(n), kind: 'meshes' })),
+      !sector() && show('mesh') && Object.entries(A.meshes).map(([n, m]) => card('mesh', n, n, `${m.faces.length} faces`, img(n), { drag: 1, open: () => add(n), kind: 'meshes' })),
       show('sound') && Object.entries(A.sounds).map(([n, s]) => card('sound', n, n, `${(s.samples / s.rate).toFixed(1)} s`, icon('sound', 34), { open: () => new Audio(`data:audio/${s.format === 'mp3' ? 'mpeg' : 'wav'};base64,${s.data}`).play(), kind: 'sounds', tip: `play("${n}")` })),
-      show('shape') && Object.entries(PRIMITIVES).map(([n, p]) => card('shape', n, p.label, `${p.make().faces.length} faces`, img(n), { drag: 1, open: () => add(n) })),
+      sector() && show('picture') && [['button', { label: 'Button' }], ...Object.entries(PICTURES), ...Object.keys(A.images).map(k => [k, null])].map(([n, p]) => card('picture', n, p?.label || n, p ? 'thing' : 'imported', n === 'button' ? h('span.btnpic') : h('img.fit', { src: pictureUrl(S.scene, n), alt: '', draggable: false }), { drag: 1, open: () => addThing(n), kind: p ? null : 'images' })),
+      sector() && show('texture') && textures().map(([n, l]) => card('texture', n, l, A.textures[n] ? 'imported' : 'any color', h('img.pix', { src: texUrl(n, selectedRoom()?.wallColor || '#a08470'), alt: '', draggable: false }), { drag: 1, open: () => { const q = selectedRoom(); if (!q) return toast('Select a room first', true); q.wall = n; commit(); details(); }, kind: A.textures[n] ? 'textures' : null })),
+      !sector() && show('shape') && Object.entries(PRIMITIVES).map(([n, p]) => card('shape', n, p.label, `${p.make().faces.length} faces`, img(n), { drag: 1, open: () => add(n) })),
       (cat === 'mesh' && !Object.keys(A.meshes).length) ? h('div.note', {}, 'Import an .obj file, together with its .mtl for colors.') : cat === 'sound' && !Object.keys(A.sounds).length ? h('div.note', {}, 'Import .wav or .mp3 files, then use play("name") in a script.') : null));
 }
 function tabs() {
   if (!ed) return;
-  ed.tabs.replaceChildren(h('button.tab' + (S.tab === 'viewport' ? '.on' : ''), { onclick: () => setTab('viewport') }, icon('cube', 14), 'Viewport'), ...S.open.map(n => h('div.tab' + (S.tab === n ? '.on' : ''), { onclick: () => setTab(n), onauxclick: () => closeScript(n), role: 'button', tabIndex: 0 }, icon('code', 14), n, problems.some(p => p.unit === n) ? h('span.err', { title: 'Has errors' }) : null, h('button.close', { 'aria-label': 'Close ' + n, onclick: e => { e.stopPropagation(); closeScript(n); } }, icon('x', 12)))));
+  ed.tabs.replaceChildren(h('button.tab' + (S.tab === 'viewport' ? '.on' : ''), { onclick: () => setTab('viewport') }, icon('cube', 14), sector() ? 'Map' : 'Viewport'), ...S.open.map(n => h('div.tab' + (S.tab === n ? '.on' : ''), { onclick: () => setTab(n), onauxclick: () => closeScript(n), role: 'button', tabIndex: 0 }, icon('code', 14), n, problems.some(p => p.unit === n) ? h('span.err', { title: 'Has errors' }) : null, h('button.close', { 'aria-label': 'Close ' + n, onclick: e => { e.stopPropagation(); closeScript(n); } }, icon('x', 12)))));
 }
 function setTab(n) {
   S.tab = n; const code = n !== 'viewport'; if (code && player) stop();
@@ -260,15 +328,15 @@ function toolbar() {
   const tool = (k, i, l, key) => h('button.tb' + (S.tool === k ? '.on' : ''), { title: `${l} (${key})`, 'aria-label': l, onclick: () => setTool(k) }, icon(i));
   ed.toolbar.replaceChildren(h('button.tb', { title: 'Save (Ctrl+S)', 'aria-label': 'Save', onclick: () => saveProject() }, icon('save')), h('span.sep'),
     h('button.tb', { onclick: e => { const r = e.currentTarget.getBoundingClientRect(); menu(r.left, r.bottom + 4, addItems()); } }, icon('plus'), 'Add'), h('span.sep'),
-    h('div.seg', {}, tool('translate', 'move', 'Move', 'W'), tool('rotate', 'rotate', 'Rotate', 'E'), tool('scale', 'scale', 'Scale', 'R')),
+    sector() ? h('div.seg', {}, tool('translate', 'move', 'Select and move', 'W'), tool('room', 'rect', 'Draw a room', 'R'), tool('poly', 'poly', 'Draw a room corner by corner', 'C'), tool('portal', 'portal', 'Join two walls with a portal', 'P')) : h('div.seg', {}, tool('translate', 'move', 'Move', 'W'), tool('rotate', 'rotate', 'Rotate', 'E'), tool('scale', 'scale', 'Scale', 'R')),
     h('button.tb' + (S.snap ? '.on' : ''), { title: 'Snap to grid', 'aria-label': 'Snap to grid', 'aria-pressed': S.snap, onclick: () => { S.snap = !S.snap; emit('tool'); toolbar(); } }, icon('magnet')), h('span.sep'),
     h('button.tb.play' + (busy ? '.on' : ''), { title: busy ? 'Stop (Esc)' : 'Play (Alt+P)', onclick: play }, icon(busy ? 'stop' : 'play'), busy ? 'Stop' : 'Play'), h('span.grow'),
     h('button.tb', { onclick: () => select(null) }, icon('gear'), 'World Settings'), h('button.btn.primary', { onclick: exportGame }, icon('export'), 'Export to Scratch'));
 }
-const setTool = k => { S.tool = k; emit('tool'); toolbar(); };
+const setTool = k => { S.tool = k; if (sector()) ed.view.cancel(); emit('tool'); toolbar(); };
 function status() {
   if (!ed) return; const s = ed.stats;
-  ed.status.replaceChildren(...(s ? [`${s.faces} faces`, `${s.lodFaces} LOD faces`, `${s.blocks} blocks`, `.sb3 ${kb(ed.size)}`].map(x => h('span', {}, x)) : [h('span.badc', {}, `${problems.length} error${problems.length === 1 ? '' : 's'}`)]), h('span.grow'), s?.promoted.length ? h('span', { title: 'These objects are marked Static but a script moves them, so they are compiled as Movable' }, `Moved by scripts: ${s.promoted.join(', ')}`) : '');
+  ed.status.replaceChildren(...(s ? [...(sector() ? [`${S.scene.map.rooms.length} rooms`, `${s.faces} walls`] : [`${s.faces} faces`, `${s.lodFaces} LOD faces`]), `${s.blocks} blocks`, `.sb3 ${kb(ed.size)}`].map(x => h('span', {}, x)) : [h('span.badc', {}, `${problems.length} error${problems.length === 1 ? '' : 's'}`)]), h('span.grow'), !sector() && s?.promoted.length ? h('span', { title: 'These objects are marked Static but a script moves them, so they are compiled as Movable' }, `Moved by scripts: ${s.promoted.join(', ')}`) : '');
 }
 function title() { if (!ed) return; ed.pname.textContent = S.scene.name + (S.dirty ? ' •' : ''); document.title = `${S.scene.name}${S.dirty ? ' •' : ''} - Atera`; }
 
@@ -276,12 +344,12 @@ const MENUS = {
   File: () => [{ label: 'New project…', run: goHome }, { label: 'Open project…', key: 'Ctrl+O', run: openFile }, '-', { label: 'Save', key: 'Ctrl+S', run: () => saveProject() }, { label: 'Save as…', run: () => saveProject(true) }, { label: 'Rename project…', run: async () => { const n = await ask('Project name', S.scene.name); if (n) { S.scene.name = n; commit(); } } }, '-', { label: 'Import…', run: importFiles }, { label: 'Export to Scratch…', key: 'Ctrl+E', run: exportGame }],
   Edit: () => [{ label: 'Undo', key: 'Ctrl+Z', run: undo }, { label: 'Redo', key: 'Ctrl+Y', run: redo }, '-', { label: 'Copy', key: 'Ctrl+C', off: !selected(), run: () => { clip = structuredClone(selected()); } }, { label: 'Paste', key: 'Ctrl+V', off: !clip, run: paste }, { label: 'Duplicate', key: 'Ctrl+D', off: !selected(), run: duplicate }, { label: 'Delete', key: 'Del', off: !selected(), run: remove }],
   Add: addItems,
-  Help: () => [{ label: 'Viewport controls', run: () => dialog('Viewport controls', h('div', {}, ['Hold right mouse and use W A S D, Q and E to fly. Shift is faster.', 'Middle mouse pans, the wheel moves forward, Alt + left mouse orbits the selection.', 'W, E, R: move, rotate, scale. F: focus the selection.', 'Drag sideways on any number to change it.'].map(x => h('p', {}, x))), ['Close']) }]
+  Help: () => sector() ? [{ label: 'Map controls', run: () => dialog('Map controls', h('div', {}, ['Drag a room to move it, with the things in it. Drag its orange corners, or a wall of the selected room.', 'Double-click a wall of the selected room to add a corner; right-click a corner to remove it.', 'R: draw a room. C: draw it corner by corner. P: portal, click two walls. W: back to select. F: show the selection, or everything.', 'Right or middle mouse button pans, the wheel zooms.', 'A room drawn over another takes its place there: use it for platforms, pits and pillars.'].map(x => h('p', {}, x))), ['Close']) }] : [{ label: 'Viewport controls', run: () => dialog('Viewport controls', h('div', {}, ['Hold right mouse and use W A S D, Q and E to fly. Shift is faster.', 'Middle mouse pans, the wheel moves forward, Alt + left mouse orbits the selection.', 'W, E, R: move, rotate, scale. F: focus the selection.', 'Drag sideways on any number to change it.'].map(x => h('p', {}, x))), ['Close']) }]
 };
 function build() {
   const e = ed = { bottomTab: 'content' };
   e.pname = h('span.pname'); e.toolbar = h('div.toolbar', { role: 'toolbar' }); e.tabs = h('div.tabs'); e.viewBox = h('div.view'); e.playbox = h('div.playbox', { hidden: true }); const cm = h('div.cm');
-  e.codeBox = h('div.code', { hidden: true }, cm, h('div.api', {}, API.map(([g, list]) => h('div', {}, h('h4', {}, g), list.map(a => h('button', { title: 'Copy', onclick: () => { const v = e.code.view, x = (a[1] || a[0]).replace(/\$\{([^{}]*)\}/g, '$1').replace(/\t/g, '  '); v.dispatch(v.state.replaceSelection(x)); v.focus(); } }, h('code', {}, a[0]), a[2] ? h('small', {}, a[2]) : null))))));
+  e.codeBox = h('div.code', { hidden: true }, cm, h('div.api', {}, API.filter(([g]) => sector() || !g.startsWith('Rooms')).map(([g, list]) => h('div', {}, h('h4', {}, g), list.map(a => h('button', { title: 'Copy', onclick: () => { const v = e.code.view, x = (a[1] || a[0]).replace(/\$\{([^{}]*)\}/g, '$1').replace(/\t/g, '  '); v.dispatch(v.state.replaceSelection(x)); v.focus(); } }, h('code', {}, a[0]), a[2] ? h('small', {}, a[2]) : null))))));
   e.outliner = h('div.list', { role: 'listbox', 'aria-label': 'Outliner' }); e.count = h('span.dim'); e.details = h('div.details'); e.bottom = h('div.panel.grow', { style: 'min-height:0' }); e.status = h('div.status');
   e.contentTab = h('button.tab', { onclick: () => { e.bottomTab = 'content'; bottom(); } }, 'Content Browser'); e.logTab = h('button.tab', { onclick: showLog }, 'Output Log');
   const stage = h('div.stage', {}, e.viewBox, e.playbox, e.codeBox);
@@ -290,13 +358,14 @@ function build() {
     h('div.side', {}, h('div.panel', {}, h('div.tabs', {}, h('span.tab.on', {}, 'Outliner')), h('div.search', {}, icon('search', 14), h('input', { placeholder: 'Search', 'aria-label': 'Search objects', oninput: x => { filter = x.target.value; outliner(); } }), e.count), e.outliner), h('div.panel', {}, h('div.tabs', {}, h('span.tab.on', {}, 'Details')), e.details)),
     h('div.panel.bottom', {}, h('div.tabs', {}, e.contentTab, e.logTab), e.bottom), e.status);
   app.replaceChildren(root); splitters(root);
-  e.view = shared.view ||= new Viewport(h('div', { style: 'position:absolute;inset:0' })); e.viewBox.append(e.view.host); e.view.host.oncontextmenu = null; e.viewBox.append(h('div.overlay', {}, 'Right mouse + WASD to fly'));
+  if (sector()) { e.view = shared.map ||= new MapView(); e.view.actions = objectMenuItems; e.view.wall = -1; e.view.cancel(); e.viewBox.append(e.view.host, e.view.hint = h('div.overlay')); }
+  else { e.view = shared.view ||= new Viewport(h('div', { style: 'position:absolute;inset:0' })); e.viewBox.append(e.view.host); e.view.host.oncontextmenu = null; e.viewBox.append(h('div.overlay', {}, 'Right mouse + WASD to fly')); }
   e.code = new CodeEditor(cm, (n, src) => { S.scene.assets.scripts[n] = src; commit('code' + n, 'code'); });
   const over = x => { if (x.dataTransfer.types.includes('atera')) { x.preventDefault(); stage.classList.add('drop'); } };
   stage.addEventListener('dragover', over); stage.addEventListener('dragleave', () => stage.classList.remove('drop'));
   stage.addEventListener('drop', x => {
     stage.classList.remove('drop'); const raw = x.dataTransfer.getData('atera'); if (!raw || S.tab !== 'viewport') return; x.preventDefault(); const { k, n } = JSON.parse(raw);
-    if (k === 'script') { const id = e.view.hit(x)?.id; const o = S.scene.objects.find(y => y.id === id); if (!o) return toast('Drop the script on an object', true); if (!o.scripts?.some(s => s.asset === n)) (o.scripts ||= []).push({ asset: n, props: {} }); S.sel = o.id; commit(); emit('select'); } else add(n, e.view.hit(x)?.point);
+    if (k === 'script') { const id = e.view.hit(x)?.id; const o = S.scene.objects.find(y => y.id === id); if (!o) return toast('Drop the script on an object', true); if (!o.scripts?.some(s => s.asset === n)) (o.scripts ||= []).push({ asset: n, props: {} }); S.sel = o.id; commit(); emit('select'); } else if (k === 'picture') addThing(n, e.view.hit(x).point); else if (k === 'texture') { const q = e.view.hit(x).room; if (!q) return toast('Drop the texture on a room', true); q.wall = n; S.sel = q.id; commit(); emit('select'); } else add(n, e.view.hit(x)?.point);
   });
   root.addEventListener('dragover', x => { if (x.dataTransfer.types.includes('Files')) x.preventDefault(); });
   root.addEventListener('drop', async x => { if (!x.dataTransfer.files.length) return; x.preventDefault(); importList(await Promise.all([...x.dataTransfer.files].map(async f => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) })))); });
@@ -312,7 +381,7 @@ function splitters(root) {
 // ---------------------------------------------------------------- wiring
 on('open', () => { problems = []; ed.code.reset(); setTab('viewport'); title(); toolbar(); });
 on('scene', () => { if (!ed) return; outliner(); if (!ed.details.contains(document.activeElement) || !document.activeElement.matches('input')) details(); later(); });
-on('select', () => { if (ed) { outliner(); details(); } });
+on('select', () => { if (ed) { outliner(); details(); if (sector() && ed.bottomTab === 'content') bottom(); } });
 on('transform', () => { const o = selected(); if (o) for (const [f, k] of live) f.refresh(o[k]); });
 on('assets', () => { if (!ed) return; if (S.tab !== 'viewport') { if (S.scene.assets.scripts[S.tab] == null) setTab('viewport'); else ed.code.open(S.tab, S.scene.assets.scripts[S.tab]); } tabs(); bottom(); details(); later(); });
 on('code', later); on('dirty', title);
@@ -324,6 +393,7 @@ addEventListener('keydown', e => {
   if (typing) return;
   if (c) { if (k === 'z') return go(e.shiftKey ? redo : undo); if (k === 'y') return go(redo); if (k === 'd') return go(duplicate); if (k === 'c' && selected()) return go(() => { clip = structuredClone(selected()); }); if (k === 'v') return go(paste); return; }
   if (S.tab !== 'viewport' || ed.view.mode === 'fly') return;
+  if (sector()) { const t = { w: 'translate', r: 'room', c: 'poly', p: 'portal' }[k]; if (t) return setTool(t); if (k === 'escape') { if (!ed.view.cancel()) { if (S.tool !== 'translate') setTool('translate'); else select(null); } return; } if (k === 'enter' && S.tool === 'poly') return ed.view.closePoly(); if (k !== 'delete' && k !== 'f') return; }
   if (k === 'delete') go(remove); else if (k === 'f') ed.view.focus(); else if (k === 'w') setTool('translate'); else if (k === 'e') setTool('rotate'); else if (k === 'r') setTool('scale'); else if (k === 'escape') select(null);
 });
 if (files.desktop) import('@tauri-apps/api/window').then(({ getCurrentWindow }) => { const w = getCurrentWindow(); w.onCloseRequested(async e => { if (S.dirty && ed) { e.preventDefault(); if (await leave()) w.destroy(); } }); });

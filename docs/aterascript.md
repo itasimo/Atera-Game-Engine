@@ -73,6 +73,25 @@ Put one Bullet in the scene, with its own script: `spawn` makes copies of it.
 
 The full list of functions is next to the code editor, and in [`src/lang/api.js`](../src/lang/api.js).
 
+## Rooms, doors, portals and buttons (Sector 3D)
+In a project made of rooms, objects are pictures that always face the camera. `x, y, z` is where their feet are, `sx` how wide they are and `sy` how tall. They have `object.picture = "ghost"` instead of a color.
+
+- `room("Door").ceiling = 0` closes a room like a door, and raising it opens it again. `room("Lift").floor` moves a lift, with what stands on it. `room("Hall").light` goes from 0 to 1. Change them a little every frame, with `dt`.
+- `self.slide(dx, dy, dz)` stops against walls, closed doors and Solid objects, and climbs steps up to 0.5. `self.sees($Player)` tells if there is no wall between the two (it does not look through portals).
+- **Buttons** are objects with the picture *Button*, flat on a wall. `self.use()` in the player's script presses the one in front, within 1.8 units. Then `on press { ... }` runs in the script of the button, and `self.on` changes between true and false.
+- **Portals** join two walls of the same length, anywhere on the map. What is beyond is seen and walked into without a jump, even if there is no space for it. `slide()` takes an object through and turns its `yaw`: in first person, use `camera.yaw = self.yaw` and nobody will notice.
+- `portal("Loop end").open = false` makes it a wall. `portal("Loop end").to = portal("Garden gate")` sends it to another place.
+
+```
+// Player
+if pressed("e") { self.use() }
+
+// Button: opens and closes a door
+on update {
+  room("Door").ceiling = clamp(room("Door").ceiling + (self.on ? 2 : -2) * dt, 0, 2.4)
+}
+```
+
 ## Coordinates
 x is right, y is up, z is forward. Angles are in degrees; `yaw` turns clockwise, positive `pitch` looks up. `text`, `rect` and `bar` use Scratch stage coordinates (-240…240, -180…180).
 

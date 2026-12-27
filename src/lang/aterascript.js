@@ -4,7 +4,7 @@
 // event handlers. Vectors are resolved here: (x, y, z) values are expanded to plain numbers, so they cost nothing.
 
 export const KEYWORDS = ['var', 'const', 'prop', 'fn', 'on', 'state', 'become', 'if', 'else', 'while', 'for', 'in', 'repeat', 'return', 'break', 'continue', 'every', 'after', 'send', 'and', 'or', 'not', 'true', 'false', 'self', 'other'];
-export const EVENTS = ['start', 'update', 'gui', 'key', 'touch', 'message', 'enter', 'leave'];
+export const EVENTS = ['start', 'update', 'gui', 'press', 'key', 'touch', 'message', 'enter', 'leave'];
 
 export class SyntaxErr extends Error {
   constructor(message, tok) { super(message); this.line = tok.line; this.column = tok.col; this.start = tok.start; this.end = Math.max(tok.end, tok.start + 1); }
