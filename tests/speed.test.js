@@ -5,7 +5,7 @@ import { blankGame, coinGame } from '../src/engine/templates.js';
 import { loadVM } from './helpers.js';
 
 const cube = (name, pos, size, extra = {}) => ({ id: name, name, tag: '', mesh: 'cube', x: pos[0], y: pos[1], z: pos[2], rx: 0, ry: 0, rz: 0, sx: size[0], sy: size[1], sz: size[2], color: '#c08040', mobility: 'static', visible: true, layer: 1, scripts: [], ...extra });
-const vars = vm => Object.fromEntries(Object.values(vm.runtime.targets.find(t => !t.isStage).variables).map(v => [v.name, v]));
+const vars = vm => Object.fromEntries(Object.values(vm.runtime.targets.findLast(t => !t.isStage && t.isOriginal).variables).map(v => [v.name, v]));
 
 /** Count or slow down a block; with one frame per step, as in a browser. */
 const patch = (vm, op, fn) => { const P = vm.runtime._primitives, f = P[op]; P[op] = function (...a) { fn(); return f.apply(this, a); }; for (const x of vm.runtime.targets) x.blocks.resetCache(); };
@@ -27,7 +27,14 @@ test('keep 30 FPS: a slow computer gets simpler objects, a fast one gets them ba
     patch(vm, 'pen_clear', () => { t += slow; vm.runtime.requestRedraw(); }); vm.greenFlag();
     const run = (ms, n) => { slow = ms; for (let i = 0; i < n; i++) { t += 1; vm.runtime._step(); } return +vars(vm).detail.value; };
     assert.ok(run(5, 20) <= 1, 'fast from the start'); const d = run(45, 60); assert.ok(d > 1.5, 'slow: ' + d); assert.ok(run(45, 200) < 1.7, 'has a limit'); assert.ok(run(5, 400) <= 1, 'back');
+    assert.ok(run(45, 60) > 1.5); assert.ok(run(21, 230) <= 1, 'also with frames of 21 ms, which are fast enough'); assert.ok(run(25, 100) <= 1, 'near the limit nothing changes');
   } finally { globalThis.Date = Real; }
+});
+test('export: the editor of Scratch opens a small sprite, not the engine', async () => {
+  const count = g => buildGame(g, { quick: true }).json.targets.map(t => [t.name, Object.keys(t.blocks).length, t.layerOrder, Object.keys(t.comments).length]);
+  const [stage, hud, game] = count(coinGame()); assert.equal(stage[0], 'Stage'); assert.deepEqual([hud[0], hud[2], hud[3]], ['HUD', 2, 1]); assert.ok(hud[1] < 200); assert.deepEqual([game[0], game[2]], ['Game', 1]); assert.ok(game[1] > 3000);
+  const none = count(blankGame()); assert.deepEqual(none[1], ['Read me', 0, 2, 1], 'also without a HUD'); assert.equal(none[2][0], 'Game');
+  const vm = await loadVM(exportSb3(coinGame(), { quick: true }).data); assert.equal(vm.editingTarget.getName(), 'HUD'); assert.deepEqual(vm.runtime.executableTargets.map(t => t.getName()), ['Stage', 'Game', 'HUD'], 'what runs first is the same as before');
 });
 /** What the clones of the HUD sprite show: [costume, x, y, size]. Without a renderer the size only exists in the list. */
 const shown = vm => vm.runtime.targets.filter(t => t.getName() === 'HUD' && !t.isOriginal && t.visible).map(t => [t.getCurrentCostume().name, Math.round(t.x), Math.round(t.y), Math.round(Object.values(vm.runtime.getTargetForStage().variables).find(v => v.name === 'hudPS').value[Object.values(t.variables).find(v => v.name === 'id').value - 1])]);
@@ -71,6 +78,6 @@ test('a big imported model is not cut into hundreds of blocks, whatever its scal
   for (let z = 0; z < 24; z++) for (let x = 0; x < 24; x++) { const a = z * 25 + x; faces.push({ v: [a, a + 25, a + 26] }, { v: [a, a + 26, a + 1] }); }
   for (const s of [1, 10, 100]) {
     const g = blankGame(); g.assets.meshes = { hills: { verts, faces } }; g.objects = [cube('Hills', [0, 0, 0], [s, s, s], { mesh: 'hills' })]; g.settings.render = { maxFace: 0 };
-    const p = buildGame(g, { quick: true }), n = Object.values(p.json.targets[1].lists).find(l => l[0] === 'oR')[1].length; assert.ok(n > 1 && n < 200, `scale ${s}: ${n} entries`);
+    const p = buildGame(g, { quick: true }), n = Object.values(p.json.targets.at(-1).lists).find(l => l[0] === 'oR')[1].length; assert.ok(n > 1 && n < 200, `scale ${s}: ${n} entries`);
   }
 });

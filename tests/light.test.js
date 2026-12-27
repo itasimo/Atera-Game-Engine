@@ -24,7 +24,7 @@ test('light: a spotlight only lights its cone', () => {
   const t = top(room(...box, cube('Spot', [0, 3.5, 0], [1, 1, 1], { mesh: 'empty', rx: -90, light: { type: 'spot', color: '#ffffff', intensity: 2, range: 8, angle: 40 } })));
   assert.ok(Math.max(...t.filter(f => Math.hypot(...f.c) < 1.5).map(lum)) > 120); assert.ok(Math.max(...t.filter(f => Math.hypot(...f.c) > 4).map(lum)) < 60);
 });
-const read = (vm, n) => Object.values(vm.runtime.targets.find(t => !t.isStage).variables).find(v => v.name === n).value;
+const read = (vm, n) => Object.values(vm.runtime.targets.findLast(t => !t.isStage && t.isOriginal).variables).find(v => v.name === n).value;
 test('light: a movable object gets darker inside', async () => {
   const shade = async y => { const g = room(...box, cube('Ball', [0, y, 0], [1, 1, 1], { mobility: 'movable' })); g.settings.camera = { x: 0, y, z: -3, yaw: 0, pitch: 0, fov: 75, far: 60 }; const vm = await loadVM(exportSb3(g).data); vm.greenFlag(); for (let i = 0; i < 4; i++) vm.runtime._step(); return +read(vm, 'oPO')[6]; };
   assert.ok(await shade(2) < await shade(12) - 4);
@@ -38,7 +38,7 @@ test('LOD: simplified meshes keep their size, far objects draw fewer faces', asy
 test('the house example compiles and runs', async () => { const { data, stats } = exportSb3(houseGame()); console.log(stats, data.length); const vm = await loadVM(data); vm.greenFlag(); for (let i = 0; i < 5; i++) vm.runtime._step(); assert.ok(+read(vm, 'drawn') > 30); assert.equal(vm.runtime.threads.length, 1); });
 
 // ---- lamps that move
-const list = (vm, n) => Object.values(vm.runtime.targets.find(t => !t.isStage).variables).find(v => v.name === n).value.map(Number);
+const list = (vm, n) => Object.values(vm.runtime.targets.findLast(t => !t.isStage && t.isOriginal).variables).find(v => v.name === n).value.map(Number);
 const lampRoom = (script, light = {}, extra = {}, more = box) => { const g = room(...more, cube('Lamp', [-3, 2, 0], [1, 1, 1], { mesh: 'empty', mobility: 'movable', scripts: script ? [{ asset: 'L.as', props: {} }] : [], light: { type: 'point', color: '#ffffff', intensity: 1, range: 6, ...light }, ...extra })); g.assets.scripts['L.as'] = script; g.settings.camera = { x: 0, y: 2, z: -4, yaw: 0, pitch: -20, fov: 75, far: 60 }; return g; };
 /** Light on the floor, as { x, z, rgb } of every lit piece that looks up. */
 const floorLight = vm => { const [d, x, y, z, ny] = ['dyn', 'fcx', 'fcy', 'fcz', 'fny'].map(n => list(vm, n)); return x.map((_, i) => ({ x: x[i], z: z[i], rgb: [d[i] >> 16, d[i] >> 8 & 255, d[i] & 255], ok: ny[i] > 0.9 && Math.abs(y[i]) < 0.1 })).filter(f => f.ok); };

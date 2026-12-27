@@ -10,9 +10,9 @@ const cam = { x: 0, y: 6, z: -12, yaw: 0, pitch: -20, fov: 75, far: 60 };
 const start = async (objects, scripts = {}, render = {}) => {
   const g = blankGame(); g.settings.bake = { shadows: false }; g.settings.fog = { enabled: false }; g.settings.render = { adapt: false, ...render }; g.settings.camera = cam; g.assets.scripts = scripts; g.objects = [o('Floor', [0, -0.5, 0], [60, 1, 60], { ...solid, layer: 0 }), ...objects];
   const vm = await loadVM(exportSb3(g).data), P = vm.runtime._primitives, clear = P.pen_clear; P.pen_clear = function (...a) { vm.runtime.requestRedraw(); return clear.apply(this, a); }; vm.greenFlag();
-  const V = {}; for (const v of Object.values(vm.runtime.targets.find(t => !t.isStage).variables)) V[v.name] = v; const L = n => V[n].value;
+  const V = {}; for (const v of Object.values(vm.runtime.targets.findLast(t => !t.isStage && t.isOriginal).variables)) V[v.name] = v; const L = n => V[n].value;
   /** Where the shadows are on screen, how wide, how faded, how round (1 to 12). */
-  return n => { for (let i = 0; i < n; i++) vm.runtime._step(); return L('queue').slice(0, +L('nq')).filter(f => +L('fd')[f - 1] === -2).map(f => { const v = L('fa')[f - 1] - 1; return { x: +L('sx')[v], y: +L('sy')[v], size: +L('fc')[f - 1], faded: +L('shade')[f - 1], round: vm.runtime.targets.find(t => !t.isStage).getCostumes()[L('fb')[f - 1] - 1].name }; }); };
+  return n => { for (let i = 0; i < n; i++) vm.runtime._step(); return L('queue').slice(0, +L('nq')).filter(f => +L('fd')[f - 1] === -2).map(f => { const v = L('fa')[f - 1] - 1; return { x: +L('sx')[v], y: +L('sy')[v], size: +L('fc')[f - 1], faded: +L('shade')[f - 1], round: vm.runtime.targets.findLast(t => !t.isStage && t.isOriginal).getCostumes()[L('fb')[f - 1] - 1].name }; }); };
 };
 const D = Math.PI / 180, project = ([x, y, z]) => { const F = 240 / Math.tan(cam.fov / 2 * D), c = Math.cos(cam.pitch * D), s = Math.sin(cam.pitch * D), p = [x - cam.x, y - cam.y, z - cam.z], zc = s * p[1] + c * p[2]; return [F * p[0] / zc, F * (c * p[1] - s * p[2]) / zc]; };
 const at = (list, p) => { const [x, y] = project(p); return list.find(s => Math.hypot(s.x - x, s.y - y) < 0.2); };
@@ -29,5 +29,5 @@ test('round shadows: follow what moves, and a platform that moves below', async 
 test('round shadows: who has one', async () => {
   const list = [man('A', [0, 0.5, 0]), man('Off', [2, 0.5, 0], { castShadow: false }), man('Glow', [-2, 0.5, 0], { glow: true }), man('Gone', [-4, 0.5, 0], { visible: false }), o('Still', [4, 0.5, 0], [1, 1, 1])];
   assert.equal((await start(list))(3).length, 1); assert.equal((await start(list, {}, { round: false }))(3).length, 0); assert.equal((await start(list, {}, { stamps: false }))(3).length, 1, 'also without pictures of objects');
-  const names = g => buildGame(g, { quick: true }).json.targets[1].costumes.filter(c => c.name.startsWith('shadow')).length, g = coinGame(); assert.equal(names(g), 12); g.settings.render = { round: false }; assert.equal(names(g), 0);
+  const names = g => buildGame(g, { quick: true }).json.targets.at(-1).costumes.filter(c => c.name.startsWith('shadow')).length, g = coinGame(); assert.equal(names(g), 12); g.settings.render = { round: false }; assert.equal(names(g), 0);
 });

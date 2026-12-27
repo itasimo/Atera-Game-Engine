@@ -56,7 +56,7 @@ on message "win" {
 
 on gui {
   text("COINS {game.score}/{game.total}", -228, 158, 13, #ffffff)
-  watch("FPS", round(fps), 162, 174)
+  watch("FPS", round(fps), 150, 174)
   if won { text("YOU WIN!", -88, 20, 32, #ffe066) }
 }
 `;
@@ -245,7 +245,7 @@ every 1.5 {
 on gui {
   text("SCORE {game.score}", -228, 158, 13, #ffffff)
   text("LIVES {game.lives}", -228, 138, 11, #ffe066)
-  watch("FPS", round(fps), 162, 174)
+  watch("FPS", round(fps), 150, 174)
 }
 `;
 /** Bullets and enemies made by spawn(), a deck with ramps and stairs. */

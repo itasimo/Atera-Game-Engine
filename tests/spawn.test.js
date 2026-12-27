@@ -12,7 +12,7 @@ const scr = (...names) => ({ scripts: names.map(asset => ({ asset, props: {} }))
 const scene = (objects, scripts) => { const g = blankGame(); g.settings.bake = { shadows: false }; g.settings.render = { adapt: false, lod: 0 }; g.objects = objects; g.assets.scripts = scripts; return g; };
 const start = async g => {
   const vm = await loadVM(exportSb3(g).data), P = vm.runtime._primitives, clear = P.pen_clear; P.pen_clear = function (...a) { vm.runtime.requestRedraw(); return clear.apply(this, a); }; vm.greenFlag();
-  const V = {}; for (const v of Object.values(vm.runtime.targets.find(t => !t.isStage).variables)) V[v.name] = v; return { vm, V, step: n => { for (let i = 0; i < n; i++) vm.runtime._step(); }, log: () => V.console.value.map(String) };
+  const V = {}; for (const v of Object.values(vm.runtime.targets.findLast(t => !t.isStage && t.isOriginal).variables)) V[v.name] = v; return { vm, V, step: n => { for (let i = 0; i < n; i++) vm.runtime._step(); }, log: () => V.console.value.map(String) };
 };
 
 test('spawn: position, direction, a fresh start each time, and 0 when all copies are in use', async () => {
@@ -74,7 +74,7 @@ test('steps: low ones are climbed, high ones and jumps are not, and a low ceilin
 test('ramps: never inside, from any side, while walking around at random', async () => {
   const objs = [ramp([0, 1, 0], [3, 2, 4]), ramp([6, 1, 2], [3, 2, 4], { ry: 90 }), ramp([-6, 0.8, -3], [4, 1.6, 4], { ry: 30 }), o('Box', [0, 1, 4], [3, 2, 4], solid), o('Plank', [6, 0.6, -6], [3, 0.4, 6], { rx: 18, ry: 65, ...solid }), o('Turned', [-5, 1, 5], [5, 2, 1], { ry: 40, ...solid })];
   const g = scene([o('Floor', [0, -0.5, 0], [60, 1, 60], solid), ...objs, ...[0, 1, 2, 3].map(i => o('Man' + i, [i * 3 - 9, 4, -9 + i], [0.8, 1.6, 0.8], { mobility: 'movable', scripts: [{ asset: 'm.as', props: { seed: i * 57 } }] }))], { 'm.as': 'prop seed = 0\nvar a = 0\nvar fall = 0\nvar n = 0\non update {\n  n += 1\n  if n % 23 == 1 { a = atan2(-self.x, -self.z) + sin(n * 47 + seed) * 100 }\n  if self.grounded { fall = -0.03 } else { fall -= 0.03 }\n  if self.grounded and n % 61 == 0 { fall = 0.35 }\n  self.slide(sin(a) * 0.23, fall, cos(a) * 0.23)\n  log("{self.x} {self.y} {self.z}")\n}\n' });
-  const p = buildGame(g), L = Object.fromEntries(Object.values(p.json.targets[1].lists).map(l => [l[0], l[1]])); assert.ok(L.sN.filter(Boolean).length === 5, String(L.sN));
+  const p = buildGame(g), L = Object.fromEntries(Object.values(p.json.targets.at(-1).lists).map(l => [l[0], l[1]])); assert.ok(L.sN.filter(Boolean).length === 5, String(L.sN));
   const r = await start(g); let deep = 0, up = 0; r.step(400); const log = r.log().map(l => l.split(' ').map(Number)); assert.ok(log.length >= 1500);
   for (const [x, y, z] of log) {
     if (y > 1.3) up++; assert.ok(y > 0.79 && Math.abs(x) < 29 && Math.abs(z) < 29, `${x} ${y} ${z}`);

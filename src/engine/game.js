@@ -159,7 +159,7 @@ function makeApi(scene, baker, S) {
         } },
         watch: { type: null, fn(cx, args, n) {
           const name = str(cx, args[0], 'The name'), [x, y] = [numOf(args[2]), numOf(args[3])];
-          if (args.length !== 2 && (args.length !== 4 || isNaN(x) || isNaN(y))) cx.fail('watch() needs a name, a value and, if you want, a position written as plain numbers: watch("FPS", round(fps), 160, 170)', n);
+          if (args.length !== 2 && (args.length !== 4 || isNaN(x) || isNaN(y))) cx.fail('watch() needs a name, a value and, if you want, a position written as plain numbers: watch("FPS", round(fps), 150, 170)', n);
           const v = hud.watch(name, ...(args.length === 4 ? [x, y] : [])); cx.variable(v); cx.emit(B.set(v, cx.expr(args[1]))); return '';
         } },
         'camera.lookAt': rt('cameraLookAt', null, { label: 'camera.lookAt' }),
@@ -309,9 +309,10 @@ function compileOnce(scene, promoted, hide, { pools, mortal }) {
     B.change('time', B.V('dt')),
     B.set('fps', B.add(B.mul(B.V('fps'), 0.9), B.div(0.1, B.add(B.V('dt'), 0.0001)))),
     ...keyNow, ...ticks, ...bornNow, ...render, ...guis, ...hudEnd,
-    // how long this frame took, in ms: when it gets close to the 33 that Scratch allows, use simpler versions of the objects sooner
+    // how long this frame took, in ms: when it gets close to the 33 that Scratch allows, use simpler versions of the objects sooner.
+    // Back slowly, and as soon as there is room: one slow moment at the start must not leave the game with less detail
     ...(baker.consts.ADAPT ? [B.set('load', B.add(B.mul(B.V('load'), 0.9), B.mul(B.sub(days, B.V('clock')), 8640000))),
-      B.ifElse(B.gt(B.V('load'), 26), [B.ifElse(B.lt(B.V('detail'), 1.6), [B.change('detail', 0.04)])], [B.ifElse(B.and(B.lt(B.V('load'), 18), B.gt(B.V('detail'), 1)), [B.change('detail', -0.01)])])] : [])
+      B.ifElse(B.gt(B.V('load'), 27), [B.ifElse(B.lt(B.V('detail'), 1.6), [B.change('detail', 0.04)])], [B.ifElse(B.and(B.lt(B.V('load'), 23), B.gt(B.V('detail'), 1)), [B.change('detail', -0.004)])])] : [])
   ];
   const main = [
     B.stack('looks_show'),
@@ -351,7 +352,7 @@ export function buildGame(scene, { quick = false } = {}) {
   const blank = svgAsset('blank', '<svg version="1.1" width="0" height="0" viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"></svg>');
   const sounds = Object.entries(scene.assets?.sounds || {}).map(([name, s]) => ({ name, data: Uint8Array.from(atob(s.data), c => c.charCodeAt(0)), format: s.format, rate: s.rate, samples: s.samples }));
   const p = buildProject({ vars: cx.vars, lists: cx.lists, procs: cx.procs, scripts: [{ op: 'event_whenflagclicked', body: main }], ...r.S.hud.program() }, { costumes: [blank, ...baker.costumes], sounds, backdrop },
-    { spriteName: 'Game', comment: `${scene.name || 'Game'}\n\nMade with Atera Game Engine.\nThe blocks on the right are generated: edit the game in Atera and export it again.` });
+    { spriteName: 'Game', comment: `${scene.name || 'Game'}\n\nMade with Atera Game Engine.\nThe blocks are generated: edit the game in Atera and export it again.\n\nThe engine is in the sprite "Game". It has thousands of blocks: when you select it, Scratch stops answering for up to a minute.` });
   p.stats = { blocks: p.blockCount, faces: baker.nearFaces, lodFaces: baker.consts.NF - baker.nearFaces, vertices: baker.consts.NV, objects: real, copies: scene.objects.length - real, materials: baker.mats.size, promoted: [...promoted].map(i => scene.objects[i - 1].name), hidden: baker.pvs ? 1 - baker.pvs.drawn : 0 };
   p.pvs = baker.pvs; p.records = baker.records;
   p.baked = baker.view;

@@ -12,7 +12,7 @@ async function wrong(scene, eyes) {
   scene.settings.render = { ...scene.settings.render, stamps: false };
   scene.objects.push({ ...structuredClone(scene.objects[0]), id: 'cam', name: 'Cam', tag: '', mesh: 'empty', light: undefined, solid: false, mobility: 'movable', scripts: [{ asset: 'Cam.as', props: {} }] });
   scene.assets.scripts['Cam.as'] = `var k = 0\non update {\n  k += 1\n  if k > ${eyes.length} { k = 1 }\n${eyes.map(([x, y, z, yaw], i) => `  if k == ${i + 1} { camera.pos = (${x}, ${y}, ${z}) camera.yaw = ${yaw} }`).join('\n').replace(/\) camera/g, ')\n camera')}\n  camera.pitch = 0\n}\n`;
-  const vm = await loadVM(exportSb3(scene).data); vm.greenFlag(); const V = {}; for (const v of Object.values(vm.runtime.targets.find(t => !t.isStage).variables)) V[v.name] = v;
+  const vm = await loadVM(exportSb3(scene).data); vm.greenFlag(); const V = {}; for (const v of Object.values(vm.runtime.targets.findLast(t => !t.isStage && t.isOriginal).variables)) V[v.name] = v;
   const seen = new Map();
   for (let i = 0; i < eyes.length * 6 && seen.size < eyes.length; i++) {
     vm.runtime._step(); const L = n => V[n].value, key = [L('camX'), L('camZ')].join(); if (seen.has(key)) continue;

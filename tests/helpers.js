@@ -30,7 +30,7 @@ export async function runScript(src) {
   const vm = await loadVM(packSb3(p));
   vm.greenFlag();
   for (let i = 0; i < 40 && vm.runtime.threads.length; i++) vm.runtime._step();
-  const stage = vm.runtime.targets.find(t => !t.isStage);
+  const stage = vm.runtime.targets.findLast(t => !t.isStage && t.isOriginal);
   return Object.values(stage.variables).find(v => v.name === 'out').value;
 }
 /** Same snippet, evaluated by the host JavaScript engine. */

@@ -55,7 +55,7 @@ export class Player {
     });
     for (const [id, w] of this.watches) if (!seen.has(id)) { w.el.remove(); this.watches.delete(id); }
   }
-  get target() { return this.vm.runtime.targets.find(t => !t.isStage); }
+  get target() { return this.vm.runtime.targets.findLast(t => !t.isStage && t.isOriginal); }
   read(name) { const t = this.target; if (!t) return; return Object.values(t.variables).find(v => v.name === name)?.value; }
   stop() {
     for (const [t, n, f] of this.on || []) t.removeEventListener(n, f);

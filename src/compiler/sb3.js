@@ -47,7 +47,7 @@ export function buildProject(program, assets, meta = {}) {
   for (const s of program.scripts) w.hat(s.op, s.fields || {}, s.body);
   for (const p of program.procs) w.define(p.proc, p.body);
 
-  const others = (program.sprites || []).map((s, k) => {
+  const others = (program.sprites?.length ? program.sprites : [{ name: 'Read me', vars: new Map(), scripts: [], procs: [], costumes: [{ ...assets.costumes[0], name: 'empty' }] }]).map((s, k) => {
     const own = new Map(), sw = new BlockWriter(n => s.vars.has(n) ? idOf(own, `s${k}v`)(n) : vid(n), lid, { prefix: `s${k}b`, label });
     for (const x of s.scripts) sw.hat(x.op, x.fields || {}, x.body);
     for (const p of s.procs) sw.define(p.proc, p.body);
@@ -70,8 +70,10 @@ export function buildProject(program, assets, meta = {}) {
   const json = {
     targets: [
       target({ isStage: true, name: 'Stage', variables: stageVars, lists: stageLists, broadcasts: Object.fromEntries((program.messages || []).map(m => ['m ' + m, m])), layerOrder: 0, tempo: 60, videoTransparency: 50, videoState: 'off', textToSpeechLanguage: null, costumes: [costume(assets.backdrop)] }),
-      target({ isStage: false, name: meta.spriteName || 'Atera', layerOrder: 1, visible: true, x: 0, y: 0, size: 100, direction: 90, draggable: false, rotationStyle: 'all around', variables, lists, blocks: w.blocks, comments: comment, costumes: assets.costumes.map(costume), sounds: (assets.sounds || []).map(sound) }),
-      ...others.map((s, k) => target({ isStage: false, name: s.name, layerOrder: 2 + k, visible: false, x: 0, y: 0, size: 100, direction: 90, draggable: false, rotationStyle: 'all around', variables: s.variables, blocks: s.blocks, costumes: s.costumes.map(costume) }))
+      // the editor of Scratch opens the first sprite and draws all its blocks, which takes many seconds for a whole engine:
+      // the small ones first. What runs and is drawn first depends on layerOrder, not on this
+      ...others.map((s, k) => target({ isStage: false, name: s.name, layerOrder: 2 + k, visible: false, x: 0, y: 0, size: 100, direction: 90, draggable: false, rotationStyle: 'all around', variables: s.variables, blocks: s.blocks, comments: k ? {} : comment, costumes: s.costumes.map(costume) })),
+      target({ isStage: false, name: meta.spriteName || 'Atera', layerOrder: 1, visible: true, x: 0, y: 0, size: 100, direction: 90, draggable: false, rotationStyle: 'all around', variables, lists, blocks: w.blocks, costumes: assets.costumes.map(costume), sounds: (assets.sounds || []).map(sound) })
     ],
     monitors: (program.watches || []).map(m => ({ id: vid(m.name), mode: 'default', opcode: 'data_variable', params: { VARIABLE: label(m.name) }, spriteName: null, value: 0, width: 0, height: 0, x: m.x + 240, y: 180 - m.y, visible: true, sliderMin: 0, sliderMax: 100, isDiscrete: true })),
     extensions: ['pen'],

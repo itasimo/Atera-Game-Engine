@@ -4,7 +4,7 @@ import { exportSb3, buildGame } from '../src/engine/game.js';
 import { coinGame, blankGame } from '../src/engine/templates.js';
 import { loadVM } from './helpers.js';
 
-const read = (vm, name) => Object.values(vm.runtime.targets.find(t => !t.isStage).variables).find(v => v.name === name)?.value;
+const read = (vm, name) => Object.values(vm.runtime.targets.findLast(t => !t.isStage && t.isOriginal).variables).find(v => v.name === name)?.value;
 const step = (vm, n) => { for (let i = 0; i < n; i++) vm.runtime._step(); };
 
 test('the template game compiles, loads and draws faces', async () => {

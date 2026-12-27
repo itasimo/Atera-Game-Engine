@@ -27,7 +27,7 @@ const check = (scene, area) => {
   return { missed, total, hidden: g.stats.hidden };
 };
 test('visibility: nothing in view is skipped in the house', () => { const r = check(houseGame(), [[-14, 14], [0.8, 2.6], [-14, 14]]); console.log(r); assert.ok(r.total > 5000); assert.ok(r.missed / r.total < 0.0005); assert.ok(r.hidden > 0.1); });
-const read = (vm, n) => Object.values(vm.runtime.targets.find(t => !t.isStage).variables).find(v => v.name === n).value;
+const read = (vm, n) => Object.values(vm.runtime.targets.findLast(t => !t.isStage && t.isOriginal).variables).find(v => v.name === n).value;
 /** A building of n × n rooms joined by doors, each with some furniture. */
 export function rooms(n = 4) {
   const g = houseGame(), S = 6, player = g.objects[0], ground = g.objects.find(o => o.name === 'Ground'), like = g.objects.find(o => o.name === 'Table'), out = [player, ground];

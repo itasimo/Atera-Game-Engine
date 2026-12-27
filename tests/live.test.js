@@ -6,7 +6,7 @@ import { TILTS, VIEWS } from '../src/engine/impostor.js';
 import { loadVM } from './helpers.js';
 
 const cube = (name, pos, size, extra = {}) => ({ id: name, name, tag: '', mesh: 'cube', x: pos[0], y: pos[1], z: pos[2], rx: 0, ry: 0, rz: 0, sx: size[0], sy: size[1], sz: size[2], color: '#c08040', mobility: 'static', visible: true, layer: 1, scripts: [], ...extra });
-const vars = vm => Object.fromEntries(Object.values(vm.runtime.targets.find(t => !t.isStage).variables).map(v => [v.name, v.value]));
+const vars = vm => Object.fromEntries(Object.values(vm.runtime.targets.findLast(t => !t.isStage && t.isOriginal).variables).map(v => [v.name, v.value]));
 const run = async g => { const vm = await loadVM(exportSb3(g).data); vm.greenFlag(); for (let i = 0; i < 4; i++) vm.runtime._step(); return vm; };
 
 test('bake off: the object is lit in real time and casts no baked shadow', () => {

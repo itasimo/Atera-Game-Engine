@@ -23,7 +23,7 @@ test('packs: nothing in view is dropped, near or far, whole or in rows', async (
   const g = wood(120, 140), eyes = Array.from({ length: 40 }, (_, i) => [Math.sin(i * 2.4) * i * 1.8, 1.5 + i % 5 * 2, Math.cos(i * 2.4) * i * 1.8, i * 47 % 360, i % 7 * 5 - 25].map(v => +v.toFixed(2)));
   g.objects[0].scripts = [{ asset: 'Cam.as', props: {} }]; g.assets.scripts['Cam.as'] = `var k = 0\non update {\n  k += 1\n${eyes.map((e, i) => `  if k == ${i + 1} {\n    camera.pos = (${e[0]}, ${e[1]}, ${e[2]})\n    camera.yaw = ${e[3]}\n    camera.pitch = ${e[4]}\n  }`).join('\n')}\n}\n`;
   const vm = await loadVM(exportSb3(g, { quick: true }).data), P = vm.runtime._primitives, clear = P.pen_clear; P.pen_clear = function (...a) { vm.runtime.requestRedraw(); return clear.apply(this, a); }; vm.greenFlag();
-  const V = {}; for (const v of Object.values(vm.runtime.targets.find(t => !t.isStage).variables)) V[v.name] = v; const L = n => V[n].value; let stamps = 0, whole = 0, checked = 0;
+  const V = {}; for (const v of Object.values(vm.runtime.targets.findLast(t => !t.isStage && t.isOriginal).variables)) V[v.name] = v; const L = n => V[n].value; let stamps = 0, whole = 0, checked = 0;
   for (let f = 0; f < eyes.length; f++) {
     vm.runtime._step(); const [x, y, z, yaw, pitch] = ['camX', 'camY', 'camZ', 'camYaw', 'camPitch'].map(n => +L(n)), D = Math.PI / 180, F = +L('F'), todo = L('todo').slice(0, +L('nt')).map(Number), ids = new Set(todo.filter(t => t > 0)), pics = todo.filter(t => t < -9).map(t => { const v = +L('fa')[-9 - t - 1] - 1; return [+L('sx')[v], +L('sy')[v], +L('cz')[v]]; });
     stamps += pics.length; whole += ids.size;
@@ -37,6 +37,6 @@ test('packs: nothing in view is dropped, near or far, whole or in rows', async (
 });
 test('packs: hidden static objects stay hidden, alone or in a pack', async () => {
   const g = wood(40, 100); g.settings.camera.z = -60; for (const q of g.objects) if (/ [0-9]$/.test(q.name)) q.visible = false; g.objects.find(q => q.name === 'Leaves 12').visible = false;
-  const seen = async scene => { const vm = await loadVM(exportSb3(scene, { quick: true }).data); vm.greenFlag(); for (let i = 0; i < 3; i++) vm.runtime._step(); const V = {}; for (const v of Object.values(vm.runtime.targets.find(t => !t.isStage).variables)) V[v.name] = v.value; return { nt: +V.nt, at: V.queue.slice(0, +V.nq).filter(f => +V.fd[f - 1] === -1).map(f => [V.sx[V.fa[f - 1] - 1], V.sy[V.fa[f - 1] - 1]].map(v => Math.round(+v)).join()).sort() }; };
+  const seen = async scene => { const vm = await loadVM(exportSb3(scene, { quick: true }).data); vm.greenFlag(); for (let i = 0; i < 3; i++) vm.runtime._step(); const V = {}; for (const v of Object.values(vm.runtime.targets.findLast(t => !t.isStage && t.isOriginal).variables)) V[v.name] = v.value; return { nt: +V.nt, at: V.queue.slice(0, +V.nq).filter(f => +V.fd[f - 1] === -1).map(f => [V.sx[V.fa[f - 1] - 1], V.sy[V.fa[f - 1] - 1]].map(v => Math.round(+v)).join()).sort() }; };
   const hidden = await seen(g), gone = structuredClone(g); gone.objects = gone.objects.filter(q => q.visible); const r = await seen(gone); assert.ok(r.at.length > 8, `${r.at.length} pictures`); assert.deepEqual(hidden.at, r.at);
 });
