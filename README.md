@@ -87,21 +87,28 @@ Two things made most of the difference. How much of the screen a pixel of the te
 They are not free. Put them on what is near the player, and leave small or far objects in a single color.
 
 ### How fast is it in *any* game?
-The time of one example says little: that example can be tuned until it looks good. So `bench/variety.mjs` makes random games (fields, rooms, cities, platforms, hills, corridors, clutter, open maps, with built-in and invented textures, 60 to 1000 faces) and puts the camera in 3 random places of each one. These are games that were never looked at while working on the engine, seeds 201 to 212, 36 places for each type of project:
+The time of one example says little: that example can be tuned until it looks good. So `bench/variety.mjs` makes random games (fields, rooms, cities, platforms, hills, corridors, clutter, open maps, with built-in and invented textures, about 60 to 1000 faces). In two random places of each one the camera looks all around in 3 seconds, and every frame counts. These are 8 games for each type of project that were never looked at while working on the engine (seeds 401 to 408, 1440 frames per row):
 
-| ms per frame | Median | 90% are under | Worst | Over 33 ms |
+| ms per frame, with textures | Median | 90% are under | Worst | Over 33 ms |
 |---|---|---|---|---|
-| Polygon 3D, single colors, *Keep 30 FPS* off | 7 | 12 | 20 | 0% |
-| Polygon 3D, textures, *Keep 30 FPS* off | 22 | 31 | 48 | 6% |
-| Polygon 3D, textures, *Keep 30 FPS* on | 22 | 28 | 29 | 0% |
-| Sector 3D, textures, *Keep 30 FPS* off | 23 | 45 | 51 | 39% |
-| Sector 3D, textures, *Keep 30 FPS* on | 22 | 31 | 36 | 8% |
+| Polygon 3D, *Keep 30 FPS* off | 21 | 50 | 67 | 33% |
+| Polygon 3D, *Keep 30 FPS* on | 19 | 27 | 38 | 0.6% |
+| Sector 3D, *Keep 30 FPS* off | 25 | 44 | 68 | 29% |
+| Sector 3D, *Keep 30 FPS* on | 21 | 28 | 43 | 2.7% |
 
-- The times are estimates: the blocks and pen movements of the real Scratch VM are counted and multiplied by their price on one PC. In the browser the same games were within about 20% of them. A slower computer takes longer.
-- *Keep 30 FPS* works by drawing less: textures lose lines and then disappear, far things get simpler, and in Sector 3D columns and rows get wider.
-- There are limits. Among the games used during development, one with 650 faces of textured hills and one with more than 1000 faces in a small space took 31 to 37 ms even with everything reduced. In Sector 3D the slow maps are those where many small rooms, pillars and platforms are in sight together.
+- The times are estimates: the blocks and pen movements of the real Scratch VM are counted and multiplied by their price on one PC. In the browser the same games were within about 20% of them. A slower computer takes longer. With *Keep 30 FPS* on, the game sees a clock with the hiccups of a real browser.
+- There are limits. Some places take more than 33 ms even with everything reduced: hundreds of faces close to the camera, or in Sector 3D many small rooms, pillars and platforms in sight together.
 
-`node bench/variety.mjs 201 212 [adapt] [sector]` does it again, or with other games if you change the numbers.
+**How *Keep 30 FPS* works.** It draws less: textures lose lines and then disappear, far things get simpler, and in Sector 3D columns and rows get wider. What looks smallest on the screen goes first.
+- It looks at the last two frames and goes at once to about the right level. The faster of the two decides, so one hiccup of the browser changes nothing. Details come back a little at a time, so it is not seen as a jump.
+- When it is known what is in view, and nothing is painted yet, it looks at the clock. If finding it took longer than in the last frame there is more to paint too, and this same frame gets simpler.
+- While the camera turns fast it keeps 10% of the time aside.
+
+Before this it averaged about ten frames and was late: in another 8 games of each type, with the camera turning, 15% of the frames in Polygon 3D and 17% in Sector 3D were over 33 ms. With this they became 1% and 4%.
+
+Tried and not used: closing the openings that are only a pixel or two wide (the wall that closes them costs as much as the room behind), and simpler shapes for the blocks of big terrains (they have 5 to 20 faces each, and their border cannot move or there would be holes).
+
+`node bench/variety.mjs 401 408 adapt turn [sector]` does it again, or with other games if you change the numbers. Without `turn` it measures three still places.
 
 ## Sector 3D
 ![An endless corridor made with a portal](docs/sector-corridor.png) ![Open sky, a pond and a rock](docs/sector-garden.png)
@@ -111,7 +118,7 @@ You draw rooms on a map seen from above. Each one has the height of its floor an
 **It is not a raycaster that sends a ray for each column.** At export the map is cut into convex cells (a BSP tree). In the game:
 1. The cells are visited from near to far. Each one knows between which columns, and which heights, of the screen it can be seen, and passes them on through its openings. When no cell is waiting, the visit ends: what is behind a wall costs nothing.
 2. For each wall in sight only the two ends are projected. Depth and texture position of all the columns in between are found with sums.
-3. Cells are painted from far to near: floors and ceilings in rows, walls in textured columns, then the things in them.
+3. Cells are painted from far to near: floors and ceilings in rows, walls in textured columns, then the things in them. A floor or ceiling seen almost from the side, lower than a row and a half, is a single line.
 
 **Textures** are 32 x 32 pixels. Each column is stored as a list of strokes, one for each change of color, and rows of a single color are drawn along the whole wall. Far walls use versions of 16 and 8 pixels. You can import your own pictures: they are reduced to 12 colors. In **animated** ones each frame is a texture of its own, and the wall picks one by the time: a room full of them took 21 ms, the same room with still bricks 22. Things can be animated too, like the torch.
 

@@ -30,6 +30,15 @@ test('keep 30 FPS: a slow computer gets simpler objects, a fast one gets them ba
     assert.ok(run(45, 60) > 1.5); assert.ok(run(21, 230) <= 1, 'also with frames of 21 ms, which are fast enough'); assert.ok(run(25, 100) <= 1, 'near the limit nothing changes');
   } finally { globalThis.Date = Real; }
 });
+test('keep 30 FPS: one hiccup changes nothing, a slow scene is simpler from the third frame', async () => {
+  const vm = await loadVM(exportSb3(coinGame()).data), Real = Date; let t = Real.now(), slow = 5;
+  try {
+    globalThis.Date = class extends Real { constructor(...a) { super(...(a.length ? a : [t])); } static now() { return t; } };
+    patch(vm, 'pen_clear', () => { t += slow; vm.runtime.requestRedraw(); }); vm.greenFlag();
+    const run = (ms, n) => { slow = ms; for (let i = 0; i < n; i++) { t += 1; vm.runtime._step(); } return +vars(vm).detail.value; };
+    assert.equal(run(5, 20), 1); assert.equal(run(200, 1), 1, 'one slow frame'); assert.equal(run(5, 5), 1); assert.ok(run(45, 3) > 1.5, 'three slow frames');
+  } finally { globalThis.Date = Real; }
+});
 test('export: the editor of Scratch opens a small sprite, not the engine', async () => {
   const count = g => buildGame(g, { quick: true }).json.targets.map(t => [t.name, Object.keys(t.blocks).length, t.layerOrder, Object.keys(t.comments).length]);
   const [stage, hud, game] = count(coinGame()); assert.equal(stage[0], 'Stage'); assert.deepEqual([hud[0], hud[2], hud[3]], ['HUD', 2, 1]); assert.ok(hud[1] < 200); assert.deepEqual([game[0], game[2]], ['Game', 1]); assert.ok(game[1] > 3000);

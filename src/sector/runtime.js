@@ -138,8 +138,10 @@ function visit(c) {
           let top = $at(sC, s), low = $at(sF, s);
           if (to > 0) {
             const q = $at(cS, to);
-            if ($at(sC, q) < top) top = $at(sC, q);
-            if ($at(sF, q) > low) low = $at(sF, q);
+            if (q != s) {
+              if ($at(sC, q) < top) top = $at(sC, q);
+              if ($at(sF, q) > low) low = $at(sF, q);
+            }
           } else if ($at(pOpen, p) && $at(pTo, p) > 0) {
             const q = $at(pSec, $at(pTo, p)), h = low + $at(sC, q) - $at(sF, q);
             if (h < top) top = h;
@@ -202,6 +204,20 @@ function plane(v, side, h, color, light, sky) {
   const H = side * hor, lo = $at(vLo, v), hi = $at(vHi, v), first = $at(vFrom, v), n = $at(vFrom, v + 1) - first, s = $at(cS, $at(vCell, v));
   const top = H - h * $at(vSmall, v);
   let g = first;
+  // seen almost from the side, or far: a strip lower than a row and a bit is one line, whatever its borders are
+  let y1_ = top, y0_ = H - h * F / $at(vNear, v);
+  if (side > 0) { if (y1_ > $at(vT, v)) y1_ = $at(vT, v); if (y0_ < $at(vB, v)) y0_ = $at(vB, v); }
+  else { if (y1_ > -$at(vB, v)) y1_ = -$at(vB, v); if (y0_ < -$at(vT, v)) y0_ = -$at(vT, v); }
+  const thin = y1_ - y0_;
+  if (thin < RH * 1.5) {
+    if (thin > 0) {
+      const y = (y0_ + y1_) / 2;
+      let a = lo + thin / 2, b = hi - thin / 2;
+      if (b < a) { a = (lo + hi) / 2; b = a; }
+      if (sky) skyColor(-y); else shadeAt(color, light, H - y, DIMF * h);
+      $size(thin + 1); $goto(a, side * y); $down(); $goto(b, side * y); $up();
+    }
+  } else {
   let r0 = Math.floor((180 - top) / RH) + 1, r1 = Math.ceil((180 - H + h * F / $at(vNear, v)) / RH);
   // only the rows inside the window through which this cell is seen
   let a0 = Math.floor((180 - $at(vT, v)) / RH), a1 = Math.ceil((180 - $at(vB, v)) / RH) + 1;
@@ -288,6 +304,7 @@ function plane(v, side, h, color, light, sky) {
         $goto(x0 + nx, side * (y0 + ny)); $down(); $goto(x1 + nx, side * (y1 + ny)); $up();
       });
     }
+  }
   }
 }
 function skyColor(y) {
@@ -535,10 +552,17 @@ function render() {
   F = 240 / $tan(camFov / 2); DIMF = DIM * F;
   // looking up and down moves the picture instead of turning it, so walls stay vertical
   hor = -F * $tan(camPitch);
-  W = Math.round(COLW * detail); wc = W * 0.35;
-  RH = Math.round(ROWH * detail); HALF = RH / 2; ROWS = Math.ceil(360 / RH);
   for (let i = 1; i <= NBUT; i++) { const o = $at(butO, i); $put(oPressed, o, $at(oPress, o)); $put(oPress, o, 0); }
   look();
+  // everything in view is known and nothing is painted yet. If finding it took longer than in the last frame there is more to paint too:
+  // what this frame will take is known now, so it is this frame that gets simpler, not the next one
+  if (ADAPT) {
+    const e = $ms(), all = load + Math.min(e - found, 6) * 2 * hurry; // from the faster of the last two frames, and not too much: this can be a hiccup
+    if (load > 0 && all > 30 && e > found + 1) { detail *= all / 26; if (detail > 3) detail = 3; }
+    found = e;
+  }
+  W = Math.round(COLW * detail); wc = W * 0.35;
+  RH = Math.round(ROWH * detail); HALF = RH / 2; ROWS = Math.ceil(360 / RH);
   nt = 0;
   $clear();
   // under everything, the floor of this room in the dark: a pixel left out between two far borders is not seen

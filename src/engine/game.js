@@ -89,6 +89,7 @@ function makeApi(scene, baker, S) {
     $ghost: { fn: (cx, a) => { cx.emit(B.stack('looks_seteffectto', { VALUE: cx.expr(a[0]) }, { EFFECT: 'GHOST' })); } },
     $stamp: { fn: cx => { cx.emit(pen('stamp')); } },
     $hudChanged: { fn: cx => { cx.emit(B.stack('event_broadcast', { BROADCAST_INPUT: 'hud' })); } },
+    $ms: { fn: () => B.mul(B.sub(B.reporter('sensing_dayssince2000', {}, {}), B.V('clock')), 86400000) }, // since the start of the frame
     $len: { fn: (cx, a) => B.strlen(cx.expr(a[0])) },
     $letter: { type: 'str', fn: (cx, a) => { const [s, i] = cx.many(a); return B.letter(s, i); } },
     $indexOf: { fn: (cx, a) => B.listIndex(cx.listOf(a[0]).list, cx.expr(a[1])) }
@@ -267,7 +268,7 @@ function compileOnce(scene, promoted, hide, { pools, mortal }) {
   const cam = baker.set.camera;
   const camera = { camX: cam.x, camY: cam.y, camZ: cam.z, camYaw: cam.yaw, camPitch: cam.pitch, camFov: cam.fov, camFar: cam.far };
   for (const k in camera) cx.globalVar(k, camera[k]);
-  for (const k of ['dt', 'time', 'fps', 'restart']) cx.globalVar(k, 0); cx.globalVar('detail', 1); cx.globalVar('grain', 1); cx.globalVar('load', 0);
+  for (const k of ['dt', 'time', 'fps', 'restart']) cx.globalVar(k, 0); cx.globalVar('detail', 1); cx.globalVar('grain', 1); cx.globalVar('load', 0); cx.globalVar('took', 0); cx.globalVar('before', 0); cx.globalVar('found', 0); cx.globalVar('hurry', 1); cx.globalVar('yawWas', 0);
   ['sunX', 'sunY', 'sunZ'].forEach((k, i) => cx.globalConst(k, baker.sunHalf[i]));
   const engine = cx.addUnit({ name: 'engine', prefix: '', src: sector ? sectorRuntime : runtime, runtime: true });
 
@@ -319,22 +320,23 @@ function compileOnce(scene, promoted, hide, { pools, mortal }) {
   const shared = [...cx.globals.values()].filter(b => b.name.startsWith('game.') && b.v).map(b => B.set(b.v, b.t === 'str' ? '' : 0));
   const keyNow = [...S.keys].flatMap(k => [B.set('key was ' + k, B.V('key ' + k)), B.set('key ' + k, B.add(B.reporter('sensing_keypressed', { KEY_OPTION: k }, {}), 0))]);
   cx.variable('clock');
-  // the further from the goal, the bigger the step, so that it stops where there is just enough time, in any game
-  const step = (v, by) => B.change(v, B.mul(B.sub(B.V('load'), 26), by));
-  const simpler = [B.ifElse(B.lt(B.V('detail'), baker.consts.NSEC ? 3 : 2.4), [step('detail', 0.003)])], richer = [B.ifElse(B.and(B.lt(B.V('load'), 23), B.gt(B.V('detail'), 1)), [step('detail', 0.002)])];
-  // textures are the first thing to become simpler, down to none at all (8), and the last one to come back
-  const slower = baker.consts.TEX ? [B.ifElse(B.lt(B.V('grain'), 8), [step('grain', B.mul(B.V('grain'), 0.003))], simpler)] : simpler;
-  const faster = baker.consts.TEX ? [B.ifElse(B.gt(B.V('detail'), 1), richer, [B.ifElse(B.and(B.lt(B.V('load'), 25), B.gt(B.V('grain'), 1)), [step('grain', B.mul(B.V('grain'), 0.002))])])] : richer;
+  // load: ms of the faster of the last two frames, so that one hiccup of the browser changes nothing. Late: at once to about what is needed,
+  // in proportion. Early: back a little at a time, faster if there is a lot of room. Textures are the first thing to become simpler, down to none at all (8), and the last to come back
+  const V = B.V, most = baker.consts.NSEC ? 3 : 2.4, tex = baker.consts.TEX, up = (v, max) => [B.set(v, B.mul(V(v), B.div(V('load'), 26))), B.ifElse(B.gt(V(v), max), [B.set(v, max)])], down = (v, by) => [B.set(v, B.mul(V(v), B.sub(1, B.mul(B.sub(26, V('load')), by)))), B.ifElse(B.lt(V(v), 1), [B.set(v, 1)])];
+  const simpler = up('detail', most), richer = down('detail', 0.004);
+  const slower = tex ? [B.ifElse(B.lt(V('grain'), 8), up('grain', 8), simpler)] : simpler, faster = tex ? [B.ifElse(B.gt(V('detail'), 1), richer, down('grain', 0.005))] : richer;
   const frame = [
     B.set('dt', B.mul(B.sub(days, B.V('clock')), 86400)), B.set('clock', days),
     B.ifElse(B.gt(B.V('dt'), 0.1), [B.set('dt', 0.1)]),
     B.change('time', B.V('dt')),
     B.set('fps', B.add(B.mul(B.V('fps'), 0.9), B.div(0.1, B.add(B.V('dt'), 0.0001)))),
     ...keyNow, ...ticks, ...bornNow, ...render, ...guis, ...hudEnd,
-    // how long this frame took, in ms: when it gets close to the 33 that Scratch allows, use simpler versions of the objects sooner.
-    // Back slowly, and as soon as there is room: one slow moment at the start must not leave the game with less detail
-    ...(baker.consts.ADAPT ? [B.set('load', B.add(B.mul(B.V('load'), 0.9), B.mul(B.sub(days, B.V('clock')), 8640000))),
-      B.ifElse(B.gt(B.V('load'), 27), slower, faster)] : [])
+    // how long this frame took, in ms: Scratch allows 33
+    ...(baker.consts.ADAPT ? [B.set('took', B.mul(B.sub(days, B.V('clock')), 86400000)), B.set('load', B.V('took')), B.ifElse(B.lt(B.V('before'), B.V('took')), [B.set('load', B.V('before'))]),
+      
+      // while the camera turns fast the next frame can be very different, and details are seen less: keep some time aside
+      B.set('hurry', 1), B.ifElse(B.gt(B.reporter('operator_mathop', { NUM: B.sub(B.V('camYaw'), B.V('yawWas')) }, { OPERATOR: 'abs' }), 1.5), [B.set('hurry', 1.1), B.set('load', B.mul(B.V('load'), 1.1))]), B.set('yawWas', B.V('camYaw')),
+      B.ifElse(B.gt(B.V('load'), 28), slower, [B.ifElse(B.lt(B.V('load'), 25), faster)]), B.set('before', B.V('took'))] : [])
   ];
   const main = [
     B.stack('looks_show'),

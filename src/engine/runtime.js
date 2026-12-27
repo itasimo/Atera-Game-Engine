@@ -993,6 +993,13 @@ function render() {
     if (batch) direct = 0; else if (direct == 0) { flush(); direct = 1; }
   }
 
+  // everything in view is known and nothing is painted yet. If finding it took longer than in the last frame there is more to paint too:
+  // what this frame will take is known now, so it is this frame that gets simpler, not the next one
+  if (ADAPT && TEX) {
+    const e = $ms(), all = load + Math.min(e - found, 6) * 2 * hurry; // from the faster of the last two frames, and not too much: this can be a hiccup
+    if (load > 0 && all > 30 && e > found + 1) { grain *= all / 26; if (grain > 8) grain = 8; }
+    found = e;
+  }
   $clear();
   if (SKY) {
     // sky gradient that follows the horizon
