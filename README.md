@@ -6,7 +6,7 @@ A desktop 3D game editor that exports to **vanilla Scratch** (not TurboWarp). Bu
 - **Play** runs the exported project in Scratch's own VM and renderer, so what you see is what the exported game does. A meter shows the time per frame against Scratch's 33 ms limit.
 - **[AteraScript](docs/aterascript.md)**: a small text language for games, compiled to Scratch blocks. Objects can be made and removed during the game with `spawn()` and `destroy()`.
 - **Renderer**: pen based; fog, sky, collisions, HUD text, walkable ramps and steps, automatic LODs, rooms and objects behind walls skipped, near things drawn over far ones in the right order. OBJ/MTL import.
-- **Lights**: sun, point lights and spotlights, with shadows and dark interiors, baked into static objects at export. Movable objects get lighter or darker from a baked light grid, and so does any object with *Bake light* turned off. Lights set to *Movable*, or moved by a script, work in real time: they can move, blink, dim and change color, and walls stop them. Their shadows are approximate, worked out per area of the level, and movable objects do not cast any.
+- **Lights**: sun, point lights and spotlights, with shadows and dark interiors, baked into static objects at export. Movable objects have a round shadow below them, and get lighter or darker from a baked light grid, and so does any object with *Bake light* turned off. Lights set to *Movable*, or moved by a script, work in real time: they can move, blink, dim and change color, and walls stop them. Their shadows are approximate, worked out per area of the level, and movable objects cast only the round one below them.
 
 Only *Polygon 3D* projects exist today. *Sector 3D* (Doom-style rooms) is planned.
 
@@ -21,7 +21,7 @@ npm test
 On Windows without Visual Studio, use the GNU toolchain: `RUSTUP_TOOLCHAIN=stable-x86_64-pc-windows-gnu` with a MinGW gcc on PATH.
 
 ## Drawing order
-Scratch has no depth buffer, so what is far must be drawn first. At export Atera builds a tree of planes that keep the static objects apart (a BSP tree). During the game, one test per plane gives their order from wherever the camera is, and each movable object is placed in the same tree.
+Scratch has no depth buffer, so what is far must be drawn first. At export Atera builds a tree of planes that keep the static objects apart (a BSP tree). During the game, one test per plane gives their order from wherever the camera is, and each movable object is placed in the same tree. Solid ramps and turned boxes add their slanted sides to the tree, so that what stands on them or in a corner beside them is in front.
 
 Compared with a real depth buffer over 60 views, the share of wrong pixels went from 1.34% to 0.09% in the House and from 0.10% to 0.00% in Coin Island. Sorting faces by distance, as before, went wrong where long walls, floors and roofs meet. The House's roof was also raised by 8 cm, so that it no longer cuts into the walls.
 
@@ -58,6 +58,8 @@ The sky is one stamp. Texts, rectangles and bars are clones of a second sprite, 
 A moving lamp that changes every frame adds roughly 2 to 5 ms, depending on how many faces it reaches (Coin Island 17 → 21 ms). One that stands still costs almost nothing.
 
 `spawn()` does not create anything: the export prepares the copies, and the game switches them on and off. Compared with the same games before, spawn and ramps added less than 1% of blocks per frame to games that do not use them (71,144 → 71,264 in Coin Island). A test game with 6 enemies, 20 bullets and 120 trees runs 139,000 blocks per frame, against 133,500 for the one with the 6 enemies alone.
+
+Movable objects have a round shadow on the ground below them: one stamp, faded with the height, from 12 pictures of a circle that go from flat to round. The ground is found with the lists of solid objects by area made for collisions, and only when the object has moved. Same PC, scratch-vm 5.0.300, *Keep 30 FPS* off: 7 shadows in Coin Island 16.6 → 16.8 ms, 6 in the test game with 120 trees 26.3 → 27.4 ms.
 
 Not used: several sprites drawing in parallel. Scratch runs them one after another, so the same work took 172 ms with one sprite and 174 ms with eight.
 

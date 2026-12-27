@@ -32,6 +32,7 @@ function reset() {
     $put(oRX, i, $at(iRX, i)); $put(oRY, i, $at(iRY, i)); $put(oRZ, i, $at(iRZ, i));
     $put(oSX, i, $at(iSX, i)); $put(oSY, i, $at(iSY, i)); $put(oSZ, i, $at(iSZ, i));
     $put(oVis, i, $at(iVis, i)); $put(oMat, i, 0); $put(oGround, i, 0); $put(oLive, i, $at(iLive, i));
+    if (ROUND) $put(oUX, i, 1e9);
     if (DYN) { $put(oPow, i, $at(iPow, i)); $put(oLC, i, $at(iLC, i)); }
   }
   for (let i = 1; i <= NB; i++) $put(bucket, i, 0);
@@ -606,6 +607,59 @@ function picture(o, turn, bright, R, px, py, pz, zc) {
   where(zc * DEPTH1 + 1);
   enqueue(nf);
 }
+let under = 0, slopeX = 0, slopeY = 1, slopeZ = 0;
+/** Is the top of solid s below this point, and higher than what was found so far? */
+function topOf(s, x, y, z) {
+  "inline";
+  if (Math.abs(x - $at(oX, s) - $at(cX, s) * $at(oSX, s)) < $at(hX, s) * $at(oSX, s)) if (Math.abs(z - $at(oZ, s) - $at(cZ, s) * $at(oSZ, s)) < $at(hZ, s) * $at(oSZ, s)) {
+    let top = $at(oY, s) + ($at(cY, s) + $at(hY, s)) * $at(oSY, s);
+    if (SLOPES && $at(sN, s) > 0) {
+      let low = -1e9, j = $at(sP, s), p = 0;
+      $repeat($at(sN, s), () => {
+        j += 1;
+        const ny = $at(qY, j), room = $at(qD, j) - $at(qX, j) * x - $at(qZ, j) * z;
+        if (ny > 0.001) { if (room / ny < top) { top = room / ny; p = j; } }
+        else if (ny < -0.001) { if (room / ny > low) low = room / ny; }
+        else if (room < 0) low = 1e9;
+      });
+      if (low < top) if (top < y) if (top > under) if ($at(oVis, s)) { under = top; if (p) { slopeX = $at(qX, p); slopeY = $at(qY, p); slopeZ = $at(qZ, p); } else { slopeX = 0; slopeY = 1; slopeZ = 0; } }
+    } else if (top < y) if (top > under) if ($at(oVis, s)) { under = top; slopeX = 0; slopeY = 1; slopeZ = 0; }
+  }
+}
+/** A round shadow on the highest solid thing below o. zo: how far the farthest part of o is. */
+function roundShadow(o, zo) {
+  const x = $at(oX, o), y = $at(oY, o), z = $at(oZ, o);
+  if (NMOVE > 0 || x != $at(oUX, o) || z != $at(oUZ, o) || y != $at(oUY, o)) { // still where it was: nothing to look for
+    under = -1e9; slopeX = 0; slopeY = 1; slopeZ = 0;
+    if (NFIXED) {
+      const ix = Math.floor((x - SX0) / SCELL), iz = Math.floor((z - SZ0) / SCELL);
+      if (ix >= 0) if (ix < SNX) if (iz >= 0) if (iz < SNZ) {
+        let i = $at(solAt, iz * SNX + ix + 1);
+        $repeat($at(solN, iz * SNX + ix + 1), () => { i += 1; const s = $at(solIn, i); topOf(s, x, y, z); });
+      }
+    }
+    for (let i = 1; i <= NMOVE; i++) { const s = $at(solMove, i); if (s != o) topOf(s, x, y, z); }
+    $put(oUnder, o, under); $put(oUX, o, x); $put(oUY, o, y); $put(oUZ, o, z); $put(oUA, o, slopeX); $put(oUB, o, slopeY); $put(oUC, o, slopeZ);
+  }
+  const g = $at(oUnder, o), high = y + ($at(cY, o) - $at(hY, o)) * $at(oSY, o) - g; // the higher it is, the lighter the shadow
+  if (high < FADE) {
+    const px = x - camX, py = g - camY, pz = z - camZ, zc = m7 * px + m8 * py + m9 * pz;
+    if (zc > SAFE_NEAR) if (zc < camFar) {
+      const r = ($at(hX, o) * $at(oSX, o) + $at(hZ, o) * $at(oSZ, o)) * 0.85 * F / zc, a = (m1 * px + m3 * pz) / zc, c = (m4 * px + m5 * py + m6 * pz) / zc;
+      if (r > 2) if (Math.abs(a) < 240 + r) if (Math.abs(c) < 180 + r) {
+        const facing = -(px * $at(oUA, o) + py * $at(oUB, o) + pz * $at(oUC, o)) / Math.sqrt(px * px + py * py + pz * pz);
+        if (facing > 0.02) {
+          nf += 1; nv += 1;
+          $put(sx, nv, a); $put(sy, nv, c);
+          $put(fa, nf, nv); $put(fb, nf, ROUND0 + Math.ceil(facing * FLATS)); $put(fc, nf, r * 2); $put(fd, nf, -2); $put(shade, nf, high > 0 ? high * (100 / FADE) : 0);
+          foggy = 1; haze_ = 0;
+          where((zc > zo ? zc : zo) * DEPTH1 + 1);
+          enqueue(nf);
+        }
+      }
+    }
+  }
+}
 /** Move the faces sorted by distance to the queue. */
 function flush() {
   "inline";
@@ -718,6 +772,7 @@ function render() {
           }
         }
       }
+      if (ROUND) if ($at(oRound, o)) roundShadow(o, zc + R);
     }
     }
     else if (PACKS && o < -9) {
@@ -742,7 +797,7 @@ function render() {
       if (FOG) fog = $at(haze, i);
       if (STAMPS && $at(fd, f) < 0) {
         $goto($at(sx, $at(fa, f)), $at(sy, $at(fa, f))); // moved first: a sprite of infinite size is never stopped at the border
-        $costume($at(fb, f)); $scale($at(fc, f)); $ghost(fog * (100 / FOGK)); if (LIVE_STAMPS) $bright($at(shade, f)); $stamp();
+        $costume($at(fb, f)); $scale($at(fc, f)); if (ROUND && $at(fd, f) < -1) { $ghost($at(shade, f) + fog * (100 / FOGK)); if (LIVE_STAMPS) $bright(0); } else { $ghost(fog * (100 / FOGK)); if (LIVE_STAMPS) $bright($at(shade, f)); } $stamp();
         $costume(none); $scale(1 / 0);
       } else {
       if (DYN && $at(dyn, f) > 0) {

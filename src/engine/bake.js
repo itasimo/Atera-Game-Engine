@@ -6,7 +6,7 @@ import { simplify } from './lod.js';
 import { visibility } from './visibility.js';
 import { bury, tree, hull } from './order.js';
 import { svgAsset } from '../compiler/sb3.js';
-import { impostors, packs, VIEWS, TILTS } from './impostor.js';
+import { impostors, packs, roundShadows, FLATS, VIEWS, TILTS } from './impostor.js';
 import { reach, FALL, INV } from './moving.js';
 
 // A ramp has 20 shades: 1-4 are darker than the ambient light (closed rooms), 5-20 go from ambient to full sun.
@@ -16,7 +16,7 @@ export const DEFAULT_SETTINGS = {
   fog: { enabled: true, start: 0.35 },
   sun: { yaw: 40, pitch: 50, color: '#ffffff', ambient: 0.35 },
   camera: { x: 0, y: 3, z: -8, yaw: 0, pitch: -12, fov: 75, far: 60 },
-  render: { buckets: 450, maxFace: 8, lod: 1, stamps: true, adapt: true },
+  render: { buckets: 450, maxFace: 8, lod: 1, stamps: true, adapt: true, round: true },
   bake: { shadows: true, indoor: 0.35, faces: 80, occlusion: true, moving: 5 }
 };
 export const DEFAULT_LIGHT = { type: 'point', color: '#ffd9a0', intensity: 1, range: 8, angle: 60, shadows: true };
@@ -287,6 +287,7 @@ export class Baker {
       add('iSX', scale[0]); add('iSY', scale[1]); add('iSZ', scale[2]);
       add('iVis', o.visible === false ? 0 : 1); add('iLive', o.unborn ? 0 : 1);
       add('oDyn', dyn ? 1 : 0);
+      add('oRound', this.set.render.round && dyn && (o.mobility === 'movable' || promoted.has(idx + 1)) && near.length && !o.light && !o.glow && o.castShadow !== false && (o.layer ?? 1) > 0 ? 1 : 0);
       add('oLayer', (o.layer ?? 1) + 1); add('oHull', !o.doubleSided && hull(verts, near, 0.01) ? 1 : 0);
       // axis-aligned bounds relative to the position, in units of the object's scale
       const bv = verts.length ? verts : [[-0.5, -0.5, -0.5], [0.5, 0.5, 0.5]].map(v => dyn ? v : v.map((c, k) => c * scale[k] + pos[k]));
@@ -297,16 +298,17 @@ export class Baker {
       if (o.solid) L.solids.push(idx + 1);
       // ramps and turned boxes collide with their real sides: planes besides those of the box around them
       const sides = o.solid && !dyn && it.src.faces.length <= 60 ? (hull(verts, it.world, 0.01) || []).filter(({ n }) => Math.max(...n.map(Math.abs)) < 0.9999) : [], few = sides.length <= SIDES ? sides : [];
-      add('sP', L.qX.length); add('sN', few.length); for (const { n, d } of few) { L.qX.push(R6(n[0])); L.qY.push(R6(n[1])); L.qZ.push(R6(n[2])); L.qD.push(R6(d)); }
+      add('sP', L.qX.length); if (few.length) for (const r of [this.records.find(r => r.id === idx + 1), chunks.at(-1)?.it === it ? it : null]) if (r) r.sides = few;
+      add('sN', few.length); for (const { n, d } of few) { L.qX.push(R6(n[0])); L.qY.push(R6(n[1])); L.qZ.push(R6(n[2])); L.qD.push(R6(d)); }
     });
     for (const { it, own, view } of chunks) for (const trees of own) {
       const near = flat(trees, 0); if (!near.length) continue;
       const used = [...new Set(near.flatMap(f => f.v))].map(i => it.verts[i]), lo = [0, 1, 2].map(k => Math.min(...used.map(v => v[k]))), hi = [0, 1, 2].map(k => Math.max(...used.map(v => v[k])));
       const c = lo.map((v, k) => (v + hi[k]) / 2), R = Math.max(...used.map(v => Math.hypot(...v.map((x, k) => x - c[k])))), idx = geo.oT0.length;
-      solid.push({ id: idx + 1, o: it.o, verts: it.verts, near }); this.records.push({ id: idx + 1, layer: it.o.layer ?? 1, verts: it.verts, faces: near, twoSided: it.o.doubleSided });
+      solid.push({ id: idx + 1, o: it.o, verts: it.verts, near }); this.records.push({ id: idx + 1, layer: it.o.layer ?? 1, verts: it.verts, faces: near, twoSided: it.o.doubleSided, sides: it.sides });
       drawAs.set(idx + 1, emit(it.o, false, it.verts, near, (k, v) => geo[k].push(v), view));
       ['iX', 'iY', 'iZ'].forEach((k, i) => add(k, R3(c[i]))); for (const k of ['iRX', 'iRY', 'iRZ']) add(k, 0); for (const k of ['iSX', 'iSY', 'iSZ']) add(k, 1);
-      add('iVis', it.o.visible === false ? 0 : 1); add('iLive', 1); add('oDyn', 0); add('oLayer', (it.o.layer ?? 1) + 1); add('oHull', !it.o.doubleSided && hull(it.verts, near, 0.01) ? 1 : 0); add('oR', R3(R));
+      add('iVis', it.o.visible === false ? 0 : 1); add('iLive', 1); add('oDyn', 0); add('oRound', 0); add('oLayer', (it.o.layer ?? 1) + 1); add('oHull', !it.o.doubleSided && hull(it.verts, near, 0.01) ? 1 : 0); add('oR', R3(R));
       const chain = []; let count = near.length;
       if (lod > 0) for (const px of [10, 22]) { const d = R + F0 / 11 * (px / 10) * lod, ff = flat(trees, px * (d - R) / F0); if (ff.length > count * 0.75) continue; count = ff.length; chain.push({ d, fv: it.verts, ff }); }
       add('oFar1', chain[0] ? R3(chain[0].d) : 1e9); add('oFar2', chain[1] ? R3(chain[1].d) : 1e9); add('oLod', 0);
@@ -345,7 +347,8 @@ export class Baker {
     for (const r of rows) { ['X', 'Y', 'Z'].forEach((a, k) => L['k' + a].push(R3(r.pos[k]))); L.kR.push(R3(r.R)); L.kD.push(1e9); L.kImp.push(0); L.kN.push(r.count); L.tRow[r.first] = L.kN.length; } // never a picture, only a test
     this.packs = together.filter(f => imp.at.has(f.id));
     for (const [k, i] of [['oPO', 0], ['oPX', 1], ['oPY', 2], ['oPZ', 3]]) L[k] = L.iX.map(() => i ? sun[i - 1] * this.half : 0);
-    const NV = L.vx.length, NF = L.fa.length, SV = 400 + (imp.at.size), SF = 250 + imp.at.size;
+    const NV = L.vx.length, NF = L.fa.length, round = L.oRound.filter(Boolean).length, SV = 400 + imp.at.size + round, SF = 250 + imp.at.size + round;
+    const ROUND0 = 1 + this.costumes.length; if (round) this.costumes.push(...roundShadows()); L.oUnder = new Array(round ? NDRAW : 0).fill(0); for (const k of ['oUX', 'oUY', 'oUZ', 'oUA', 'oUB', 'oUC']) L[k] = L.oUnder.slice();
     const zeros = n => new Array(n).fill(0);
     L.sx = zeros(NV + SV); L.sy = zeros(NV + SV); L.cz = zeros(NV + SV);
     for (const k of ['fa', 'fb', 'fc', 'fd', 'shade']) L[k].push(...zeros(SF));
@@ -376,7 +379,7 @@ export class Baker {
       NOBJ: NDRAW, ...this.solidCells(), NV, NF, VMAX: NV + SV, FMAX: NF + SF, NB, NEAR, SAFE_NEAR,
       DEPTH1, DEPTH3: DEPTH1 / 3, DEPTH4: DEPTH1 / 4, GROUPS: L.pQ0.length ? 1 : 0,
       LAYERS: layers, GROUPED: L.tR.some(r => r > 0) ? 1 : 0, MOVERS: L.mov.length, FOG: this.fogs > 1 ? 1 : 0, FOGZ,
-      ...probes, ...pvs, ...moving, STAMPS: imp.at.size ? 1 : 0, PACKS: L.kN.length ? 1 : 0, TOGETHER: this.packs.length ? 1 : 0, ROWS: rows.length ? 1 : 0, SLOPES: L.qX.length ? 1 : 0, LIVE_STAMPS: distant.some(f => f.dyn && imp.at.has(f.id)) ? 1 : 0, VIEWS, TILT1: Math.tan((TILTS[0] + TILTS[1]) * Math.PI / 360) ** 2, TILT2: Math.tan((TILTS[1] + TILTS[2]) * Math.PI / 360) ** 2, TOP: LEVELS + 0.98 - this.mid, HALFL: this.half, FOGK: LEVELS * Math.max(1, this.fogs - 1), LODS: extra.length ? 1 : 0,
+      ...probes, ...pvs, ...moving, STAMPS: imp.at.size || round ? 1 : 0, ROUND: round ? 1 : 0, ROUND0, FLATS, PACKS: L.kN.length ? 1 : 0, TOGETHER: this.packs.length ? 1 : 0, ROWS: rows.length ? 1 : 0, SLOPES: L.qX.length ? 1 : 0, LIVE_STAMPS: distant.some(f => f.dyn && imp.at.has(f.id)) ? 1 : 0, VIEWS, TILT1: Math.tan((TILTS[0] + TILTS[1]) * Math.PI / 360) ** 2, TILT2: Math.tan((TILTS[1] + TILTS[2]) * Math.PI / 360) ** 2, TOP: LEVELS + 0.98 - this.mid, HALFL: this.half, FOGK: LEVELS * Math.max(1, this.fogs - 1), LODS: extra.length ? 1 : 0,
       SKY: this.set.sky.enabled ? 1 : 0, SKYC, ADAPT: this.set.render.adapt ? 1 : 0
     };
     this.sunHalf = sun.map(v => v * this.half);
@@ -388,7 +391,7 @@ export class Baker {
     const box = fixed.map(s => ['X', 'Z'].map(a => { const c = L['i' + a][s - 1] + L['c' + a][s - 1] * L['iS' + a][s - 1], h = Math.abs(L['h' + a][s - 1] * L['iS' + a][s - 1]) + REACH; return [c - h, c + h]; }));
     L.solIn = fixed.slice(); L.solAt = []; L.solN = []; delete L.solids; // first all of them, for objects that are too big
     const lo = [0, 1].map(k => Math.min(...box.map(b => b[k][0]))), hi = [0, 1].map(k => Math.max(...box.map(b => b[k][1])));
-    const none = { STEP: 0.3, CLIMB: 1.2, STEEP: 0.64, NFIXED: fixed.length, NMOVE: L.solMove.length, REACH, SX0: 0, SZ0: 0, SNX: 0, SNZ: 0, SCELL: 1 }; if (!fixed.length) return none;
+    const none = { STEP: 0.3, FADE: 6, CLIMB: 1.2, STEEP: 0.64, NFIXED: fixed.length, NMOVE: L.solMove.length, REACH, SX0: 0, SZ0: 0, SNX: 0, SNZ: 0, SCELL: 1 }; if (!fixed.length) return none;
     for (let cell = 3; ; cell *= 1.5) {
       const n = lo.map((v, k) => Math.ceil((hi[k] - v) / cell)); if (n[0] * n[1] > 4000) continue;
       const at = [], count = [], list = []; for (let z = 0; z < n[1]; z++) for (let x = 0; x < n[0]; x++) { const x0 = lo[0] + x * cell, z0 = lo[1] + z * cell, near = fixed.filter((_, i) => box[i][0][0] < x0 + cell && box[i][0][1] > x0 && box[i][1][0] < z0 + cell && box[i][1][1] > z0); at.push(fixed.length + list.length); count.push(near.length); list.push(...near); }

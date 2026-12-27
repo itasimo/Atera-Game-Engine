@@ -88,10 +88,11 @@ test('ramps: never inside, from any side, while walking around at random', async
 });
 test('shapes: every face of the solid ones looks outwards', () => { for (const [k, p] of Object.entries(PRIMITIVES)) if (k !== 'plane') { const m = p.make(); assert.ok(hull(m.verts, m.faces, 1e-6), k); } });
 test('the arena example: up the ramp onto the deck, and shots hit the enemies', async () => {
-  const Real = Date; let t = Real.now(); try {
+  const Real = Date, random = Math.random; let t = Real.now(), seed = 3; Math.random = () => (seed = seed * 16807 % 2147483647) / 2147483647; try {
     globalThis.Date = class extends Real { constructor(...a) { super(...(a.length ? a : [t])); } static now() { return t; } };
-    const { vm, V } = await start(arenaGame()), key = (key, isDown) => vm.postIOData('keyboard', { key, isDown }), run = n => { for (let i = 0; i < n; i++) { t += 33; vm.runtime._step(); } };
-    key('w', true); run(75); assert.ok(Math.abs(+V.oY.value[0] - 2.7) < 0.02 && +V.oZ.value[0] > 3, 'on the deck'); key('w', false); key('f', true);
+    let { vm, V } = await start(arenaGame()); const key = (key, isDown) => vm.postIOData('keyboard', { key, isDown }), run = n => { for (let i = 0; i < n; i++) { t += 33; vm.runtime._step(); } };
+    key('w', true); run(75); assert.ok(Math.abs(+V.oY.value[0] - 2.7) < 0.02 && +V.oZ.value[0] > 3, 'on the deck'); key('w', false);
+    ({ vm, V } = await start(arenaGame())); key('f', true); // on the ground, where they come
     for (let i = 0; i < 20 && !+V['game.score'].value; i++) { key('d', true); run(12); key('d', false); run(12); } assert.ok(+V['game.score'].value > 0, 'a hit');
-  } finally { globalThis.Date = Real; }
+  } finally { globalThis.Date = Real; Math.random = random; }
 });

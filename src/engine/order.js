@@ -39,6 +39,8 @@ export function bury(items) {
     }
   }
 }
+/** The sides that leave room for something in the box around the object: a thin trunk has none that matter. */
+const roomy = r => (r.sides || []).filter(({ n, d }) => n.reduce((s, v, k) => s + Math.max(v * r.lo[k], v * r.hi[k]), 0) - d > 0.35);
 const bounds = vs => ({ lo: [0, 1, 2].map(k => vs.reduce((m, v) => Math.min(m, v[k]), 1e9)), hi: [0, 1, 2].map(k => vs.reduce((m, v) => Math.max(m, v[k]), -1e9)) });
 
 
@@ -57,16 +59,22 @@ const T = 0.06, MOST = 0.35; // how much objects may enter each other: freely, a
  */
 export function tree(records, layers) {
   const t = { root: [], tX: [], tY: [], tZ: [], tD: [], tA: [], tB: [], tFrom: [], tCount: [], tKind: [], tR: [], tIds: [] }; for (const k of ['X', 'Y', 'Z']) t['tLo' + k] = [], t['tHi' + k] = [];
-  const all = records.map(r => { const pts = [...new Set(r.faces.flatMap(f => f.v))].map(i => r.verts[i]); return { ...r, pts, ...bounds(pts), planes: hull(r.verts, r.faces, 0.01), few: extremes(pts) }; }).map(r => { const c = r.lo.map((v, k) => (v + r.hi[k]) / 2); return { ...r, c, r: Math.max(...r.few.map(p => Math.hypot(...p.map((v, k) => v - c[k])))) }; });
+  const all = records.map(r => { const pts = [...new Set(r.faces.flatMap(f => f.v))].map(i => r.verts[i]); return { ...r, pts, ...bounds(pts), planes: hull(r.verts, r.faces, 0.01), few: extremes(pts) }; }).map(r => { const c = r.lo.map((v, k) => (v + r.hi[k]) / 2); return { ...r, c, sides: roomy(r), r: Math.max(...r.few.map(p => Math.hypot(...p.map((v, k) => v - c[k])))) }; });
   const add = () => { for (const k in t) if (k !== 'root' && k !== 'tIds') t[k].push(0); return t.tA.length; };
   const place = (n, list, kind) => {
     const i = n - 1, b = bounds(list.flatMap(r => [r.lo, r.hi])); t.tFrom[i] = t.tIds.length; t.tCount[i] = list.length; t.tKind[i] = kind; t.tIds.push(...list.map(r => r.id));
     if (list.length) ['X', 'Y', 'Z'].forEach((a, k) => { t['tLo' + a][i] = b.lo[k]; t['tHi' + a][i] = b.hi[k]; });
   };
+  // things can stand on a ramp, or in a corner beside a turned box: inside the box around it, but in front of one of its sides
+  const beside = (n, list, sides) => {
+    if (!sides.length) return place(n, list, 0); const i = n - 1, [{ n: v, d }, ...rest] = sides; [t.tX[i], t.tY[i], t.tZ[i], t.tD[i]] = [...v, d];
+    const a = add(); place(a, [], 0); const b = add(); beside(b, list, rest); t.tA[i] = a; t.tB[i] = b;
+  };
   const build = list => {
-    const n = add(), i = n - 1; if (list.length < 2) { place(n, list, list.length && !list[0].planes ? 1 : 0); return n; }
+    const n = add(), i = n - 1; if (list.length === 1 && list[0].sides?.length) { beside(n, list, list[0].sides); return n; }
+    if (list.length < 2) { place(n, list, list.length && !list[0].planes ? 1 : 0); return n; }
     // pieces of one convex object can stay together
-    if (list.every(r => r.planes) && list.every(r => r.planes.every(({ n, d }) => list.every(q => q === r || q.pts.every(p => dot(n, p) < d + 1e-3))))) { place(n, list, 0); return n; }
+    if (!list.some(r => r.sides?.length) && list.every(r => r.planes) && list.every(r => r.planes.every(({ n, d }) => list.every(q => q === r || q.pts.every(p => dot(n, p) < d + 1e-3))))) { place(n, list, 0); return n; }
     // small objects, nearly all apart from each other (a forest), come out right by distance, and that is cheaper than a plane for each
     if (list.length >= 8 && list.length <= 80 && scattered(list)) { place(n, list, 1); return n; }
     // the plane that splits the list most evenly; objects may stick out a little on the other side of it, which costs points

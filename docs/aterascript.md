@@ -69,7 +69,7 @@ Put one Bullet in the scene, with its own script: `spawn` makes copies of it.
 
 - **Ramps**: use the *Ramp* shape, or tilt a box. Up to 50° it can be walked, up and down, without leaving the ground; steeper ones are walls, and what falls on them slides down.
 - **Steps** up to 0.3 units, and at most a quarter of its height, are climbed while on the ground.
-- Static solid objects with at most 8 slanted sides, such as ramps, pyramids, and tilted or turned boxes, collide with their real shape. Cylinders, balls, hollow meshes and all movable objects collide as the box around them. What moves is always an upright box, whatever its rotation.
+- Static solid objects with at most 8 slanted sides, such as ramps, pyramids, cylinders, cones, and tilted or turned boxes, collide with their real shape. Balls, hollow meshes and all movable objects collide as the box around them. What moves is always an upright box, whatever its rotation.
 
 The full list of functions is next to the code editor, and in [`src/lang/api.js`](../src/lang/api.js).
 
@@ -96,5 +96,6 @@ x is right, y is up, z is forward. Angles are in degrees; `yaw` turns clockwise,
 - `watch("FPS", round(fps), 162, 174)` shows a value in a Scratch variable box, the cheapest way to show a number. The position is the top left corner. The box is always visible, also when the script does not reach that line.
 - *Bake light* (Details > Lighting) decides, object by object, if light and shadows are computed at export. Turn it off for something that must react to the lamps around it. It then costs as much as a movable object, casts no baked shadow and hides nothing. Movable objects are never baked.
 - Below a radius of 28 pixels an object becomes one picture, chosen from 16 directions and 3 heights. Static objects on top of each other, like a trunk and its leaves, become one picture together: build trees and lamp posts from static pieces, and repeat the same few shapes, because equal ones share their pictures. A movable object keeps its real shape instead while it is tilted (`rx`, `rz`) differently from how it started, or after a script changes its color.
+- Movable objects have a round shadow below them, on the highest *Solid* static or movable object under their centre. It gets lighter as they go up and ends 6 units above the ground. Each one costs about 600 blocks per frame, near half a percent of a busy scene. Turn them off one by one (*Round shadow* in Details > Mesh) or all together (*World Settings > Rendering*). Objects that glow and lamps have none. At the edge of a platform the shadow sticks out a little.
 - Large floors: draw order **Background**. They are then always drawn before everything else, so they never sort in front of objects standing on them.
 - Let static objects touch instead of going deep into each other: up to 0.35 units is fine, more than that and their faces are sorted by distance, which can go wrong when they are long.

@@ -79,3 +79,10 @@ export function packs(T, items, join = true) {
   });
   return { packs: out, rows };
 }
+
+export const FLATS = 12;
+/** Round shadows for the ground, one for each height they are looked at from: from the side they are nearly a line. */
+export const roundShadows = () => Array.from({ length: FLATS }, (_, i) => {
+  const ry = 50 * (i + 1) / FLATS, h = 2 * ry + 4;
+  return svgAsset(`shadow ${i + 1}/${FLATS}`, `<svg version="1.1" width="104" height="${h.toFixed(1)}" viewBox="0 0 104 ${h.toFixed(1)}" xmlns="http://www.w3.org/2000/svg"><defs><radialGradient id="g"><stop offset=".6" stop-color="#000" stop-opacity=".45"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient></defs><ellipse cx="52" cy="${(h / 2).toFixed(1)}" rx="50" ry="${ry.toFixed(1)}" fill="url(#g)"/></svg>`, 52, h / 2);
+});

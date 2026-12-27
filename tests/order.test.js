@@ -49,3 +49,10 @@ test('order: the tree holds every object once, the ones that cross stay together
   const t = tree([rec(1, [0, 0, 0], [1, 1, 1]), rec(2, [5, 0, 0], [1, 1, 1]), rec(3, [0, 0, 5], [9, 1, 1]), rec(4, [0, 0, 5], [1, 1, 9])], 2);
   assert.deepEqual([...t.tIds].sort(), [1, 2, 3, 4]); const joint = t.tKind.indexOf(1); assert.ok(joint >= 0); assert.ok(t.tIds.slice(t.tFrom[joint], t.tFrom[joint] + t.tCount[joint]).includes(3));
 });
+test('order: movable objects on ramps, beside turned boxes and around them', async () => {
+  const g = blankGame(); g.settings.bake = { shadows: false }; const solid = { solid: true };
+  g.objects = [box('Ramp', [0, 1, 0], [4, 2, 5], '#9aa6cc', { mesh: 'wedge', ...solid }), box('Deck', [0, 1, 5.5], [8, 2, 6], '#7f8bb0', solid), box('Turned', [7, 1, -1], [3, 2, 3], '#c04040', { ry: 35, ...solid }), box('Plank', [-7, 0.6, -1], [2.6, 0.3, 6], '#a8703e', { rx: 14, ry: 35, ...solid })];
+  // on the ramp from its foot to its top, on the deck, on the plank, and in the corners that the turned box leaves free
+  for (const [i, [x, y, z]] of [[0, 0.75, -2.8], [1, 0.9, -2.3], [-1, 1.4, -1], [1, 2.1, 0.8], [0, 2.7, 2.6], [2, 2.7, 5], [-7, 1.5, -1], [5.2, 0.7, -2.6], [8.8, 0.7, 0.8], [-3, 0.7, 0]].entries()) g.objects.push(box('M' + i, [x, y, z], [0.7, 1.3, 0.7], ['#30d060', '#e0d030', '#3060d0'][i % 3], { mobility: 'movable' }));
+  const w = await wrong(g, [[0, 4, -10, 0], [8, 3, -8, -40], [-8, 3, -8, 40], [10, 4, 3, -100], [-10, 4, 3, 100], [0, 5, 12, 180], [3, 1.2, -7, -20], [5, 2, -7, 20]]); console.log(w.map(v => +v.toFixed(2)).join(' ')); assert.ok(Math.max(...w) < 0.4, w.join(' '));
+});
