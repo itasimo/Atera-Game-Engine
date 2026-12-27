@@ -55,6 +55,8 @@ The full list of functions is next to the code editor, and in [`src/lang/api.js`
 x is right, y is up, z is forward. Angles are in degrees; `yaw` turns clockwise, positive `pitch` looks up. `text`, `rect` and `bar` use Scratch stage coordinates (-240…240, -180…180).
 
 ## Performance
-- **Static** objects cost far less than **Movable** ones. An object that a script moves is made movable automatically.
+- **Static** objects cost far less than **Movable** ones. An object that a script moves, hides or recolors is made movable automatically.
 - Visible faces are the budget. Watch the frame meter while playing: Scratch needs each frame under 33 ms, and slower computers need headroom.
+- Light and shadows on static objects are calculated during export. Lamps cost nothing by themselves; the extra faces that show their edges do. Set how many under *World Settings > Baked light*.
+- Objects that look small on screen switch to simpler meshes automatically, and static objects larger than 10 units are culled in blocks.
 - Large floors: draw order **Background**. They are then always drawn before everything else, so they never sort in front of objects standing on them.

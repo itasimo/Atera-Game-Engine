@@ -79,7 +79,7 @@ export function coinGame() {
   const coin = (i, x, y, z) => obj(`Coin ${i}`, 'cylinder', [x, y, z], [0.8, 0.15, 0.8], '#ffd23f', { tag: 'Coin', mobility: 'movable', rx: 90, scripts: [{ asset: 'Coin.as', props: {} }] });
   return {
     version: 1, type: 'polygon', name: 'Coin Island',
-    settings: { sky: { enabled: true, top: '#2f74d0', horizon: '#bfe3f7' }, fog: { enabled: true, start: 0.4 }, sun: { yaw: 215, pitch: 50, color: '#fff6e0', ambient: 0.4 }, camera: { x: 0, y: 5, z: -16, yaw: 0, pitch: -14, fov: 75, far: 60 }, render: { buckets: 450, maxFace: 8 } },
+    settings: { sky: { enabled: true, top: '#2f74d0', horizon: '#bfe3f7' }, fog: { enabled: true, start: 0.4 }, sun: { yaw: 215, pitch: 50, color: '#fff6e0', ambient: 0.4 }, camera: { x: 0, y: 5, z: -16, yaw: 0, pitch: -14, fov: 75, far: 60 }, render: { buckets: 450, maxFace: 8 } , bake: { shadows: true, indoor: 0.35, faces: 50 } },
     objects: [
       obj('Player', 'cube', [0, 1.5, -8], [0.9, 1.4, 0.9], '#ff5a4f', { mobility: 'movable', scripts: [{ asset: 'Player.as', props: {} }] }),
       obj('Game', 'empty', [0, 0, 0], [1, 1, 1], '#ffffff', { scripts: [{ asset: 'Game.as', props: {} }] }),
@@ -95,6 +95,62 @@ export function coinGame() {
       coin(1, -5, 2.1, -1), coin(2, -9, 3.5, 2), coin(3, -9, 5, 7), coin(4, 8, 2.2, -4), coin(5, 4, 1, 3), coin(6, 11, 1, 10)
     ],
     assets: { meshes: {}, sounds: {}, scripts: { 'Player.as': PLAYER, 'Coin.as': COIN, 'Game.as': GAME, 'Platform.as': PLATFORM } }
+  };
+}
+const WALKER = `// First-person walk. W/S or up/down to walk, A/D or left/right to turn.
+prop speed = 5
+prop turn = 120
+prop eyes = 0.6
+
+var fall = 0
+
+on update {
+  if key("a") or key("left")  { self.yaw -= turn * dt }
+  if key("d") or key("right") { self.yaw += turn * dt }
+
+  var walk = 0
+  if key("w") or key("up")   { walk = speed }
+  if key("s") or key("down") { walk = -speed }
+
+  if self.grounded { fall = -1 } else { fall -= 25 * dt }
+  self.slide(sin(self.yaw) * walk * dt, fall * dt, cos(self.yaw) * walk * dt)
+
+  camera.pos = self.pos + (0, eyes, 0)
+  camera.yaw = self.yaw
+  camera.pitch = 0
+}
+`;
+const SPIN = `prop speed = 60
+
+on update {
+  self.yaw += speed * dt
+}
+`;
+/** A house at dusk: a lamp in each room and a spotlight over the door. */
+export function houseGame() {
+  n = 0; const S = { solid: true }, W = '#e6d8c0', lamp = (name, pos, light, extra = {}) => obj(name, 'empty', pos, [1, 1, 1], '#ffffff', { light: { type: 'point', color: '#ffd9a0', intensity: 1, range: 8, angle: 60, shadows: true, ...light }, ...extra });
+  const wall = (name, pos, size) => obj(name, 'cube', pos, size, W, S);
+  return {
+    version: 1, type: 'polygon', name: 'House',
+    settings: { sky: { enabled: true, top: '#141b3d', horizon: '#c9795a' }, fog: { enabled: true, start: 0.4 }, sun: { yaw: 250, pitch: 14, color: '#ffb48a', ambient: 0.3 }, camera: { x: 0, y: 1.8, z: -13, yaw: 0, pitch: 0, fov: 75, far: 60 }, render: { buckets: 450, maxFace: 5, lod: 1 }, bake: { shadows: true, indoor: 0.3, faces: 110 } },
+    objects: [
+      obj('Player', 'empty', [0, 1.2, -13], [0.7, 1.8, 0.7], '#ffffff', { mobility: 'movable', scripts: [{ asset: 'Walker.as', props: {} }] }),
+      obj('Ground', 'cube', [0, -0.5, 0], [40, 1, 40], '#5d8a4c', { ...S, layer: 0 }),
+      wall('Front left', [-3.1, 1.5, -4], [4.2, 3, 0.3]), wall('Front right', [3.1, 1.5, -4], [4.2, 3, 0.3]), wall('Over the door', [0, 2.7, -4], [2, 0.6, 0.3]),
+      wall('Back', [0, 1.5, 6], [10.4, 3, 0.3]), wall('Right side', [5.05, 1.5, 1], [0.3, 3, 9.7]),
+      wall('Left side front', [-5.05, 1.5, -1.9], [0.3, 3, 3.9]), wall('Left side back', [-5.05, 1.5, 4], [0.3, 3, 3.7]), wall('Under the window', [-5.05, 0.5, 1.1], [0.3, 1, 2.1]), wall('Over the window', [-5.05, 2.65, 1.1], [0.3, 0.7, 2.1]),
+      wall('Divider', [1.5, 1.5, 2], [6.8, 3, 0.25]),
+      obj('Floor', 'cube', [0, 0.02, 1], [9.9, 0.06, 9.9], '#a9794f', S), obj('Ceiling', 'cube', [0, 2.9, 1], [9.9, 0.2, 9.8], '#d8cfc0', S), obj('Roof', 'pyramid', [0, 3.92, 1], [10.35, 2, 10.25], '#a5483c'),
+      obj('Table', 'cube', [3, 0.8, -0.6], [2, 0.12, 1.4], '#8a5a34', S), obj('Table leg', 'cube', [3, 0.37, -0.6], [0.3, 0.74, 0.3], '#6f4628', S),
+      obj('Vase', 'cube', [3, 1.25, -0.6], [0.5, 0.5, 0.5], '#4fa3e0', { mobility: 'movable', scripts: [{ asset: 'Spin.as', props: {} }] }),
+      obj('Bed', 'cube', [3.2, 0.3, 4.7], [2.6, 0.6, 1.8], '#5d6fc4', S),
+      obj('Bulb', 'lowsphere', [0.5, 2.55, -1], [0.35, 0.35, 0.35], '#fff2c0', { glow: true }), lamp('Lamp', [0.5, 2.5, -1], { range: 9 }),
+      lamp('Bedroom lamp', [2, 2.4, 4], { color: '#8fb4ff', intensity: 0.8, range: 6 }),
+      lamp('Door spotlight', [0, 2.9, -4.4], { type: 'spot', color: '#ffe2b0', intensity: 1.3, range: 11, angle: 75 }, { rx: -55, ry: 180 }),
+      obj('Trunk', 'cylinder', [-9, 1, -6], [0.7, 2, 0.7], '#5e4128', S), obj('Leaves', 'sphere', [-9, 3.2, -6], [4, 3.4, 4], '#39733f'),
+      obj('Trunk 2', 'cylinder', [10, 1, -3], [0.7, 2, 0.7], '#5e4128', S), obj('Leaves 2', 'sphere', [10, 3.2, -3], [4.4, 3.6, 4.4], '#39733f')
+    ],
+    assets: { meshes: {}, sounds: {}, scripts: { 'Walker.as': WALKER, 'Spin.as': SPIN } }
   };
 }
 export function blankGame() {

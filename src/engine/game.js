@@ -122,14 +122,14 @@ function makeApi(scene, baker, S) {
         rx: prop('oRX', { moves: 1 }), ry: prop('oRY', { moves: 1 }), rz: prop('oRZ', { moves: 1 }), yaw: prop('oRY', { moves: 1 }), pitch: prop('oRX', { moves: 1 }), roll: prop('oRZ', { moves: 1 }),
         sx: prop('oSX', { moves: 1 }), sy: prop('oSY', { moves: 1 }), sz: prop('oSZ', { moves: 1 }),
         scale: { type: 'num', list: 'oSX', set(cx, o, v) { move(cx, o); if (!B.isLit(v) && v.op !== 'var') v = cx.spill(v); for (const l of ['oSX', 'oSY', 'oSZ']) cx.emit(B.setItem(l, o, v)); } },
-        visible: prop('oVis', { type: 'bool' }), grounded: prop('oGround', { type: 'bool', readonly: true }),
+        visible: prop('oVis', { type: 'bool', moves: 1 }), grounded: prop('oGround', { type: 'bool', readonly: true }),
         color: { type: 'str', list: 'oMat', setNode: (cx, o, n) => setColor(cx, o, n) }
       },
       methods: {
         forward: method('moveForward', null, { moves: 1, label: 'forward' }), right: method('moveRight', null, { moves: 1, label: 'right' }),
         slide: method('moveAndSlide', 'bool', { moves: 1, label: 'slide', hint: 'object.slide(dx, dy, dz)' }),
         lookAt: method('lookAt', null, { moves: 1, label: 'lookAt' }), distanceTo: method('distanceTo', 'num'), touches: method('touches', 'bool'),
-        hide: { fn: (cx, o) => { cx.emit(B.setItem('oVis', cx.expr(o), 0)); } }, show: { fn: (cx, o) => { cx.emit(B.setItem('oVis', cx.expr(o), 1)); } }
+        hide: { fn: (cx, o) => { move(cx, cx.expr(o)); cx.emit(B.setItem('oVis', cx.expr(o), 0)); } }, show: { fn: (cx, o) => { move(cx, cx.expr(o)); cx.emit(B.setItem('oVis', cx.expr(o), 1)); } }
       }
     }
   };
@@ -259,7 +259,7 @@ function compileOnce(scene, promoted) {
 /** Compile a scene. Returns { json, files, blockCount, stats }. */
 export function buildGame(scene) {
   if (!scene.objects.length) scene = { ...scene, objects: [{ name: 'Empty', mesh: 'empty' }] };
-  // Static objects that scripts turn out to move are promoted to movable, then everything is compiled again.
+  // Static objects that scripts turn out to move, hide or recolor are promoted to movable, then everything is compiled again.
   const promoted = new Set(); let r;
   for (let i = 0; i < 4; i++) {
     r = compileOnce(scene, promoted);
@@ -274,7 +274,9 @@ export function buildGame(scene) {
   const sounds = Object.entries(scene.assets?.sounds || {}).map(([name, s]) => ({ name, data: Uint8Array.from(atob(s.data), c => c.charCodeAt(0)), format: s.format, rate: s.rate, samples: s.samples }));
   const p = buildProject({ vars: cx.vars, lists: cx.lists, procs: cx.procs, scripts: [{ op: 'event_whenflagclicked', body: main }] }, { costumes: [blank], sounds, backdrop },
     { spriteName: 'Game', comment: `${scene.name || 'Game'}\n\nMade with Atera Game Engine.\nThe blocks on the right are generated: edit the game in Atera and export it again.` });
-  p.stats = { blocks: p.blockCount, faces: baker.consts.NF, vertices: baker.consts.NV, objects: scene.objects.length, materials: baker.mats.size, promoted: [...promoted].map(i => scene.objects[i - 1].name) };
+  p.stats = { blocks: p.blockCount, faces: baker.nearFaces, lodFaces: baker.consts.NF - baker.nearFaces, vertices: baker.consts.NV, objects: scene.objects.length, materials: baker.mats.size, promoted: [...promoted].map(i => scene.objects[i - 1].name) };
+  p.baked = baker.view;
+  p.stats.warnings = [...promoted].map(i => scene.objects[i - 1]).filter(o => o.light).map(o => `${o.name} is moved by a script, but its light stays where it was baked`);
   return p;
 }
-export const exportSb3 = scene => { const p = buildGame(scene); return { data: packSb3(p), stats: p.stats }; };
+export const exportSb3 = scene => { const p = buildGame(scene); return { data: packSb3(p), stats: p.stats, baked: p.baked }; };

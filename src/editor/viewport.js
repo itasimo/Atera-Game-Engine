@@ -1,7 +1,7 @@
 // WebGL scene view. World space is Atera's (y up, z forward); three.js gets it with z mirrored.
 import * as THREE from 'three';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
-import { meshOf, DEFAULT_SETTINGS } from '../engine/bake.js';
+import { meshOf, DEFAULT_SETTINGS, DEFAULT_LIGHT } from '../engine/bake.js';
 import { normal } from '../engine/meshes.js';
 import { S, on, select, commit, emit } from './state.js';
 
@@ -15,14 +15,15 @@ export class Viewport {
     this.scene = new THREE.Scene(); this.cam = new THREE.PerspectiveCamera(60, 1, 0.05, 2000);
     this.yaw = 25; this.pitch = -24; this.pos = new THREE.Vector3(-9, 10, 22);
     const g = this.grid = new THREE.GridHelper(200, 200, 0x5a5a5a, 0x3c3c3c); g.material.transparent = true; g.material.opacity = 0.28; g.position.y = 0.002; this.scene.add(g);
-    this.uniforms = { sun: { value: new THREE.Vector3() }, amb: { value: 0.35 }, sunColor: { value: new THREE.Color(1, 1, 1) } };
+    this.uniforms = { sun: { value: new THREE.Vector3() }, amb: { value: 0.35 }, sunColor: { value: new THREE.Color(1, 1, 1) }, nl: { value: 0 }, lp: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) }, ld: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) }, lc: { value: Array.from({ length: 8 }, () => new THREE.Vector3()) } };
+    this.baked = new Map();
     this.items = new Map(); this.geo = new Map();
     this.camIcon = this.makeCamIcon(); this.scene.add(this.camIcon);
     const t = this.gizmo = new TransformControls(this.cam, r.domElement); t.setSize(0.85); this.scene.add(t.getHelper());
     t.addEventListener('dragging-changed', e => { this.dragging = e.value; if (!e.value) this.applyGizmo(true); });
     t.addEventListener('objectChange', () => this.applyGizmo(false));
     this.controls(); new ResizeObserver(() => this.resize()).observe(host);
-    on('open', () => { const c = this.settings().camera; this.pos.set(c.x - 7, c.y + 6, -(c.z - 4)); this.yaw = 25; this.pitch = -24; this.geo.clear(); });
+    on('open', () => { for (const id of [...this.baked.keys()]) this.dropBaked(id); const c = this.settings().camera; this.pos.set(c.x - 7, c.y + 6, -(c.z - 4)); this.yaw = 25; this.pitch = -24; this.geo.clear(); });
     on('scene', () => this.sync()); on('select', () => this.pick()); on('tool', () => this.tool());
     this.tool(); this.resize(); this.loop();
   }
@@ -47,8 +48,8 @@ export class Viewport {
   material() { // same shading formula as the baked color ramps, so the view matches the exported game
     return new THREE.ShaderMaterial({
       uniforms: { ...this.uniforms, color: { value: new THREE.Color() }, over: { value: 0 }, glow: { value: 0 } },
-      vertexShader: 'attribute vec3 tint; attribute float own; varying vec3 n, t; varying float w; void main(){ n = normalize(mat3(transpose(inverse(modelMatrix))) * normal); t = tint; w = own; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
-      fragmentShader: 'uniform vec3 sun, color, sunColor; uniform float amb, over, glow; varying vec3 n, t; varying float w; void main(){ vec3 c = w > .5 && over < .5 ? t : color; float d = dot(normalize(n), sun) * .5 + .5; float l = (1. - amb) * pow(d, 1.4); gl_FragColor = vec4(glow > .5 ? c : c * (amb + l * sunColor), 1.); }'
+      vertexShader: 'attribute vec3 tint; attribute float own; varying vec3 n, t; varying float w; varying vec3 q; void main(){ q = (modelMatrix * vec4(position, 1.)).xyz; n = normalize(mat3(transpose(inverse(modelMatrix))) * normal); t = tint; w = own; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+      fragmentShader: 'uniform vec3 sun, color, sunColor; uniform float amb, over, glow; uniform int nl; uniform vec4 lp[8], ld[8]; uniform vec3 lc[8]; varying vec3 n, t, q; varying float w; void main(){ vec3 m = vec3(0.); for (int i = 0; i < 8; i++) { if (i >= nl) break; vec3 v = lp[i].xyz - q; float r = length(v); if (r < lp[i].w) { v /= r; float a = 1. - r * r / (lp[i].w * lp[i].w); a *= a; if (ld[i].w > -1.5) a *= pow(smoothstep(ld[i].w, ld[i].w + (1. - ld[i].w) * .4, -dot(v, ld[i].xyz)), 1.5); m += lc[i] * a * max(0., dot(normalize(n), v)); } } vec3 c = w > .5 && over < .5 ? t : color; float d = dot(normalize(n), sun) * .5 + .5; float l = (1. - amb) * pow(d, 1.4); gl_FragColor = vec4(glow > .5 ? c : c * (amb + l * sunColor + m), 1.); }'
     });
   }
   sync() {
@@ -57,6 +58,8 @@ export class Viewport {
     this.uniforms.sun.value.set(Math.sin(sun.yaw * D) * Math.cos(sun.pitch * D), Math.sin(sun.pitch * D), -Math.cos(sun.yaw * D) * Math.cos(sun.pitch * D));
     this.uniforms.amb.value = sun.ambient; this.uniforms.sunColor.value.set(sun.color);
     this.scene.background = this.skyTexture(st.sky);
+    const lamps = S.scene.objects.filter(o => o.light && o.visible !== false).slice(0, 8); this.uniforms.nl.value = lamps.length;
+    lamps.forEach((o, i) => { const l = { ...DEFAULT_LIGHT, ...o.light }, c = new THREE.Color(l.color), e = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(o.rx * D, -o.ry * D, o.rz * D, 'YXZ')); this.uniforms.lp.value[i].set(o.x, o.y, -o.z, l.range); this.uniforms.ld.value[i].set(e.x, e.y, e.z, l.type === 'spot' ? Math.cos(l.angle * D / 2) : -2); this.uniforms.lc.value[i].set(c.r, c.g, c.b).multiplyScalar(l.intensity); });
     const seen = new Set();
     for (const o of S.scene.objects) {
       seen.add(o.id); let it = this.items.get(o.id);
@@ -65,11 +68,37 @@ export class Viewport {
       if (it.geometry !== g || it.userData.empty !== !!g.empty) { it.geometry = g; it.userData.empty = !!g.empty; it.getObjectByName('mark')?.removeFromParent(); if (g.empty) { const s = this.emptyMark(); it.add(s); } this.outline(it); }
       if (!this.dragging || this.gizmo.object !== it) { it.position.set(o.x, o.y, -o.z); it.rotation.set(o.rx * D, -o.ry * D, o.rz * D); it.scale.set(o.sx || 0.001, o.sy || 0.001, o.sz || 0.001); }
       const u = it.material.uniforms; u.color.value.set(o.color || '#c8c8c8'); u.over.value = o.overrideColor ? 1 : 0; u.glow.value = o.glow ? 1 : 0;
-      it.material.side = o.doubleSided ? THREE.DoubleSide : THREE.FrontSide; it.visible = !o.hiddenInEditor;
+      it.material.side = o.doubleSided ? THREE.DoubleSide : THREE.FrontSide; it.visible = !o.hiddenInEditor; this.lampShape(it, o); this.useBaked(it, o);
     }
-    for (const [id, it] of this.items) if (!seen.has(id)) { if (this.gizmo.object === it) this.gizmo.detach(); it.removeFromParent(); this.items.delete(id); }
+    for (const [id, it] of this.items) if (!seen.has(id)) { if (this.gizmo.object === it) this.gizmo.detach(); it.removeFromParent(); this.items.delete(id); this.dropBaked(id); }
     const c = st.camera; this.camIcon.position.set(c.x, c.y, -c.z); this.camIcon.rotation.set(c.pitch * D, -c.yaw * D, 0, 'YXZ');
     this.pick();
+  }
+  /** Show static objects exactly as they were lit for the game, until they are edited. */
+  setBaked(list) {
+    if (!list) return; const live = new Set();
+    for (const b of list) {
+      const o = S.scene.objects.find(x => x.id === b.id); if (!o) continue; live.add(b.id);
+      const pos = [], col = []; for (const f of b.faces) for (let i = 1; i + 1 < f.v.length; i++) for (const k of [f.v[0], f.v[i + 1], f.v[i]]) { const v = b.verts[k]; pos.push(v[0], v[1], -v[2]); col.push(f.rgb[0] / 255, f.rgb[1] / 255, f.rgb[2] / 255); }
+      this.dropBaked(b.id); if (!pos.length) continue;
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true })); m.userData.key = this.shapeKey(o); this.baked.set(b.id, m); this.scene.add(m);
+    }
+    for (const id of [...this.baked.keys()]) if (!live.has(id)) this.dropBaked(id);
+    for (const o of S.scene.objects) { const it = this.items.get(o.id); if (it) this.useBaked(it, o); }
+  }
+  shapeKey(o) { return JSON.stringify([o.x, o.y, o.z, o.rx, o.ry, o.rz, o.sx, o.sy, o.sz, o.mesh, o.color, o.glow, o.doubleSided, o.overrideColor, o.mobility]); }
+  dropBaked(id) { const m = this.baked.get(id); if (m) { m.removeFromParent(); m.geometry.dispose(); m.material.dispose(); this.baked.delete(id); } }
+  useBaked(it, o) { const b = this.baked.get(o.id), ok = !!b && b.userData.key === this.shapeKey(o); if (b) b.visible = ok && it.visible; it.material.visible = !ok; }
+  /** Range sphere or cone of a lamp, visible while it is selected. */
+  lampShape(it, o) {
+    const l = o.light && { ...DEFAULT_LIGHT, ...o.light }, key = l ? [l.type, l.range, l.angle, l.color, o.sx, o.sy, o.sz].join() : ''; if (it.userData.lamp === key) return; it.userData.lamp = key; it.getObjectByName('sel')?.removeFromParent(); const mk = it.getObjectByName('mark');
+    if (!l) { if (!it.userData.empty) this.outline(it); return; }
+    if (mk) mk.material.color.set(l.color);
+    const p = [], arc = f => { for (let i = 0; i < 40; i++) p.push(...f(i / 40 * 2 * Math.PI), ...f((i + 1) / 40 * 2 * Math.PI)); }, R = l.range;
+    if (l.type === 'spot') { const a = l.angle * D / 2, r = R * Math.sin(a), z = -R * Math.cos(a); arc(t => [r * Math.cos(t), r * Math.sin(t), z]); for (const t of [0, 1, 2, 3]) p.push(0, 0, 0, r * Math.cos(t * Math.PI / 2), r * Math.sin(t * Math.PI / 2), z); }
+    else { arc(t => [R * Math.cos(t), R * Math.sin(t), 0]); arc(t => [R * Math.cos(t), 0, R * Math.sin(t)]); arc(t => [0, R * Math.cos(t), R * Math.sin(t)]); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); const e = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: l.color, transparent: true, opacity: 0.7 })); e.name = 'sel'; e.visible = o.id === S.sel; e.scale.set(1 / (o.sx || 1), 1 / (o.sy || 1), 1 / (o.sz || 1)); it.add(e);
   }
   emptyMark() { const g = new THREE.BufferGeometry(); const a = 0.35; g.setAttribute('position', new THREE.Float32BufferAttribute([-a, 0, 0, a, 0, 0, 0, -a, 0, 0, a, 0, 0, 0, -a, 0, 0, a], 3)); const l = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xffd23f })); l.name = 'mark'; return l; }
   outline(it) { it.getObjectByName('sel')?.removeFromParent(); if (it.userData.empty) return; const e = new THREE.LineSegments(new THREE.EdgesGeometry(it.geometry, 10), new THREE.LineBasicMaterial({ color: 0xffa31a })); e.name = 'sel'; e.visible = false; it.add(e); }
@@ -81,7 +110,7 @@ export class Viewport {
     if (S.tool === 'translate') { o.x = r(it.position.x); o.y = r(it.position.y); o.z = r(-it.position.z); }
     if (S.tool === 'rotate') { const e = new THREE.Euler().setFromQuaternion(it.quaternion, 'YXZ'); o.rx = r(e.x / D); o.ry = r(-e.y / D); o.rz = r(e.z / D); }
     if (S.tool === 'scale') { o.sx = r(it.scale.x); o.sy = r(it.scale.y); o.sz = r(it.scale.z); }
-    emit('transform'); if (done) commit();
+    this.useBaked(it, o); emit('transform'); if (done) commit();
   }
   focus() { const it = this.items.get(S.sel); if (!it) return; const s = new THREE.Box3().setFromObject(it).getBoundingSphere(new THREE.Sphere()); const f = new THREE.Vector3(); this.cam.getWorldDirection(f); this.pos.copy(s.center).addScaledVector(f, -Math.max(2, s.radius * 2.6)); }
   /** A point in front of the camera, on the floor if possible: where new objects go. */

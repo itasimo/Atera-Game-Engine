@@ -6,11 +6,10 @@ import { API } from '../lang/api.js';
 import { Player } from './player.js';
 import * as files from './files.js';
 import { thumbnails, meshThumb } from './thumbs.js';
-import { exportSb3 } from '../engine/game.js';
 import { PRIMITIVES, parseObj } from '../engine/meshes.js';
-import { DEFAULT_SETTINGS } from '../engine/bake.js';
-import { coinGame, blankGame } from '../engine/templates.js';
-import { parseAteraScript, scriptProps } from '../lang/aterascript.js';
+import { DEFAULT_SETTINGS, DEFAULT_LIGHT } from '../engine/bake.js';
+import { coinGame, blankGame, houseGame } from '../engine/templates.js';
+import { scriptProps } from '../lang/aterascript.js';
 
 const app = document.getElementById('app');
 const NEW_SCRIPT = `// Runs on every object that has this script. "self" is that object.\nprop speed = 90\n\non start {\n\n}\n\non update {\n  self.yaw += speed * dt\n}\n`;
@@ -24,8 +23,8 @@ let homeType = 'coin';
 function home() {
   stop(); ed = null; document.title = 'Atera';
   const name = h('input', { value: 'My Game', id: 'pn' });
-  const tpl = h('select', { id: 'pt', onchange: () => { homeType = tpl.value; } }, h('option', { value: 'coin' }, 'Coin Island (playable example)'), h('option', { value: 'blank' }, 'Blank scene')); tpl.value = homeType;
-  const create = () => { const s = homeType === 'coin' ? coinGame() : blankGame(); s.name = name.value.trim() || 'My Game'; open(s); };
+  const tpl = h('select', { id: 'pt', onchange: () => { homeType = tpl.value; } }, h('option', { value: 'coin' }, 'Coin Island (playable example)'), h('option', { value: 'house' }, 'House with lamps (example)'), h('option', { value: 'blank' }, 'Blank scene')); tpl.value = homeType;
+  const create = () => { const s = { coin: coinGame, house: houseGame, blank: blankGame }[homeType](); s.name = name.value.trim() || 'My Game'; open(s); };
   const rec = files.desktop ? files.recents() : [];
   app.replaceChildren(h('div.home', {},
     h('aside', {}, h('div.brand', {}, h('img', { src: '/icon.svg', alt: '' }), 'Atera'),
@@ -59,24 +58,29 @@ async function leave() {
 }
 const goHome = async () => { if (await leave()) { S.dirty = false; home(); } };
 async function exportGame() {
-  const r = compile(); if (!r) { showLog(); return toast('Fix the errors in the Output Log first', true); }
+  const r = await compile(); if (!r) { showLog(); return toast('Fix the errors in the Output Log first', true); }
   try { const p = await files.save(r.data, S.scene.name, 'sb3', 'Scratch project'); if (p) { log('info', `Exported ${p}: ${r.stats.blocks} blocks, ${r.stats.faces} faces, ${kb(r.data.length)}`); toast('Exported. On scratch.mit.edu: Create, then File > Load from your computer.'); } } catch (e) { toast('Could not export: ' + (e.message || e), true); }
 }
 const kb = n => n > 1e6 ? (n / 1e6).toFixed(2) + ' MB' : Math.ceil(n / 1000) + ' KB';
 
 // ---------------------------------------------------------------- compile, play, log
-function compile() {
-  problems = []; let r = null;
-  for (const [name, src] of Object.entries(S.scene.assets.scripts)) try { parseAteraScript(src); } catch (e) { problems.push({ unit: name, message: e.message, line: e.line || 1, column: e.column || 0, start: e.start, end: e.end }); }
-  if (!problems.length) try { r = exportSb3(S.scene); } catch (e) { if (!e.line) console.error(e); problems.push({ unit: e.unit?.name || e.unit, message: e.message, line: e.line, column: e.column, start: e.start, end: e.end }); }
-  ed.code.diagnose(problems.find(p => p.unit === ed.code.name)); ed.stats = r?.stats; ed.size = r?.data.length;
+const worker = new Worker(new URL('./build.worker.js', import.meta.url), { type: 'module' }); let buildId = 0; const waiting = new Map();
+worker.onmessage = ({ data }) => { waiting.get(data.id)?.(data); waiting.delete(data.id); };
+worker.onerror = e => { console.error(e); for (const [id, f] of waiting) f({ id, problems: [{ message: 'The compiler stopped: ' + (e.message || 'unknown error') }], result: null }); waiting.clear(); };
+/** Build the game in the background. Returns null when there are errors. */
+async function compile() {
+  const id = ++buildId, me = ed, d = await new Promise(ok => { waiting.set(id, ok); worker.postMessage({ id, scene: S.scene }); });
+  if (id !== buildId || ed !== me) return d.result; // a newer build is on its way: let that one update the screen
+  problems = d.problems; const r = d.result; for (const p of problems) if (p.crash) console.error(p.crash);
+  ed.code.diagnose(problems.find(p => p.unit === ed.code.name)); ed.stats = r?.stats; ed.view.setBaked(r?.baked); ed.size = r?.data.length;
+  if (r) for (const w of r.stats.warnings) if (!logs.some(l => l.text === w)) logs.push({ kind: 'warn', text: w });
   status(); tabs(); drawLog(); return r;
 }
-let compileTimer; const later = () => { clearTimeout(compileTimer); compileTimer = setTimeout(() => { if (ed && !player) compile(); }, 450); };
+let compileTimer; const later = () => { clearTimeout(compileTimer); compileTimer = setTimeout(() => { if (!ed || player) return; if (waiting.size) later(); else compile(); }, 450); };
 async function play() {
   if (player || starting) return stop();
-  const r = compile(); if (!r) { showLog(); return toast('Fix the errors in the Output Log first', true); }
-  starting = true; const canvas = h('canvas', { width: 480, height: 360 }); const meter = h('div.meter', {}, 'Loading…');
+  starting = true; toolbar(); const r = await compile(); if (!starting) return; if (!r) { stop(); showLog(); return toast('Fix the errors in the Output Log first', true); }
+  const canvas = h('canvas', { width: 480, height: 360 }); const meter = h('div.meter', {}, 'Loading…');
   ed.playbox.replaceChildren(h('div.screen', {}, canvas), meter); ed.playbox.hidden = false; ed.view.paused = true; setTab('viewport'); toolbar();
   const p = new Player(canvas);
   try { await p.load(r.data); } catch (e) { starting = false; p.stop(); stop(); console.error(e); return toast('The Scratch player could not start: ' + (e.message || e), true); }
@@ -103,6 +107,10 @@ function drawLog() {
 const showLog = () => { ed.bottomTab = 'log'; bottom(); };
 
 // ---------------------------------------------------------------- object actions
+function addLight(type) {
+  const [x, , z] = ed.view.dropPoint(); const o = { id: newId(), name: uniqueName(type === 'spot' ? 'Spotlight' : 'Lamp'), tag: '', mesh: 'empty', x, y: 3, z, rx: type === 'spot' ? -90 : 0, ry: 0, rz: 0, sx: 1, sy: 1, sz: 1, color: '#ffffff', mobility: 'static', solid: false, visible: true, layer: 1, scripts: [], light: { ...DEFAULT_LIGHT, type, ...(type === 'spot' ? { range: 12, intensity: 1.3 } : {}) } };
+  S.scene.objects.push(o); S.sel = o.id; commit(); emit('select');
+}
 function add(mesh, at) {
   const [x, y, z] = at || ed.view.dropPoint(); const label = PRIMITIVES[mesh]?.label.replace(/ \(.*/, '') || (mesh === 'empty' ? 'Empty' : mesh.replace(/\W+/g, ' ').trim());
   const o = { id: newId(), name: uniqueName(label), tag: '', mesh, x, y: y + (mesh === 'plane' || mesh === 'empty' ? 0 : 0.5), z, rx: 0, ry: 0, rz: 0, sx: 1, sy: 1, sz: 1, color: '#c8ccd2', mobility: 'static', solid: false, visible: true, layer: 1, scripts: [] };
@@ -115,7 +123,7 @@ function remove() { const o = selected(); if (!o) return; S.scene.objects = S.sc
 let clip = null;
 const paste = () => { if (!clip) return; const c = { ...structuredClone(clip), id: newId(), name: uniqueName(clip.name), x: clip.x + 1 }; S.scene.objects.push(c); S.sel = c.id; commit(); emit('select'); };
 const objectMenu = e => { e.preventDefault(); menu(e.clientX, e.clientY, [{ label: 'Focus', key: 'F', run: () => ed.view.focus() }, { label: 'Duplicate', key: 'Ctrl+D', run: duplicate }, { label: 'Delete', key: 'Del', run: remove }]); };
-const addItems = () => [{ title: 'Shapes' }, ...Object.entries(PRIMITIVES).map(([k, p]) => ({ label: p.label, icon: 'cube', run: () => add(k) })), '-', { label: 'Empty (for scripts)', icon: 'empty', run: () => add('empty') }, ...(Object.keys(S.scene.assets.meshes).length ? ['-', { title: 'Imported meshes' }, ...Object.keys(S.scene.assets.meshes).map(k => ({ label: k, icon: 'cube', run: () => add(k) }))] : [])];
+const addItems = () => [{ title: 'Shapes' }, ...Object.entries(PRIMITIVES).map(([k, p]) => ({ label: p.label, icon: 'cube', run: () => add(k) })), '-', { title: 'Lights' }, { label: 'Point light', icon: 'bulb', run: () => addLight('point') }, { label: 'Spotlight', icon: 'spot', run: () => addLight('spot') }, '-', { label: 'Empty (for scripts)', icon: 'empty', run: () => add('empty') }, ...(Object.keys(S.scene.assets.meshes).length ? ['-', { title: 'Imported meshes' }, ...Object.keys(S.scene.assets.meshes).map(k => ({ label: k, icon: 'cube', run: () => add(k) }))] : [])];
 
 // ---------------------------------------------------------------- assets
 async function importFiles() {
@@ -176,14 +184,15 @@ function details() {
   const n3 = (label, ks, step, min) => field(label, h('div.v3', {}, ks.map((k, i) => { const f = num(o[k], v => put(k, v), { step, axis: 'xyz'[i], label: label + ' ' + 'XYZ'[i], min }); live.push([f, k]); return f; })));
   const meshes = [...Object.entries(PRIMITIVES).map(([k, p]) => [k, p.label]), ['empty', 'None (empty)'], ...Object.keys(S.scene.assets.meshes).map(k => [k, k])];
   const imported = S.scene.assets.meshes[o.mesh]?.faces.some(f => f.color);
-  ed.details.replaceChildren(
-    h('div.dhead', {}, icon(o.mesh === 'empty' ? 'empty' : 'cube'), h('input', { value: o.name, 'aria-label': 'Name', onchange: e => { const v = e.target.value.trim(); if (!v) return void (e.target.value = o.name); o.name = v === o.name ? v : uniqueName(v); commit(); } })),
+  ed.details.replaceChildren(...[
+    h('div.dhead', {}, icon(o.light ? (o.light.type === 'spot' ? 'spot' : 'bulb') : o.mesh === 'empty' ? 'empty' : 'cube'), h('input', { value: o.name, 'aria-label': 'Name', onchange: e => { const v = e.target.value.trim(); if (!v) return void (e.target.value = o.name); o.name = v === o.name ? v : uniqueName(v); commit(); } })),
     sec('Transform', n3('Location', ['x', 'y', 'z'], 0.25), n3('Rotation', ['rx', 'ry', 'rz'], 5), n3('Scale', ['sx', 'sy', 'sz'], 0.25, 0)),
-    sec('Mesh', choose('Mesh', o.mesh, meshes, v => { o.mesh = v; commit(); }),
+    o.light ? lightSection(o) : null,
+    o.light ? null : sec('Mesh', choose('Mesh', o.mesh, meshes, v => { o.mesh = v; commit(); }),
       imported ? check('Single color', !!o.overrideColor, v => { o.overrideColor = v; commit(); }) : null,
       !imported || o.overrideColor ? pickColor('Color', o.color, v => put('color', v)) : null,
-      check('Glow (no shading)', !!o.glow, v => put('glow', v)), check('Double-sided', !!o.doubleSided, v => put('doubleSided', v)), check('Visible', o.visible !== false, v => put('visible', v))),
-    sec('Gameplay', choose('Mobility', o.mobility, [['static', 'Static (fastest)'], ['movable', 'Movable']], v => put('mobility', v)), check('Solid', !!o.solid, v => put('solid', v)),
+      check('Glow (no shading)', !!o.glow, v => put('glow', v)), check('Double-sided', !!o.doubleSided, v => put('doubleSided', v)), o.mobility === 'static' ? check('Casts shadows', o.castShadow !== false, v => put('castShadow', v)) : null, check('Visible', o.visible !== false, v => put('visible', v))),
+    o.light ? null : sec('Gameplay', choose('Mobility', o.mobility, [['static', 'Static (fastest)'], ['movable', 'Movable']], v => put('mobility', v)), check('Solid', !!o.solid, v => put('solid', v)),
       field('Tag', h('input', { value: o.tag || '', placeholder: 'e.g. Coin', 'aria-label': 'Tag', onchange: e => put('tag', e.target.value.trim()) })),
       choose('Draw order', String(o.layer ?? 1), [['0', 'Background (floors)'], ['1', 'Normal'], ['2', 'Foreground']], v => put('layer', +v))),
     sec('Scripts', (o.scripts || []).map((s, i) => {
@@ -193,7 +202,12 @@ function details() {
           const v = s.props?.[p.name] ?? p.value, set = x => { (s.props ||= {})[p.name] = x; commit(o.id + s.asset + p.name); };
           return p.type === 'number' ? field(p.name, num(v, set, { step: Math.abs(p.value) >= 20 ? 5 : Math.abs(p.value) >= 2 ? 0.5 : 0.1, label: p.name })) : p.type === 'boolean' ? check(p.name, v, set) : p.type === 'color' ? pickColor(p.name, v, set) : field(p.name, h('input', { value: v, 'aria-label': p.name, onchange: e => set(e.target.value) }));
         }));
-    }), h('div.note', {}, h('button.btn', { onclick: e => menu(e.clientX, e.clientY, [...Object.keys(S.scene.assets.scripts).filter(k => !o.scripts?.some(s => s.asset === k)).map(k => ({ label: k, icon: 'code', run: () => { (o.scripts ||= []).push({ asset: k, props: {} }); commit(); } })), '-', { label: 'New script…', icon: 'plus', run: () => newScript(o) }]) }, icon('plus', 14), 'Add script'))));
+    }), h('div.note', {}, h('button.btn', { onclick: e => menu(e.clientX, e.clientY, [...Object.keys(S.scene.assets.scripts).filter(k => !o.scripts?.some(s => s.asset === k)).map(k => ({ label: k, icon: 'code', run: () => { (o.scripts ||= []).push({ asset: k, props: {} }); commit(); } })), '-', { label: 'New script…', icon: 'plus', run: () => newScript(o) }]) }, icon('plus', 14), 'Add script')))].filter(Boolean));
+}
+function lightSection(o) {
+  const l = o.light = { ...DEFAULT_LIGHT, ...o.light }, put = (k, v) => { l[k] = v; commit(o.id + 'light' + k); }, n = (k, label, opt) => field(label, num(l[k], v => put(k, v), { label, ...opt }));
+  return sec('Light', choose('Type', l.type, [['point', 'Point (all around)'], ['spot', 'Spotlight (cone)']], v => { put('type', v); details(); }), pickColor('Light color', l.color, v => put('color', v)), n('intensity', 'Intensity', { step: 0.1, min: 0, max: 10 }), n('range', 'Range', { step: 0.5, min: 0.5, max: 200 }), l.type === 'spot' ? n('angle', 'Cone angle', { step: 5, min: 5, max: 170 }) : null,
+    check('Shadows', l.shadows, v => put('shadows', v)), check('On', o.visible !== false, v => { o.visible = v; commit(); }), h('div.note', {}, 'Baked into static objects, so it costs nothing in Scratch. Movable objects get brighter or darker as they pass, but do not take the light\'s color.'));
 }
 function worldSettings() {
   const st = S.scene.settings; for (const k in DEFAULT_SETTINGS) st[k] = { ...DEFAULT_SETTINGS[k], ...st[k] };
@@ -201,15 +215,16 @@ function worldSettings() {
   ed.details.replaceChildren(h('div.dhead', {}, icon('gear'), h('b', {}, 'World Settings')),
     sec('Sky and fog', b('sky', 'enabled', 'Sky gradient'), c('sky', 'top', 'Sky color'), c('sky', 'horizon', 'Horizon and fog'), b('fog', 'enabled', 'Fog'), n('fog', 'start', 'Fog start', { step: 0.05, min: 0, max: 0.95 })),
     sec('Sun', n('sun', 'yaw', 'Direction', { step: 5 }), n('sun', 'pitch', 'Height', { step: 5, min: -90, max: 90 }), c('sun', 'color', 'Light color'), n('sun', 'ambient', 'Ambient', { step: 0.05, min: 0, max: 1 })),
+    sec('Baked light', b('bake', 'shadows', 'Shadows'), n('bake', 'indoor', 'Light in closed rooms', { step: 0.05, min: 0, max: 1 }), n('bake', 'faces', 'Detail (extra faces)', { step: 50, min: 0, max: 3000 }), h('div.note', {}, 'Faces of static objects are split where light changes, up to this many times. More detail costs frame time.')),
     sec('Start camera', field('Location', h('div.v3', {}, ['x', 'y', 'z'].map(k => num(st.camera[k], v => { st.camera[k] = v; commit('cam' + k); }, { step: 0.5, axis: k, label: 'Camera ' + k })))), n('camera', 'yaw', 'Yaw', { step: 5 }), n('camera', 'pitch', 'Pitch', { step: 5, min: -90, max: 90 }), n('camera', 'fov', 'Field of view', { step: 5, min: 30, max: 120 }), n('camera', 'far', 'Draw distance', { step: 5, min: 5, max: 500 }),
       h('div.note', {}, h('button.btn', { onclick: () => { Object.assign(st.camera, ed.view.view()); commit(); } }, icon('camera', 14), 'Set from this view'))),
-    sec('Rendering', n('render', 'maxFace', 'Split faces over', { step: 1, min: 1, max: 100 }), h('div.note', {}, 'Big faces are cut into pieces of this size so they sort correctly. Smaller is more accurate and slower.')));
+    sec('Rendering', n('render', 'lod', 'LOD distance', { step: 0.25, min: 0, max: 10 }), h('div.note', {}, 'Objects that look small use simpler meshes, made automatically. Higher keeps detail for longer; 0 turns it off.'), n('render', 'maxFace', 'Split faces over', { step: 1, min: 1, max: 100 }), h('div.note', {}, 'Big faces are cut into pieces of this size so they sort correctly. Smaller is more accurate and slower.')));
 }
 let filter = '';
 function outliner() {
   if (!ed) return; const f = filter.toLowerCase();
   ed.outliner.replaceChildren(...S.scene.objects.filter(o => !f || (o.name + ' ' + o.tag + ' ' + o.mesh).toLowerCase().includes(f)).map(o => h('div.item' + (o.id === S.sel ? '.on' : ''), { role: 'option', tabIndex: -1, 'aria-selected': o.id === S.sel, onclick: () => select(o.id), ondblclick: () => { select(o.id); ed.view.focus(); }, oncontextmenu: e => { select(o.id); objectMenu(e); } },
-    h('button', { title: 'Hide in editor', 'aria-label': 'Hide in editor', onclick: e => { e.stopPropagation(); o.hiddenInEditor = !o.hiddenInEditor; commit(); } }, icon(o.hiddenInEditor ? 'eyeoff' : 'eye', 14)), h('span.sw', { style: `background:${o.mesh === 'empty' ? 'transparent' : o.color}` }), h('span.nm', {}, o.name), h('span.ty', {}, o.tag || (o.scripts?.length ? o.scripts[0].asset : '')))));
+    h('button', { title: 'Hide in editor', 'aria-label': 'Hide in editor', onclick: e => { e.stopPropagation(); o.hiddenInEditor = !o.hiddenInEditor; commit(); } }, icon(o.hiddenInEditor ? 'eyeoff' : 'eye', 14)), h('span.sw', { style: `background:${o.light ? o.light.color : o.mesh === 'empty' ? 'transparent' : o.color}` }), h('span.nm', {}, o.name), h('span.ty', {}, o.tag || (o.scripts?.length ? o.scripts[0].asset : '')))));
   ed.count.textContent = `${S.scene.objects.length} objects`; ed.outliner.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
 }
 let cat = 'all';
@@ -247,7 +262,7 @@ function toolbar() {
 const setTool = k => { S.tool = k; emit('tool'); toolbar(); };
 function status() {
   if (!ed) return; const s = ed.stats;
-  ed.status.replaceChildren(...(s ? [`${s.faces} faces`, `${s.vertices} vertices`, `${s.blocks} blocks`, `.sb3 ${kb(ed.size)}`].map(x => h('span', {}, x)) : [h('span.badc', {}, `${problems.length} error${problems.length === 1 ? '' : 's'}`)]), h('span.grow'), s?.promoted.length ? h('span', { title: 'These objects are marked Static but a script moves them, so they are compiled as Movable' }, `Moved by scripts: ${s.promoted.join(', ')}`) : '');
+  ed.status.replaceChildren(...(s ? [`${s.faces} faces`, `${s.lodFaces} LOD faces`, `${s.blocks} blocks`, `.sb3 ${kb(ed.size)}`].map(x => h('span', {}, x)) : [h('span.badc', {}, `${problems.length} error${problems.length === 1 ? '' : 's'}`)]), h('span.grow'), s?.promoted.length ? h('span', { title: 'These objects are marked Static but a script moves them, so they are compiled as Movable' }, `Moved by scripts: ${s.promoted.join(', ')}`) : '');
 }
 function title() { if (!ed) return; ed.pname.textContent = S.scene.name + (S.dirty ? ' •' : ''); document.title = `${S.scene.name}${S.dirty ? ' •' : ''} - Atera`; }
 

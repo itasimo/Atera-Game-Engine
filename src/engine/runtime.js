@@ -13,7 +13,7 @@ export default String.raw`
 let F = 0, near = 0;
 let m1 = 0, m3 = 0, m4 = 0, m5 = 0, m6 = 0, m7 = 0, m8 = 0, m9 = 0;
 let a1 = 0, a2 = 0, a3 = 0, a4 = 0, a5 = 0, a6 = 0, a7 = 0, a8 = 0, a9 = 0, b1 = 0, b2 = 0, b3 = 0;
-let ex = 0, ey = 0, ez = 0, lx = 0, ly = 0, lz = 0, mat = 0, lo = 0;
+let ex = 0, ey = 0, ez = 0, lx = 0, ly = 0, lz = 0, mat = 0, lo = 0, glo = 0;
 let nv = 0, nf = 0, b = 0, drawn = 0;
 let polyX = [], polyY = [], polyZ = [], polyU = [], polyV = [], polyW = [];
 let near_ids = [];
@@ -210,8 +210,8 @@ function offscreen(list, limit, va, vb, vc, vd, isQuad) {
 function light(f, moving) {
   "inline";
   if (moving) {
-    if (mat > 0) $put(shade, f, mat + $at(fnx, f) * lx + $at(fny, f) * ly + $at(fnz, f) * lz);
-    else $put(shade, f, $at(fmat, f) + $at(fnx, f) * lx + $at(fny, f) * ly + $at(fnz, f) * lz);
+    if (mat > 0) $put(shade, f, mat + glo + $at(fnx, f) * lx + $at(fny, f) * ly + $at(fnz, f) * lz);
+    else $put(shade, f, $at(fmat, f) + glo + $at(fnx, f) * lx + $at(fny, f) * ly + $at(fnz, f) * lz);
   }
 }
 function insertTri(f, va, vb, vc) {
@@ -281,12 +281,29 @@ function transform(first, count, r1, r2, r3, r4, r5, r6, r7, r8, r9, tx, ty, tz)
     i += 1;
   });
 }
-function emitFaces(o, moving, zc, R, border) {
+function emitFaces(g, moving, zc, R, border) {
   "inline";
+  // g: which version of the mesh to draw (far objects use simpler ones)
   if (zc - R > SAFE_NEAR) {
-    if (border) { faces($at(oT0, o), $at(oTN, o), false, moving, true); faces($at(oQ0, o), $at(oQN, o), true, moving, true); }
-    else { faces($at(oT0, o), $at(oTN, o), false, moving, false); faces($at(oQ0, o), $at(oQN, o), true, moving, false); }
-  } else { facesNear($at(oT0, o), $at(oTN, o), false, moving); facesNear($at(oQ0, o), $at(oQN, o), true, moving); }
+    if (border) { faces($at(oT0, g), $at(oTN, g), false, moving, true); faces($at(oQ0, g), $at(oQN, g), true, moving, true); }
+    else { faces($at(oT0, g), $at(oTN, g), false, moving, false); faces($at(oQ0, g), $at(oQN, g), true, moving, false); }
+  } else { facesNear($at(oT0, g), $at(oTN, g), false, moving); facesNear($at(oQ0, g), $at(oQN, g), true, moving); }
+}
+
+/** Ease the light on a movable object towards what the baked light grid says about the place where it is. */
+function probe(o) {
+  "inline";
+  let ix = Math.floor(($at(oX, o) - PX0) / PCELL), iy = Math.floor(($at(oY, o) - PY0) / PCELL), iz = Math.floor(($at(oZ, o) - PZ0) / PCELL);
+  if (ix < 0) ix = 0; else if (ix > PNX - 1) ix = PNX - 1;
+  if (iy < 0) iy = 0; else if (iy > PNY - 1) iy = PNY - 1;
+  if (iz < 0) iz = 0; else if (iz > PNZ - 1) iz = PNZ - 1;
+  const p = (iy * PNZ + iz) * PNX + ix + 1;
+  let k = 0.25;
+  if (time < 0.3) k = 1;
+  $put(oPO, o, $at(oPO, o) + ($at(pO, p) - $at(oPO, o)) * k);
+  $put(oPX, o, $at(oPX, o) + ($at(pX, p) - $at(oPX, o)) * k);
+  $put(oPY, o, $at(oPY, o) + ($at(pY, p) - $at(oPY, o)) * k);
+  $put(oPZ, o, $at(oPZ, o) + ($at(pZ, p) - $at(oPZ, o)) * k);
 }
 
 function render() {
@@ -310,13 +327,15 @@ function render() {
       if (Math.abs($at(oSZ, o)) > s) s = Math.abs($at(oSZ, o));
       R *= s;
     }
-    if (zc > NEAR - R) if (zc - R < camFar) {
+    if (zc > NEAR - R) if (zc - R < camFar) if (R * F > 0.8 * zc) { // in front, near enough, bigger than a pixel
       const xc = Math.abs(m1 * px + m3 * pz);
       if (xc - R * kx < 240 * zc) {
         const yc = Math.abs(m4 * px + m5 * py + m6 * pz);
         if (yc - R * ky < 180 * zc) {
           const border = xc + R * kx > 240 * zc || yc + R * ky > 180 * zc;
           lo = $at(oLayer, o);
+          let g = o;
+          if (LODS) if (zc > $at(oFar1, o)) { g = $at(oLod, o); if (zc > $at(oFar2, o)) g += 1; }
           if ($at(oDyn, o)) {
             const cx1 = $cos($at(oRX, o)), sx1 = $sin($at(oRX, o)), cy1 = $cos($at(oRY, o)), sy1 = $sin($at(oRY, o)), cz1 = $cos($at(oRZ, o)), sz1 = $sin($at(oRZ, o));
             const r1 = cy1 * cz1 - sy1 * sx1 * sz1, r2 = -cy1 * sz1 - sy1 * sx1 * cz1, r3 = sy1 * cx1;
@@ -329,15 +348,21 @@ function render() {
             b1 = m1 * px + m3 * pz; b2 = m4 * px + m5 * py + m6 * pz; b3 = zc;
             // eye and sun in object space: every face test becomes a single dot product
             ex = -(px * r1 + py * r4 + pz * r7) / s1; ey = -(px * r2 + py * r5 + pz * r8) / s2; ez = -(px * r3 + py * r6 + pz * r9) / s3;
+            if (PROBES) {
+              probe(o);
+              lx = $at(oPX, o) * r1 + $at(oPY, o) * r4 + $at(oPZ, o) * r7; ly = $at(oPX, o) * r2 + $at(oPY, o) * r5 + $at(oPZ, o) * r8; lz = $at(oPX, o) * r3 + $at(oPY, o) * r6 + $at(oPZ, o) * r9;
+              glo = $at(oPO, o);
+            } else {
             lx = sunX * r1 + sunY * r4 + sunZ * r7; ly = sunX * r2 + sunY * r5 + sunZ * r8; lz = sunX * r3 + sunY * r6 + sunZ * r9;
+            }
             mat = $at(oMat, o);
-            transform($at(oV0, o), $at(oVN, o), a1, a2, a3, a4, a5, a6, a7, a8, a9, b1, b2, b3);
-            emitFaces(o, true, zc, R, border);
+            transform($at(oV0, g), $at(oVN, g), a1, a2, a3, a4, a5, a6, a7, a8, a9, b1, b2, b3);
+            emitFaces(g, true, zc, R, border);
           } else {
             ex = camX; ey = camY; ez = camZ;
             // already in world space: the camera matrix is enough (and it never tilts, so x ignores height)
-            transform($at(oV0, o), $at(oVN, o), m1, 0, m3, m4, m5, m6, m7, m8, m9, w1, w2, w3);
-            emitFaces(o, false, zc, R, border);
+            transform($at(oV0, g), $at(oVN, g), m1, 0, m3, m4, m5, m6, m7, m8, m9, w1, w2, w3);
+            emitFaces(g, false, zc, R, border);
           }
         }
       }
