@@ -18,7 +18,7 @@ let a1 = 0, a2 = 0, a3 = 0, a4 = 0, a5 = 0, a6 = 0, a7 = 0, a8 = 0, a9 = 0, b1 =
 let ex = 0, ey = 0, ez = 0, lx = 0, ly = 0, lz = 0, mat = 0, glo = 0;
 let w1 = 0, w2 = 0, w3 = 0;
 // costume numbers, kept in variables: a number written in the block is a text for Scratch, that looks for a costume with that name
-let none = 1, zero = 0, skyc = SKYC;
+let none = 1, skyc = SKYC;
 let at_ = 0, rowIds = 0;
 let nv = 0, nf = 0, b = 0, drawn = 0;
 let nq = 0, haze_ = 0, foggy = 0, direct = 0, least = 0, most = 0, nt = 0, tick = 0;
@@ -828,20 +828,79 @@ function hudText(text, x, y, size, color) {
     cx += 6 * s;
   }
 }
-/** The same with one stamp per letter; first: number of the costume before "A" in this color. */
-function hudStamps(text, x, y, size, first) {
-  if (STAMPS) { $ghost(0); $bright(0); }
-  let cx = x;
-  for (let i = 1; i <= $len(text); i++) {
-    const g = $indexOf(glyphs, $letter(text, i));
-    if (g > 0) { $goto(cx, y); $costume(first + g); $scale(size * 1.6667); $stamp(); $costume(none); $scale(1 / 0); }
-    cx += size;
+// What scripts show on screen, in order: slot 1 is the first text() of the frame. A slot is one picture, or one for each letter.
+// Nothing happens while slots stay the same. hudK: which place in the scripts it comes from, hudT: its text after a "_", or the number of the picture.
+let hudN = 0, hudWas = 0, hudFrom = 0, hudUsed = 0, hudDirty = 0, hudNeed = 0;
+function hudReset() {
+  for (let i = 1; i <= HUD_SLOTS; i++) $put(hudK, i, 0);
+  for (let i = 1; i <= HUD_PIECES; i++) { $put(hudC, i, 0); $put(hudNew, i, 1); }
+  hudDirty = 1;
+}
+/** Position and size are fixed numbers. */
+function hudSame(k, text, x, y, size) {
+  hudN += 1;
+  if (!($at(hudK, hudN) == k && $at(hudT, hudN) == text)) hudSet(k, text, x, y, size);
+}
+function hudMoving(k, text, x, y, size) {
+  hudN += 1;
+  if (!($at(hudK, hudN) == k && $at(hudT, hudN) == text && $at(hudX, hudN) == x && $at(hudY, hudN) == y && $at(hudS, hudN) == size)) hudSet(k, text, x, y, size);
+}
+function hudBarStep(k, x, y, value) {
+  let v = Math.round(value * HUD_BAR);
+  if (v > HUD_BAR) v = HUD_BAR;
+  if (v < 1) { v = 0; if (value > 0.01) v = 1; }
+  hudMoving(k, v, x, y, 60);
+}
+function hudSet(k, text, x, y, size) {
+  if (hudN <= HUD_SLOTS) {
+    let n = 1;
+    if ($at(hudF, k) > 0) n = $len(text) - 1;
+    let fits = 0;
+    if ($at(hudK, hudN) > 0) if ($at(hudL, hudN) == n) fits = 1;
+    $put(hudK, hudN, k); $put(hudT, hudN, text); $put(hudX, hudN, x); $put(hudY, hudN, y); $put(hudS, hudN, size); $put(hudL, hudN, n);
+    if (fits) hudPlace(hudN);
+    else if (hudFrom == 0) hudFrom = hudN;
   }
 }
-/** A text that never changes: one stamp. The costume arrives as text when it is a fixed number, so it is made a number first. */
-function hudLabel(x, y, size, costume) {
-  if (STAMPS) { $ghost(0); $bright(0); }
-  $goto(x, y); $costume(costume - zero); $scale(size * 1.6667); $stamp(); $costume(none); $scale(1 / 0);
+function hudPlace(s) {
+  const k = $at(hudK, s), f = $at(hudF, k), size = $at(hudS, s), y = $at(hudY, s), w = size * $at(hudW, k);
+  let x = $at(hudX, s), p = $at(hudP, s), inside = 0;
+  if (y < 180) if (y + size * $at(hudH, k) > -180) inside = 1;
+  for (let i = 1; i <= $at(hudL, s); i++) {
+    let c = 0;
+    // Scratch does not let a sprite leave the screen, so hide it there
+    if (inside) if (x < 240) if (x + w > -240) {
+      if (f > 0) { c = $indexOf(glyphs, $letter($at(hudT, s), i + 1)); if (c > 0) c += f; }
+      else c = $at(hudT, s) - f;
+    }
+    p += 1;
+    hudPiece(p, c, x, y, size * 1.6667);
+    x += size;
+  }
+}
+function hudPiece(p, c, x, y, size) {
+  if (!($at(hudC, p) == c && $at(hudPX, p) == x && $at(hudPY, p) == y && $at(hudPS, p) == size)) {
+    $put(hudC, p, c); $put(hudPX, p, x); $put(hudPY, p, y); $put(hudPS, p, size); $put(hudNew, p, 1);
+    hudDirty = 1;
+  }
+}
+/** End of the frame: move the pieces when texts appeared, disappeared or changed length, then wake up the clones. */
+function hudEnd() {
+  if (hudN > HUD_SLOTS) hudN = HUD_SLOTS;
+  if (hudN != hudWas || hudFrom > 0) {
+    if (hudFrom == 0) hudFrom = hudN + 1;
+    let p = 0;
+    if (hudFrom > 1) p = $at(hudP, hudFrom - 1) + $at(hudL, hudFrom - 1);
+    for (let s = hudFrom; s <= hudN; s++) { $put(hudP, s, p); hudPlace(s); p += $at(hudL, s); }
+    if (p > HUD_PIECES) p = HUD_PIECES;
+    for (let q = p + 1; q <= hudUsed; q++) hudPiece(q, 0, 0, 0, 0);
+    for (let s = hudN + 1; s <= hudWas; s++) $put(hudK, s, 0);
+    hudUsed = p;
+    if (p > hudNeed) hudNeed = p;
+    hudWas = hudN; hudFrom = 0;
+  }
+  if (hudDirty) { hudDirty = 0; $hudChanged(); }
+  hudN = 0;
 }
 function hudRect(x, y, w, h, color) { $color(color); quad(x, y, x + w, y, x + w, y + h, x, y + h); }
 function hudBar(x, y, w, h, value, color, back) {

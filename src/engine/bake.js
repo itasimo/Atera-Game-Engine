@@ -6,7 +6,6 @@ import { simplify } from './lod.js';
 import { visibility } from './visibility.js';
 import { bury, tree, hull } from './order.js';
 import { svgAsset } from '../compiler/sb3.js';
-import { textCostume, LETTERS } from './font.js';
 import { impostors, VIEWS, TILTS } from './impostor.js';
 import { reach, FALL, INV } from './moving.js';
 
@@ -60,16 +59,6 @@ export class Baker {
     const key = hex.toLowerCase() + (glow ? '*' : '');
     if (!this.index.has(key)) { this.index.set(key, this.mats.size); this.mats.set(key, null); }
     return this.index.get(key) * LEVELS * this.fogs;
-  }
-  /** Register a color of the texts on screen; returns the number before its first letter costume, or -1 when there are too many. */
-  letters(hex) {
-    hex = hex.toLowerCase(); if (this.fonts.has(hex)) return this.fonts.get(hex); if (this.fonts.size === 4) return -1;
-    this.fonts.set(hex, 1 + this.costumes.length); this.costumes.push(...LETTERS.map(ch => textCostume(ch, hex))); return this.fonts.get(hex); // costume 1 is the blank one
-  }
-  /** Register a text that never changes: one costume for all of it. Returns its number, or -1 when there are too many. */
-  label(text, hex) {
-    const key = text + hex.toLowerCase(); if (!this.labels.has(key)) { if (this.labels.size === 200 || text.length > 80) return -1; this.costumes.push(textCostume(text, hex.toLowerCase())); this.labels.set(key, 1 + this.costumes.length); }
-    return this.labels.get(key);
   }
   /** Register a color that a moving lamp can have; returns where its numbers start in lStep, lGain and lMax. */
   lampColor(hex) { hex = hex.toLowerCase(); let i = this.lampColors.indexOf(hex); if (i < 0) i = this.lampColors.push(hex) - 1; return i * this.lampStride; }
@@ -336,7 +325,7 @@ export class Baker {
     L.oHot = new Array(NDRAW).fill(0); L.oPow = L.iX.map((_, i) => objs[i]?.light ? objs[i].light.intensity ?? DEFAULT_LIGHT.intensity : 0); L.iPow = L.oPow.slice();
     L.oLC = L.iX.map((_, i) => this.lamps.includes(i) ? this.lampColor(objs[i].light.color || DEFAULT_LIGHT.color) : 0); L.iLC = L.oLC.slice();
     const span = Math.hypot(...[L.iX, L.iY, L.iZ].map(a => a.reduce((m, v) => Math.max(m, v), -1e9) - a.reduce((m, v) => Math.min(m, v), 1e9)));
-    const imp = impostors(distant.filter(f => f.d < Math.min(this.set.camera.far, span) * 0.8 && f.R > 0)); this.costumes = imp.costumes; this.pictures = imp.costumes.length; this.fonts = new Map(); this.labels = new Map(); L.impAt = imp.table; L.oImp = new Array(NDRAW).fill(0); L.oImpD = new Array(NDRAW).fill(0); L.oImpB = new Array(NDRAW).fill(0);
+    const imp = impostors(distant.filter(f => f.d < Math.min(this.set.camera.far, span) * 0.8 && f.R > 0)); this.costumes = imp.costumes; this.pictures = imp.costumes.length; L.impAt = imp.table; L.oImp = new Array(NDRAW).fill(0); L.oImpD = new Array(NDRAW).fill(0); L.oImpB = new Array(NDRAW).fill(0);
     for (const f of distant) if (imp.at.has(f.id)) { L.oImp[f.id - 1] = imp.at.get(f.id) + 1; L.oImpD[f.id - 1] = R3(f.unit || f.d); L.oImpB[f.id - 1] = f.dyn && !f.glow ? 2.5 : 0; }
     for (const [k, i] of [['oPO', 0], ['oPX', 1], ['oPY', 2], ['oPZ', 3]]) L[k] = L.iX.map(() => i ? sun[i - 1] * this.half : 0);
     const NV = L.vx.length, NF = L.fa.length, SV = 400 + (imp.at.size), SF = 250 + imp.at.size;

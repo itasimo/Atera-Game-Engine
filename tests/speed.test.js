@@ -29,10 +29,40 @@ test('keep 30 FPS: a slow computer gets simpler objects, a fast one gets them ba
     assert.ok(run(5, 20) <= 1, 'fast from the start'); const d = run(45, 60); assert.ok(d > 1.5, 'slow: ' + d); assert.ok(run(45, 200) < 1.7, 'has a limit'); assert.ok(run(5, 400) <= 1, 'back');
   } finally { globalThis.Date = Real; }
 });
-test('text: letters are stamps, and any color still works', async () => {
-  const scripts = c => { const g = blankGame(); g.objects = [cube('Hud', [0, 0, 0], [1, 1, 1], { scripts: [{ asset: 'H.as', props: {} }] })]; g.assets.scripts['H.as'] = `on gui {\n${c.map((x, i) => `  text("{round(time * 0)}COINS", -200, ${100 - 20 * i}, 14, ${x})`).join('\n')}\n}\n`; return g; };
-  const names = async g => { const vm = await loadVM(exportSb3(g).data); let n = 0; const s = vm.runtime._primitives.pen_stamp; vm.runtime._primitives.pen_stamp = function (...a) { n++; return s.apply(this, a); }; vm.greenFlag(); let c = 0; const cl = vm.runtime._primitives.pen_clear; vm.runtime._primitives.pen_clear = function (...a) { c++; return cl.apply(this, a); }; for (const x of vm.runtime.targets) x.blocks.resetCache(); for (let i = 0; i < 5; i++) vm.runtime._step(); return [n / c, vm.runtime.targets.find(t => !t.isStage).getCostumes().filter(k => /^A #/.test(k.name)).length]; };
-  const [one, sets] = await names(scripts(['#ffffff'])); assert.equal(sets, 1); assert.ok(one >= 6, `${one} stamps`);
-  const fixed = scripts([]); fixed.assets.scripts['H.as'] = 'on gui {\n  text("GAME OVER", -60, 0, 20)\n  text("SCORE {round(time * 0)}", -200, 100, 14)\n}\n'; assert.equal((await names(fixed))[0] - (await names(scripts([])))[0], 3, 'two fixed parts and one digit');
-  const [, many] = await names(scripts(['#ffffff', '#ff0000', '#00ff00', '#0000ff', '#ffff00', '#ff00ff'])); assert.equal(many, 4, 'at most four sets of letters');
+/** What the clones of the HUD sprite show: [costume, x, y, size]. Without a renderer the size only exists in the list. */
+const shown = vm => vm.runtime.targets.filter(t => t.getName() === 'HUD' && !t.isOriginal && t.visible).map(t => [t.getCurrentCostume().name, Math.round(t.x), Math.round(t.y), Math.round(Object.values(vm.runtime.getTargetForStage().variables).find(v => v.name === 'hudPS').value[Object.values(t.variables).find(v => v.name === 'id').value - 1])]);
+const hudGame = async code => { const g = blankGame(); g.objects = [cube('Hud', [0, 0, 0], [1, 1, 1], { scripts: [{ asset: 'H.as', props: {} }] })]; g.assets.scripts['H.as'] = code; const vm = await loadVM(exportSb3(g).data); patch(vm, 'pen_clear', () => vm.runtime.requestRedraw()); return vm; };
+const sorted = a => a.map(String).sort();
+
+test('HUD: texts and bars are clones that move, appear and disappear with what the script draws', async () => {
+  const vm = await hudGame(`var n = 0
+on update { n += 1 }
+on gui {
+  if n > 5 and n < 9 { text("PAUSE", 0, 50, 20) }
+  text("SCORE {floor(n / 4) * 25}", -200, 100, 12, #ffffff)
+  bar(-100, -100, 104, 12, n / 10, #ff0000)
+  rect(0, 0, 30, 10, #00ff00)
+  for i in 0..2 { text("A", i * 20 + n, -50, 12) }
+}
+`);
+  vm.greenFlag();
+  const want = n => { const score = String(Math.floor(n / 4) * 25), at = -200 + 72; return sorted([
+    ...(n > 5 && n < 9 ? [['"PAUSE" #ffffff', 0, 50, 33]] : []), ['"SCORE " #ffffff', -200, 100, 20], ...[...score].map((c, i) => [`${c} #ffffff`, at + 12 * i, 100, 20]),
+    ['bar 104x12 #ff0000 ' + Math.min(50, n * 5), -100, -100, 100], ['rect 30x10 #00ff00', 0, 0, 100], ['"A" #ffffff', n, -50, 20], ['"A" #ffffff', 20 + n, -50, 20]]); };
+  for (let n = 1; n < 45; n++) { vm.runtime._step(); assert.deepEqual(sorted(shown(vm)), want(n), 'frame ' + n); }
+  vm.greenFlag(); for (let n = 1; n < 12; n++) { vm.runtime._step(); assert.deepEqual(sorted(shown(vm)), want(n), 'second start, frame ' + n); }
+});
+test('HUD: restart() keeps it right, and nothing runs while nothing changes', async () => {
+  const vm = await hudGame('var n = 0\non update {\n  n += 1\n  if n == 6 { restart() }\n}\non gui {\n  if n < 3 { text("READY", 0, 0, 20) }\n  text("LIVES {3}", -200, 100, 12)\n}\n');
+  let clones = 0; patch(vm, 'control_create_clone_of', () => clones++); let sent = 0; patch(vm, 'event_broadcast', () => sent++); vm.greenFlag();
+  for (let k = 0; k < 4; k++) for (let n = 1; n <= 6; n++) { vm.runtime._step(); assert.equal(shown(vm).length, n < 3 ? 3 : 2, `round ${k}, frame ${n}`); }
+  assert.equal(clones, 3); assert.ok(sent <= 9, sent + ' messages');
+});
+test('HUD: a color that is only known during the game is drawn with the pen', async () => {
+  const vm = await hudGame('var c = "#ff0000"\non gui {\n  text("AB", 0, 0, 20, c)\n}\n'); let lines = 0; patch(vm, 'pen_penDown', () => lines++); vm.greenFlag(); for (let i = 0; i < 3; i++) vm.runtime._step(); assert.ok(lines > 5); assert.equal(shown(vm).length, 0);
+});
+test('watch: a Scratch variable box with the value', async () => {
+  const vm = await hudGame('var n = 0\non update {\n  n += 2\n  watch("Level", n, 100, 170)\n  watch("Other", 7)\n}\n'); vm.greenFlag(); for (let i = 0; i < 4; i++) vm.runtime._step();
+  const m = [...vm.runtime.getMonitorState().values()].map(m => [Object.values(m.get('params'))[0], m.get('visible'), m.get('x'), m.get('y')]); assert.deepEqual(m, [['Level', true, 340, 10], ['Other', true, 5, 32]]);
+  const V = Object.values(vm.runtime.getTargetForStage().variables); assert.equal(+V.find(v => v.name === 'Level').value, 8); assert.equal(+V.find(v => v.name === 'Other').value, 7);
 });

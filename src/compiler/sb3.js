@@ -30,6 +30,9 @@ const MAX_LIST = 200000;
 
 /**
  * @param program { vars: Map, lists: Map, procs: [{proc, body}], scripts: [{op, fields, body}] }
+ *   shared: Map of variables and lists that belong to the Stage, so that every sprite sees them, with the name to show
+ *   sprites: more sprites [{ name, vars: Map, procs, scripts, costumes }], in front of the first one
+ *   watches: variables shown on screen [{ name, x, y }], in stage coordinates; messages: [name]
  * @param assets { costumes: [{name,data,format,cx,cy}], sounds: [{name,data,format,rate,samples}], backdrop }
  */
 export function buildProject(program, assets, meta = {}) {
@@ -39,16 +42,25 @@ export function buildProject(program, assets, meta = {}) {
   const idOf = (m, p) => name => { if (!m.has(name)) m.set(name, p + m.size.toString(36)); return m.get(name); };
   const vid = idOf(varIds, 'v'), lid = idOf(listIds, 'l');
 
-  const w = new BlockWriter(vid, lid);
+  const shared = program.shared || new Map(), label = n => shared.get(n) ?? n;
+  const w = new BlockWriter(vid, lid, { label });
   for (const s of program.scripts) w.hat(s.op, s.fields || {}, s.body);
   for (const p of program.procs) w.define(p.proc, p.body);
 
-  const variables = {}, lists = {};
-  for (const [n, id] of varIds) variables[id] = [n, program.vars.get(n) ?? 0];
+  const others = (program.sprites || []).map((s, k) => {
+    const own = new Map(), sw = new BlockWriter(n => s.vars.has(n) ? idOf(own, `s${k}v`)(n) : vid(n), lid, { prefix: `s${k}b`, label });
+    for (const x of s.scripts) sw.hat(x.op, x.fields || {}, x.body);
+    for (const p of s.procs) sw.define(p.proc, p.body);
+    return { ...s, blocks: sw.blocks, variables: Object.fromEntries([...own].map(([n, id]) => [id, [n, s.vars.get(n)]])) };
+  });
+  for (const x of program.watches || []) vid(x.name);
+
+  const variables = {}, lists = {}, stageVars = {}, stageLists = {};
+  for (const [n, id] of varIds) (shared.has(n) ? stageVars : variables)[id] = [label(n), program.vars.get(n) ?? 0];
   for (const [n, id] of listIds) {
     const v = program.lists.get(n) || [];
     if (v.length > MAX_LIST) throw new Error(`The list "${n}" has ${v.length} items: Scratch allows at most ${MAX_LIST}. Use simpler meshes.`);
-    lists[id] = [n, v];
+    (shared.has(n) ? stageLists : lists)[id] = [label(n), v];
   }
   const costume = c => { const id = store(c); return { assetId: id, name: c.name, md5ext: `${id}.${c.format}`, dataFormat: c.format, rotationCenterX: c.cx, rotationCenterY: c.cy, ...(c.format === 'svg' ? {} : { bitmapResolution: c.res || 1 }) }; };
   const sound = s => { const id = store(s); return { assetId: id, name: s.name, dataFormat: s.format, format: '', rate: s.rate || 44100, sampleCount: s.samples || 0, md5ext: `${id}.${s.format}` }; };
@@ -57,14 +69,15 @@ export function buildProject(program, assets, meta = {}) {
   const comment = meta.comment ? { c1: { blockId: null, x: -520, y: 0, width: 420, height: 260, minimized: false, text: meta.comment } } : {};
   const json = {
     targets: [
-      target({ isStage: true, name: 'Stage', layerOrder: 0, tempo: 60, videoTransparency: 50, videoState: 'off', textToSpeechLanguage: null, costumes: [costume(assets.backdrop)] }),
-      target({ isStage: false, name: meta.spriteName || 'Atera', layerOrder: 1, visible: true, x: 0, y: 0, size: 100, direction: 90, draggable: false, rotationStyle: 'all around', variables, lists, blocks: w.blocks, comments: comment, costumes: assets.costumes.map(costume), sounds: (assets.sounds || []).map(sound) })
+      target({ isStage: true, name: 'Stage', variables: stageVars, lists: stageLists, broadcasts: Object.fromEntries((program.messages || []).map(m => ['m ' + m, m])), layerOrder: 0, tempo: 60, videoTransparency: 50, videoState: 'off', textToSpeechLanguage: null, costumes: [costume(assets.backdrop)] }),
+      target({ isStage: false, name: meta.spriteName || 'Atera', layerOrder: 1, visible: true, x: 0, y: 0, size: 100, direction: 90, draggable: false, rotationStyle: 'all around', variables, lists, blocks: w.blocks, comments: comment, costumes: assets.costumes.map(costume), sounds: (assets.sounds || []).map(sound) }),
+      ...others.map((s, k) => target({ isStage: false, name: s.name, layerOrder: 2 + k, visible: false, x: 0, y: 0, size: 100, direction: 90, draggable: false, rotationStyle: 'all around', variables: s.variables, blocks: s.blocks, costumes: s.costumes.map(costume) }))
     ],
-    monitors: [],
+    monitors: (program.watches || []).map(m => ({ id: vid(m.name), mode: 'default', opcode: 'data_variable', params: { VARIABLE: label(m.name) }, spriteName: null, value: 0, width: 0, height: 0, x: m.x + 240, y: 180 - m.y, visible: true, sliderMin: 0, sliderMax: 100, isDiscrete: true })),
     extensions: ['pen'],
     meta: { semver: '3.0.0', vm: '0.2.0', agent: 'Atera Game Engine' }
   };
-  return { json, files, blockCount: Object.keys(w.blocks).length };
+  return { json, files, blockCount: Object.keys(w.blocks).length + others.reduce((n, s) => n + Object.keys(s.blocks).length, 0) };
 }
 
 export function packSb3(project) {

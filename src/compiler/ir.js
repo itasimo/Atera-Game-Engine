@@ -121,6 +121,7 @@ const MENUS = {
   KEY_OPTION: ['sensing_keyoptions', 'KEY_OPTION'],
   SOUND_MENU: ['sound_sounds_menu', 'SOUND_MENU'],
   COSTUME: ['looks_costume', 'COSTUME'],
+  CLONE_OPTION: ['control_create_clone_of_menu', 'CLONE_OPTION'],
   COLOR_PARAM: ['pen_menu_colorParam', 'colorParam']
 };
 const fmt = v => {
@@ -133,15 +134,16 @@ const fmt = v => {
 };
 
 export class BlockWriter {
-  constructor(varId, listId) { this.blocks = {}; this.n = 0; this.varId = varId; this.listId = listId; this.y = 0; }
-  id() { return 'a' + (this.n++).toString(36); }
+  constructor(varId, listId, { prefix = 'a', label = v => v } = {}) { this.blocks = {}; this.n = 0; this.varId = varId; this.listId = listId; this.y = 0; this.prefix = prefix; this.label = label; }
+  id() { return this.prefix + (this.n++).toString(36); }
 
   field(k, v) {
-    if (k === 'VARIABLE') return [v, this.varId(v)];
+    if (k === 'VARIABLE') return [this.label(v), this.varId(v)];
     if (k === 'LIST') return [v, this.listId(v)];
     return [v, null];
   }
   input(k, e, parent, op) {
+    if (k === 'BROADCAST_INPUT') return [1, [11, e, 'm ' + e]];
     const bool = BOOL_INPUTS.has(k) || BOOL_OPS.has(op);
     if (isLit(e)) {
       if (bool) { // constant condition: needs an actual boolean block
@@ -153,7 +155,7 @@ export class BlockWriter {
       const v = typeof e === 'boolean' ? String(e) : fmt(e);
       return [1, [STR_INPUTS.has(k) || (v !== '' && isNaN(v)) ? 10 : 4, v]];
     }
-    const prim = e.op === 'var' ? [12, e.name, this.varId(e.name)] : this.expr(e, parent);
+    const prim = e.op === 'var' ? [12, this.label(e.name), this.varId(e.name)] : this.expr(e, parent);
     if (bool) return [2, prim];
     if (MENUS[k]) return [3, prim, this.menu(k, '', parent)];
     return [3, prim, k === 'COLOR' ? [9, '#000000'] : STR_INPUTS.has(k) ? [10, ''] : [4, '']];

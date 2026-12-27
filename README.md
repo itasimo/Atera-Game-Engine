@@ -50,7 +50,7 @@ The costumes have readable names (`Coin 45° from 35° above`), but the game pic
 
 *Keep 30 FPS* (World Settings > Rendering, on by default): the game times its own frames. When one gets close to the 33 ms that Scratch allows, simpler meshes and pictures are used nearer to the camera, and they go back when there is time. On a test game, a forest of 120 solid trees with 6 moving enemies and three lines of text, the strongest setting takes 27.5 → 21.6 ms.
 
-Text on screen and sky are stamps too. The fixed part of a text is one picture, the part that changes is one stamp per letter (up to 4 colors, then the pen). Moving objects only check collisions with the solid objects around them, from lists made at export. Together, same PC and VM: the test game 32 → 26.6 ms, Coin Island 15.7 → 14.8 ms, House unchanged.
+The sky is one stamp. Texts, rectangles and bars are clones of a second sprite, *HUD*, in front of the picture: each frame the game only compares what the scripts want to show with what is already there, and wakes up the clones that differ. A screen with four texts, two bars and a box takes about 800 blocks per frame, instead of 2,600 with stamps and pen. `watch("FPS", round(fps))` shows a value in a normal Scratch variable box. Moving objects only check collisions with the solid objects around them, from lists made at export. Stamps and collisions together, same PC and VM: the test game 32 → 26.6 ms, Coin Island 15.7 → 14.8 ms, House unchanged.
 
 A moving lamp that changes every frame adds roughly 2 to 5 ms, depending on how many faces it reaches (Coin Island 17 → 21 ms). One that stands still costs almost nothing.
 

@@ -6,6 +6,7 @@ import { buildProject, packSb3, svgAsset } from '../compiler/sb3.js';
 import { parseAteraScript } from '../lang/aterascript.js';
 import { Baker, realTime } from './bake.js';
 import { buildFont } from './font.js';
+import { Hud } from './hud.js';
 import runtime from './runtime.js';
 
 export { CompileError };
@@ -37,7 +38,12 @@ function makeApi(scene, baker, S) {
       return want && f.ret ? cx.spill(B.V(cx.retSlot(f))) : '';
     }
   });
-  const hud = rt('hudText', null, { label: 'text', hint: 'text(value, x, y, size, color)', defaults: [14, '#ffffff'], color: [4] }), stamped = rt('hudStamps', null, { label: 'text' }), label = rt('hudLabel', null, { label: 'text' });
+  const { hud } = S, ir = e => ({ type: '_', ir: e });
+  const texts = rt('hudText', null, { label: 'text', hint: 'text(value, x, y, size, color)', defaults: [14, '#ffffff'], color: [4] }), rects = rt('hudRect', null, { label: 'rect', hint: 'rect(x, y, width, height, color)', color: [4] });
+  const bars = rt('hudBar', null, { label: 'bar', hint: 'bar(x, y, width, height, value 0..1, color, background)', defaults: ['#222222'], color: [5, 6] }), steps = rt('hudBarStep'), same = rt('hudSame'), moving = rt('hudMoving');
+  const hexOf = n => n?.type === 'Literal' && /^#[0-9a-f]{6}$/i.test(n.value) ? n.value.toLowerCase() : null;
+  const numOf = n => n?.type === 'Literal' && typeof n.value === 'number' ? n.value : n?.type === 'UnaryExpression' && n.operator === '-' ? -numOf(n.argument) : NaN;
+  const put = (cx, k, text, x, y, size) => ([x, y, size].every(B.isLit) ? same : moving).fn(cx, [k, text, x, y, size].map(ir), null, false);
   const method = (name, type, opt = {}) => {
     const r = rt(name, type, opt);
     return { type, fn(cx, obj, args, n, want) { if (opt.moves) move(cx, cx.expr(obj)); return r.fn(cx, [obj, ...args], n, want); } };
@@ -76,6 +82,7 @@ function makeApi(scene, baker, S) {
     $bright: { fn: (cx, a) => { cx.emit(B.stack('looks_seteffectto', { VALUE: cx.expr(a[0]) }, { EFFECT: 'BRIGHTNESS' })); } },
     $ghost: { fn: (cx, a) => { cx.emit(B.stack('looks_seteffectto', { VALUE: cx.expr(a[0]) }, { EFFECT: 'GHOST' })); } },
     $stamp: { fn: cx => { cx.emit(pen('stamp')); } },
+    $hudChanged: { fn: cx => { cx.emit(B.stack('event_broadcast', { BROADCAST_INPUT: 'hud' })); } },
     $len: { fn: (cx, a) => B.strlen(cx.expr(a[0])) },
     $letter: { type: 'str', fn: (cx, a) => { const [s, i] = cx.many(a); return B.letter(s, i); } },
     $indexOf: { fn: (cx, a) => B.listIndex(cx.listOf(a[0]).list, cx.expr(a[1])) }
@@ -116,21 +123,32 @@ function makeApi(scene, baker, S) {
         ...Object.fromEntries(['abs', 'floor', 'ceil', 'round', 'sqrt', 'min', 'max', 'pow', 'exp', 'log', 'sign'].map(k => [k, mathFn(k)])),
         clamp: { fn: (cx, a) => { const v = cx.math('max', [a[0], a[1]]); return cx.math('min', [{ type: '_', ir: v }, a[2]]); } },
         lerp: { fn: (cx, a) => { let [x, y, t] = cx.many(a); if (!B.isLit(x) && x.op !== 'var') x = cx.spill(x); return B.add(x, B.mul(B.sub(y, x), t)); } },
-        text: { type: null, fn(cx, args, n, want) { // stamped letters when the color is known now
-          const c = args[4], hex = args.length < 5 ? '#ffffff' : c.type === 'Literal' && /^#[0-9a-f]{6}$/i.test(c.value) ? c.value : null, lit = value => ({ type: 'Literal', value });
-          if (args.length < 3 || !hex) return hud.fn(cx, args, n, want);
-          let [text, x, y, size = lit(14)] = args; const num = a => a.type === 'Literal' ? +a.value : a.type === 'UnaryExpression' && a.operator === '-' && a.argument.type === 'Literal' ? -a.argument.value : NaN;
+        // shown by the HUD sprite when the color is known now; with the pen otherwise
+        text: { type: null, fn(cx, args, n, want) {
+          const hex = args.length < 5 ? '#ffffff' : hexOf(args[4]); if (args.length < 3 || args.length > 5 || !hex) return texts.fn(cx, args, n, want);
+          let [text, ax, ay, as = { type: 'Literal', value: 14 }] = args, [x, y, size] = cx.many([ax, ay, as]);
           const head = text.type === 'Literal' ? String(text.value) : text.type === 'TemplateLiteral' ? text.quasis[0].value.cooked : '', only = text.type === 'Literal' || (text.type === 'TemplateLiteral' && !text.expressions.length);
-          if (only || (head.trim().length > 1 && !isNaN(num(x)) && !isNaN(num(size)))) { // the part that never changes is one picture
-            const k = head.trim() ? baker.label(head, hex) : 0;
-            if (k > 0) label.fn(cx, [x, y, size, lit(k)], n, false);
-            if (k >= 0) { if (only) return ''; x = lit(num(x) + head.length * num(size)); text = { ...text, quasis: [{ ...text.quasis[0], value: { raw: '', cooked: '' } }, ...text.quasis.slice(1)] }; }
+          if (only || (head.trim().length > 1 && B.isLit(x) && B.isLit(size))) { // the part that never changes is one picture
+            const c = head.trim() ? hud.label(head, hex) : 0; if (c) put(cx, hud.site(-c, head.length, 1.2), 0, x, y, size);
+            if (only && (c || !head.trim())) return '';
+            if (c || !head.trim()) { x = B.add(x, head.length * size); text = { ...text, quasis: [{ ...text.quasis[0], value: { raw: '', cooked: '' } }, ...text.quasis.slice(1)] }; }
           }
-          const first = baker.letters(hex);
-          return first < 0 ? hud.fn(cx, [text, x, y, size, c || lit(hex)], n, want) : stamped.fn(cx, [text, x, y, size, lit(first)], n, want);
+          const first = hud.letters(hex); if (!first) return texts.fn(cx, [text, ir(x), ir(y), ir(size), ir(hex)], n, want);
+          put(cx, hud.site(first - 1, 1, 1.2), B.join('_', cx.expr(text)), x, y, size); return '';
         } },
-        rect: rt('hudRect', null, { label: 'rect', hint: 'rect(x, y, width, height, color)', color: [4] }),
-        bar: rt('hudBar', null, { label: 'bar', hint: 'bar(x, y, width, height, value 0..1, color, background)', defaults: ['#222222'], color: [5, 6] }),
+        rect: { type: null, fn(cx, args, n, want) {
+          const [, , w, h, c] = args, hex = args.length === 5 && hexOf(c), W = numOf(w), H = numOf(h), k = hex && W > 0 && H > 0 ? hud.rect(W, H, hex) : 0; if (!k) return rects.fn(cx, args, n, want);
+          put(cx, hud.site(-k, W / 60, H / 60), 0, ...cx.many(args.slice(0, 2)), 60); return '';
+        } },
+        bar: { type: null, fn(cx, args, n, want) {
+          const [x, y, w, h, v, c, b] = args, hex = hexOf(c), back = b ? hexOf(b) : '#222222', W = numOf(w), H = numOf(h), k = hex && back && args.length < 8 && W > 4 && H > 4 ? hud.bar(W, H, hex, back) : 0; if (!k) return bars.fn(cx, args, n, want);
+          return steps.fn(cx, [ir(hud.site(-k, W / 60, H / 60)), x, y, v], n, false);
+        } },
+        watch: { type: null, fn(cx, args, n) {
+          const name = str(cx, args[0], 'The name'), [x, y] = [numOf(args[2]), numOf(args[3])];
+          if (args.length !== 2 && (args.length !== 4 || isNaN(x) || isNaN(y))) cx.fail('watch() needs a name, a value and, if you want, a position written as plain numbers: watch("FPS", round(fps), 160, 170)', n);
+          const v = hud.watch(name, ...(args.length === 4 ? [x, y] : [])); cx.variable(v); cx.emit(B.set(v, cx.expr(args[1]))); return '';
+        } },
         'camera.lookAt': rt('cameraLookAt', null, { label: 'camera.lookAt' }),
         'camera.follow': rt('cameraFollow', null, { label: 'camera.follow', hint: 'camera.follow(object, distance, height, smoothness)', defaults: [7, 3, 0] }),
         play: { fn: (cx, a) => { cx.emit(B.stack('sound_play', { SOUND_MENU: soundOf(cx, a) })); } },
@@ -201,7 +219,7 @@ function expandEvents(unit, scene, self, S) {
 }
 
 function compileOnce(scene, promoted, hide) {
-  const S = { promoted, request: new Set(), listed: new Set(), keys: new Set(), messages: new Map(), anyMoved: false };
+  const S = { promoted, request: new Set(), listed: new Set(), keys: new Set(), messages: new Map(), anyMoved: false, hud: new Hud() };
   const baker = new Baker(scene, { hide }).bake(promoted);
   const api = makeApi(scene, baker, S);
   const cx = new Compiler();
@@ -210,6 +228,8 @@ function compileOnce(scene, promoted, hide) {
   for (const k in baker.consts) cx.globalConst(k, baker.consts[k]);
   for (const k in baker.lists) cx.globalList(k, baker.lists[k]);
   for (const k of LATE) cx.globalList(k, []);
+  const { hud } = S, hudLists = hud.lists(); for (const [k, v] of Object.entries(hud.consts())) cx.globalConst(k, v);
+  for (const k in hudLists) cx.globalList(k, hudLists[k], k === 'hudT' ? 'str' : 'num');
   const font = buildFont();
   cx.globalList('glyphs', font.glyphs, 'str'); cx.globalList('glyphAt', font.at); cx.globalList('strokeX', font.x); cx.globalList('strokeY', font.y);
   const cam = baker.set.camera;
@@ -247,6 +267,9 @@ function compileOnce(scene, promoted, hide) {
   const starts = invoke('$start'), ticks = invoke('$tick'), guis = invoke('$gui');
   const reset = cx.invoke(engine, 'reset'), render = cx.invoke(engine, 'render');
   cx.lowerFunctions();
+  // only now it is known if something is shown on screen
+  const shown = hud.F.length > 0, hudEnd = shown ? cx.invoke(engine, 'hudEnd') : [], hudReset = shown ? cx.invoke(engine, 'hudReset') : [];
+  cx.lowerFunctions();
 
   const days = B.reporter('sensing_dayssince2000', {}, {});
   const shared = [...cx.globals.values()].filter(b => b.name.startsWith('game.') && b.v).map(b => B.set(b.v, b.t === 'str' ? '' : 0));
@@ -257,7 +280,7 @@ function compileOnce(scene, promoted, hide) {
     B.ifElse(B.gt(B.V('dt'), 0.1), [B.set('dt', 0.1)]),
     B.change('time', B.V('dt')),
     B.set('fps', B.add(B.mul(B.V('fps'), 0.9), B.div(0.1, B.add(B.V('dt'), 0.0001)))),
-    ...keyNow, ...ticks, ...render, ...guis,
+    ...keyNow, ...ticks, ...render, ...guis, ...hudEnd,
     // how long this frame took, in ms: when it gets close to the 33 that Scratch allows, use simpler versions of the objects sooner
     ...(baker.consts.ADAPT ? [B.set('load', B.add(B.mul(B.V('load'), 0.9), B.mul(B.sub(days, B.V('clock')), 8640000))),
       B.ifElse(B.gt(B.V('load'), 26), [B.ifElse(B.lt(B.V('detail'), 1.6), [B.change('detail', 0.04)])], [B.ifElse(B.and(B.lt(B.V('load'), 18), B.gt(B.V('detail'), 1)), [B.change('detail', -0.01)])])] : [])
@@ -267,12 +290,12 @@ function compileOnce(scene, promoted, hide) {
     B.stack('looks_switchcostumeto', { COSTUME: 'blank' }),
     B.stack('looks_setsizeto', { SIZE: B.reporter('operator_divide', { NUM1: 1, NUM2: 0 }, {}) }), // infinite size: no stage fencing
     B.stack('pen_penUp'),
-    B.set('fps', 30),
+    B.set('fps', 30), ...(shown ? [B.set('hudMade', 0)] : []),
     B.forever([
       ...Object.entries(camera).map(([k, v]) => B.set(k, v)), B.set('time', 0), B.set('restart', 0), B.set('clock', days),
       ...[...S.keys].map(k => B.set('key ' + k, 1)),
       ...(cx.lists.has('console') ? [B.clearList('console')] : []),
-      ...engineInit, ...reset, ...shared, ...inits, ...starts,
+      ...engineInit, ...hudReset, ...reset, ...shared, ...inits, ...starts,
       B.until(B.eq(B.V('restart'), 1), frame)
     ])
   ];
@@ -298,7 +321,7 @@ export function buildGame(scene, { quick = false } = {}) {
   const backdrop = svgAsset('sky', `<svg version="1.1" width="480" height="360" viewBox="0 0 480 360" xmlns="http://www.w3.org/2000/svg"><rect width="480" height="360" fill="${sky.horizon}"/></svg>`, 240, 180);
   const blank = svgAsset('blank', '<svg version="1.1" width="0" height="0" viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"></svg>');
   const sounds = Object.entries(scene.assets?.sounds || {}).map(([name, s]) => ({ name, data: Uint8Array.from(atob(s.data), c => c.charCodeAt(0)), format: s.format, rate: s.rate, samples: s.samples }));
-  const p = buildProject({ vars: cx.vars, lists: cx.lists, procs: cx.procs, scripts: [{ op: 'event_whenflagclicked', body: main }] }, { costumes: [blank, ...baker.costumes], sounds, backdrop },
+  const p = buildProject({ vars: cx.vars, lists: cx.lists, procs: cx.procs, scripts: [{ op: 'event_whenflagclicked', body: main }], ...r.S.hud.program() }, { costumes: [blank, ...baker.costumes], sounds, backdrop },
     { spriteName: 'Game', comment: `${scene.name || 'Game'}\n\nMade with Atera Game Engine.\nThe blocks on the right are generated: edit the game in Atera and export it again.` });
   p.stats = { blocks: p.blockCount, faces: baker.nearFaces, lodFaces: baker.consts.NF - baker.nearFaces, vertices: baker.consts.NV, objects: scene.objects.length, materials: baker.mats.size, promoted: [...promoted].map(i => scene.objects[i - 1].name), hidden: baker.pvs ? 1 - baker.pvs.drawn : 0 };
   p.pvs = baker.pvs; p.records = baker.records;

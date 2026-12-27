@@ -82,8 +82,8 @@ async function play() {
   if (player || starting) return stop();
   starting = true; toolbar(); const r = await compile(); if (!starting) return; if (!r) { stop(); showLog(); return toast('Fix the errors in the Output Log first', true); }
   const canvas = h('canvas', { width: 480, height: 360 }); const meter = h('div.meter', {}, 'Loading…');
-  ed.playbox.replaceChildren(h('div.screen', {}, canvas), meter); ed.playbox.hidden = false; ed.view.paused = true; setTab('viewport'); toolbar();
-  const p = new Player(canvas);
+  const watches = h('div.watches'); ed.playbox.replaceChildren(h('div.screen', {}, canvas, watches), meter); ed.playbox.hidden = false; ed.view.paused = true; setTab('viewport'); toolbar();
+  const p = new Player(canvas, watches);
   try { await p.load(r.data); } catch (e) { starting = false; p.stop(); stop(); console.error(e); return toast('The Scratch player could not start: ' + (e.message || e), true); }
   if (!starting) return p.stop(); // stopped while loading
   starting = false; player = p; document.activeElement?.blur?.(); p.start(); logs.splice(0, logs.length, ...logs.filter(l => l.kind !== 'game')); toolbar();

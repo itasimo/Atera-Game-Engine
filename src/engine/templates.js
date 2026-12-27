@@ -56,7 +56,7 @@ on message "win" {
 
 on gui {
   text("COINS {game.score}/{game.total}", -228, 158, 13, #ffffff)
-  text("{round(fps)} FPS", 160, 158, 10, #ffffff)
+  watch("FPS", round(fps), 162, 174)
   if won { text("YOU WIN!", -88, 20, 32, #ffe066) }
 }
 `;

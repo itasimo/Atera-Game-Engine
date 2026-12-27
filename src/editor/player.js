@@ -8,7 +8,8 @@ const pick = v => v?.default || v;
 const KEY = { ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight', ArrowUp: 'ArrowUp', ArrowDown: 'ArrowDown' };
 
 export class Player {
-  constructor(canvas) { this.canvas = canvas; }
+  /** screen: where to show the variables of the game, over the canvas */
+  constructor(canvas, screen) { this.canvas = canvas; this.screen = screen; }
   async load(sb3) {
     await libs();
     const VM = pick(window.VirtualMachine), Render = pick(window.ScratchRender), Storage = window.Scratch?.Storage || pick(window.ScratchStorage);
@@ -37,7 +38,22 @@ export class Player {
     // measure how long each Scratch frame takes: it has to stay under 33 ms
     const step = vm.runtime._step.bind(vm.runtime); this.ms = 0; this.frames = 0;
     vm.runtime._step = () => { const t = performance.now(); step(); const d = performance.now() - t; this.ms = this.ms ? this.ms * 0.9 + d * 0.1 : d; this.frames++; };
+    if (this.screen) { this.watches = new Map(); vm.on('MONITORS_UPDATE', s => this.drawWatches(s)); }
     vm.start(); vm.greenFlag();
+  }
+  /** The variables that Scratch shows on the stage. */
+  drawWatches(state) {
+    const seen = new Set();
+    state.forEach((m, id) => {
+      if (!m.get('visible') || m.get('opcode') !== 'data_variable') return; seen.add(id);
+      let w = this.watches.get(id);
+      if (!w) {
+        const el = document.createElement('div'), value = document.createElement('b'); el.className = 'watch'; el.append(Object.values(m.get('params'))[0], value);
+        el.style.left = m.get('x') / 4.8 + '%'; el.style.top = m.get('y') / 3.6 + '%'; this.screen.append(el); this.watches.set(id, w = { el, value });
+      }
+      const v = m.get('value'), t = typeof v === 'number' ? String(+v.toFixed(6)) : String(v); if (w.text !== t) w.value.textContent = w.text = t;
+    });
+    for (const [id, w] of this.watches) if (!seen.has(id)) { w.el.remove(); this.watches.delete(id); }
   }
   get target() { return this.vm.runtime.targets.find(t => !t.isStage); }
   read(name) { const t = this.target; if (!t) return; return Object.values(t.variables).find(v => v.name === name)?.value; }
