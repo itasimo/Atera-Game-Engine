@@ -688,7 +688,7 @@ export class Compiler {
     const name = this.list(this.unique('ids.' + ids.join(',').slice(0, 20)), ids);
     const t = this.temp();
     const [, b] = this.capture(() => { this.emit(B.set(this.slot(item), B.item(name, B.V(t)))); this.loopBody(body, null); });
-    this.emit(B.forEach(t, ids.length, b));
+    this.emit(B.forEach(t, ids.length, ids.only ? [b[0], B.ifElse(ids.only(B.V(this.slot(item))), b.slice(1))] : b));
   }
   callFn(f, args, wantValue, n) {
     if (args.length > f.params.length) this.fail(`${f.name}() takes ${f.params.length} argument(s)`, n);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { exportSb3 } from '../src/engine/game.js';
-import { blankGame, coinGame, houseGame } from '../src/engine/templates.js';
+import { blankGame, coinGame, houseGame, arenaGame } from '../src/engine/templates.js';
 import { tree } from '../src/engine/order.js';
 import { PRIMITIVES } from '../src/engine/meshes.js';
 import { loadVM } from './helpers.js';
@@ -35,7 +35,7 @@ async function wrong(scene, eyes) {
 const ring = (n, r, x, z) => Array.from({ length: n }, (_, i) => { const a = i * 137.5 * Math.PI / 180, d = r * (0.4 + 0.6 * (i % 5) / 4); return [x + Math.sin(a) * d, 1.2 + (i % 4) * 0.7, z + Math.cos(a) * d, (180 + i * 137.5 + (i * 31) % 50 - 25) % 360].map(v => +v.toFixed(3)); });
 const mean = a => a.reduce((s, v) => s + v, 0) / a.length;
 
-for (const [name, make, eyes] of [['house', houseGame, ring(24, 12, 0, 1)], ['coin island', coinGame, ring(24, 14, 0, 0)]]) test(`order: ${name} is drawn like with a depth buffer`, async () => {
+for (const [name, make, eyes] of [['house', houseGame, ring(24, 12, 0, 1)], ['coin island', coinGame, ring(24, 14, 0, 0)], ['arena', arenaGame, ring(24, 12, 0, 0)]]) test(`order: ${name} is drawn like with a depth buffer`, async () => {
   const g = make(); for (const o of g.objects) o.scripts = []; const w = await wrong(g, eyes); console.log(name, mean(w).toFixed(3), Math.max(...w).toFixed(2)); assert.ok(mean(w) < 0.3, `${mean(w)}% on average`); assert.ok(Math.max(...w) < 3, `${Math.max(...w)}% at worst`);
 });
 const box = (name, pos, size, color, extra = {}) => ({ id: name, name, tag: '', mesh: 'cube', x: pos[0], y: pos[1], z: pos[2], rx: 0, ry: 0, rz: 0, sx: size[0], sy: size[1], sz: size[2], color, mobility: 'static', visible: true, layer: 1, scripts: [], ...extra });

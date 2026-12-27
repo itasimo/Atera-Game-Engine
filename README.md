@@ -4,8 +4,8 @@ A desktop 3D game editor that exports to **vanilla Scratch** (not TurboWarp). Bu
 
 - **Editor**: viewport with gizmos, outliner, details, content browser, code editor with completion and live errors.
 - **Play** runs the exported project in Scratch's own VM and renderer, so what you see is what the exported game does. A meter shows the time per frame against Scratch's 33 ms limit.
-- **[AteraScript](docs/aterascript.md)**: a small text language for games, compiled to Scratch blocks.
-- **Renderer**: pen based; fog, sky, collisions, HUD text, automatic LODs, rooms and objects behind walls skipped, near things drawn over far ones in the right order. OBJ/MTL import.
+- **[AteraScript](docs/aterascript.md)**: a small text language for games, compiled to Scratch blocks. Objects can be made and removed during the game with `spawn()` and `destroy()`.
+- **Renderer**: pen based; fog, sky, collisions, HUD text, walkable ramps and steps, automatic LODs, rooms and objects behind walls skipped, near things drawn over far ones in the right order. OBJ/MTL import.
 - **Lights**: sun, point lights and spotlights, with shadows and dark interiors, baked into static objects at export. Movable objects get lighter or darker from a baked light grid, and so does any object with *Bake light* turned off. Lights set to *Movable*, or moved by a script, work in real time: they can move, blink, dim and change color, and walls stop them. Their shadows are approximate, worked out per area of the level, and movable objects do not cast any.
 
 Only *Polygon 3D* projects exist today. *Sector 3D* (Doom-style rooms) is planned.
@@ -56,6 +56,8 @@ The costumes have readable names (`Coin 45° from 35° above`), but the game pic
 The sky is one stamp. Texts, rectangles and bars are clones of a second sprite, *HUD*, in front of the picture: each frame the game only compares what the scripts want to show with what is already there, and wakes up the clones that differ. A screen with four texts, two bars and a box takes about 800 blocks per frame, instead of 2,600 with stamps and pen. `watch("FPS", round(fps))` shows a value in a normal Scratch variable box. Moving objects only check collisions with the solid objects around them, from lists made at export. Stamps and collisions together, same PC and VM: the test game 32 → 26.6 ms, Coin Island 15.7 → 14.8 ms, House unchanged.
 
 A moving lamp that changes every frame adds roughly 2 to 5 ms, depending on how many faces it reaches (Coin Island 17 → 21 ms). One that stands still costs almost nothing.
+
+`spawn()` does not create anything: the export prepares the copies, and the game switches them on and off. Compared with the same games before, spawn and ramps added less than 1% of blocks per frame to games that do not use them (71,144 → 71,264 in Coin Island). A test game with 6 enemies, 20 bullets and 120 trees runs 139,000 blocks per frame, against 133,500 for the one with the 6 enemies alone.
 
 Not used: several sprites drawing in parallel. Scratch runs them one after another, so the same work took 172 ms with one sprite and 174 ms with eight.
 

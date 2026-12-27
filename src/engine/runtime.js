@@ -22,7 +22,7 @@ let none = 1, skyc = SKYC;
 let at_ = 0, rowIds = 0;
 let nv = 0, nf = 0, b = 0, drawn = 0;
 let nq = 0, haze_ = 0, foggy = 0, direct = 0, least = 0, most = 0, nt = 0, tick = 0;
-let lampKey = '';
+let lampKey = '', born = 0;
 let polyX = [], polyY = [], polyZ = [], polyU = [], polyV = [], polyW = [];
 let near_ids = [];
 
@@ -31,12 +31,12 @@ function reset() {
     $put(oX, i, $at(iX, i)); $put(oY, i, $at(iY, i)); $put(oZ, i, $at(iZ, i));
     $put(oRX, i, $at(iRX, i)); $put(oRY, i, $at(iRY, i)); $put(oRZ, i, $at(iRZ, i));
     $put(oSX, i, $at(iSX, i)); $put(oSY, i, $at(iSY, i)); $put(oSZ, i, $at(iSZ, i));
-    $put(oVis, i, $at(iVis, i)); $put(oMat, i, 0); $put(oGround, i, 0);
+    $put(oVis, i, $at(iVis, i)); $put(oMat, i, 0); $put(oGround, i, 0); $put(oLive, i, $at(iLive, i));
     if (DYN) { $put(oPow, i, $at(iPow, i)); $put(oLC, i, $at(iLC, i)); }
   }
   for (let i = 1; i <= NB; i++) $put(bucket, i, 0);
   for (let i = 1; i <= tHas.length; i++) $put(tHas, i, 0);
-  tick = 0;
+  tick = 0; born = 0;
   lampKey = 'new';
 }
 
@@ -789,6 +789,19 @@ function cameraFollow(o, dist, height, smooth) {
   camY += ($at(oY, o) + height - camY) * k;
   cameraLookAt($at(oX, o), $at(oY, o) + height * 0.4, $at(oZ, o));
 }
+/** Switch on a free copy; its numbers are in pool, from first + 1. Its script starts later in the same frame: until then oLive is 2. */
+function spawnCopy(first, n, x, y, z, yaw) {
+  let i = first + 1;
+  $until(i > first + n || $at(oLive, $at(pool, i)) == 0, () => { i += 1; });
+  if (i > first + n) return 0;
+  const o = $at(pool, i);
+  $put(oX, o, x); $put(oY, o, y); $put(oZ, o, z);
+  $put(oRX, o, $at(iRX, o)); $put(oRY, o, yaw); $put(oRZ, o, $at(iRZ, o));
+  $put(oSX, o, $at(iSX, o)); $put(oSY, o, $at(iSY, o)); $put(oSZ, o, $at(iSZ, o));
+  $put(oMat, o, 0); $put(oGround, o, 0); $put(oVis, o, 1); $put(oLive, o, 2);
+  born = 1;
+  return o;
+}
 function overlap(list, half, off, scale, o, s) {
   "inline";
   return Math.abs($at(list, o) + $at(off, o) * $at(scale, o) - $at(list, s) - $at(off, s) * $at(scale, s)) < $at(half, o) * $at(scale, o) + $at(half, s) * $at(scale, s) - 0.0001;
@@ -799,17 +812,95 @@ function touches(o, p) {
     if (overlap(oX, hX, cX, oSX, o, p)) if (overlap(oY, hY, cY, oSY, o, p)) if (overlap(oZ, hZ, cZ, oSZ, o, p)) r = 1;
   return r;
 }
-/** Push o out of solid s along one axis after moving by d. */
-function solveAxis(list, half, off, scale, o, d) {
+let from_ = 0, to_ = 0, in_ = 0, flat_ = 0, side_ = 0;
+/** Is o inside solid s, which has slanted sides? And along one axis (1 x, 2 y, 3 z), where does s begin and end for the centre of o? */
+function span(s, o, axis) {
+  const x = $at(oX, o) + $at(cX, o) * $at(oSX, o), y = $at(oY, o) + $at(cY, o) * $at(oSY, o), z = $at(oZ, o) + $at(cZ, o) * $at(oSZ, o);
+  const rx = $at(hX, o) * $at(oSX, o), ry = $at(hY, o) * $at(oSY, o), rz = $at(hZ, o) * $at(oSZ, o);
+  let c = y;
+  if (axis == 1) { c = x; from_ = $at(oX, s) + $at(cX, s) * $at(oSX, s); to_ = rx + $at(hX, s) * $at(oSX, s); }
+  else if (axis == 2) { from_ = $at(oY, s) + $at(cY, s) * $at(oSY, s); to_ = ry + $at(hY, s) * $at(oSY, s); }
+  else { c = z; from_ = $at(oZ, s) + $at(cZ, s) * $at(oSZ, s); to_ = rz + $at(hZ, s) * $at(oSZ, s); }
+  to_ += from_; from_ += from_ - to_;
+  in_ = 1; flat_ = 1; side_ = 0;
+  let i = $at(sP, s);
+  $repeat($at(sN, s), () => {
+    i += 1;
+    const nx = $at(qX, i), ny = $at(qY, i), nz = $at(qZ, i);
+    const room = $at(qD, i) + Math.abs(nx) * rx + Math.abs(ny) * ry + Math.abs(nz) * rz - nx * x - ny * y - nz * z;
+    if (room < 0.0001) in_ = 0;
+    let k = ny;
+    if (axis == 1) k = nx; else if (axis == 3) k = nz;
+    if (k > 0.001) { if (c + room / k < to_) { to_ = c + room / k; flat_ = ny; side_ = i; } }
+    else if (k < -0.001) if (c + room / k > from_) from_ = c + room / k;
+  });
+}
+/** Is o inside any of the solids around it? */
+function blocked(o) {
+  let r = 0;
+  for (let i = 1; i <= near_ids.length; i++) {
+    const s = $at(near_ids, i);
+    if (overlap(oY, hY, cY, oSY, o, s)) if (overlap(oX, hX, cX, oSX, o, s)) if (overlap(oZ, hZ, cZ, oSZ, o, s)) {
+      if (SLOPES && $at(sN, s) > 0) { span(s, o, 2); if (in_) r = 1; } else r = 1;
+    }
+  }
+  return r;
+}
+/** After moving by d along x or z: climb what is low or not too steep, and stop against the rest. */
+function solveSide(list, half, off, scale, o, d, axis, step) {
   "inline";
   let hit = 0;
   for (let i = 1; i <= near_ids.length; i++) {
     const s = $at(near_ids, i);
-    if (overlap(oX, hX, cX, oSX, o, s)) if (overlap(oY, hY, cY, oSY, o, s)) if (overlap(oZ, hZ, cZ, oSZ, o, s)) {
-      hit = 1;
-      const e = $at(half, o) * $at(scale, o) + $at(half, s) * $at(scale, s);
-      const c = $at(list, s) + $at(off, s) * $at(scale, s) - $at(off, o) * $at(scale, o);
-      if (d > 0) $put(list, o, c - e); else $put(list, o, c + e);
+    if (overlap(oX, hX, cX, oSX, o, s)) if (overlap(oZ, hZ, cZ, oSZ, o, s)) if (overlap(oY, hY, cY, oSY, o, s)) {
+      let climb = step, slanted = 0;
+      in_ = 1;
+      if (SLOPES) if ($at(sN, s)) { span(s, o, 2); slanted = 1; if (flat_ > STEEP) climb += Math.abs(d) * CLIMB + 0.001; else climb = 0; }
+      if (in_) {
+        const y = $at(oY, o);
+        let top = to_;
+        if (slanted == 0) top = $at(oY, s) + ($at(cY, s) + $at(hY, s)) * $at(oSY, s) + $at(hY, o) * $at(oSY, o);
+        top -= $at(cY, o) * $at(oSY, o);
+        let up = 0;
+        if (top - y < climb) { $put(oY, o, top); if (blocked(o)) $put(oY, o, y); else up = 1; }
+        if (up == 0) {
+          hit = 1;
+          if (slanted) { span(s, o, axis); if (d > 0) $put(list, o, from_ - $at(off, o) * $at(scale, o)); else $put(list, o, to_ - $at(off, o) * $at(scale, o)); }
+          else {
+            const e = $at(half, o) * $at(scale, o) + $at(half, s) * $at(scale, s);
+            const c = $at(list, s) + $at(off, s) * $at(scale, s) - $at(off, o) * $at(scale, o);
+            if (d > 0) $put(list, o, c - e); else $put(list, o, c + e);
+          }
+        }
+      }
+    }
+  }
+  return hit;
+}
+/** After moving by d along y. Returns 1: something was hit, 2: and it is a steep side, along which o slid down. */
+function solveUp(o, d) {
+  "inline";
+  let hit = 0;
+  for (let i = 1; i <= near_ids.length; i++) {
+    const s = $at(near_ids, i);
+    if (overlap(oX, hX, cX, oSX, o, s)) if (overlap(oZ, hZ, cZ, oSZ, o, s)) if (overlap(oY, hY, cY, oSY, o, s)) {
+      if (SLOPES && $at(sN, s) > 0) {
+        span(s, o, 2);
+        if (in_) {
+          const off = $at(cY, o) * $at(oSY, o);
+          if (d > 0) { $put(oY, o, from_ - off); hit = 1; }
+          else if (flat_ > STEEP) { $put(oY, o, to_ - off); hit = 1; }
+          else {
+            const x = $at(oX, o), z = $at(oZ, o), nx = $at(qX, side_), nz = $at(qZ, side_), k = (to_ - off - $at(oY, o)) * flat_ / (nx * nx + nz * nz);
+            $put(oX, o, x + nx * k); $put(oZ, o, z + nz * k);
+            if (blocked(o)) { $put(oX, o, x); $put(oZ, o, z); $put(oY, o, to_ - off); hit = 1; } else if (hit == 0) hit = 2;
+          }
+        }
+      } else {
+        const e = $at(hY, o) * $at(oSY, o) + $at(hY, s) * $at(oSY, s), c = $at(oY, s) + $at(cY, s) * $at(oSY, s) - $at(cY, o) * $at(oSY, o);
+        hit = 1;
+        if (d > 0) $put(oY, o, c - e); else $put(oY, o, c + e);
+      }
     }
   }
   return hit;
@@ -821,10 +912,17 @@ function meets(s, o, x, y, z, rx, ry, rz) {
       if (Math.abs(y - $at(oY, s) - $at(cY, s) * $at(oSY, s)) < ry + $at(hY, s) * $at(oSY, s))
         if ($at(oVis, s)) if (s != o) near_ids.push(s);
 }
-/** Move with sliding collisions against every solid object. Returns true if something was hit. */
+/** Move with sliding collisions against every solid object. Returns true if something was hit. Something that stands on the ground climbs low steps
+ * and ramps, and stays on them going down. */
 function moveAndSlide(o, dx, dy, dz) {
   near_ids.length = 0;
-  const rx = $at(hX, o) * $at(oSX, o) + Math.abs(dx), ry = $at(hY, o) * $at(oSY, o) + Math.abs(dy), rz = $at(hZ, o) * $at(oSZ, o) + Math.abs(dz);
+  let step = 0, stay = 0;
+  if ($at(oGround, o)) {
+    step = $at(hY, o) * $at(oSY, o) * 0.5;
+    if (step > STEP) step = STEP;
+    if (dy < 0) stay = (Math.abs(dx) + Math.abs(dz)) * CLIMB;
+  }
+  const rx = $at(hX, o) * $at(oSX, o) + Math.abs(dx), ry = $at(hY, o) * $at(oSY, o) + Math.abs(dy) + step + (Math.abs(dx) + Math.abs(dz)) * CLIMB, rz = $at(hZ, o) * $at(oSZ, o) + Math.abs(dz);
   const x = $at(oX, o) + $at(cX, o) * $at(oSX, o), y = $at(oY, o) + $at(cY, o) * $at(oSY, o), z = $at(oZ, o) + $at(cZ, o) * $at(oSZ, o);
   if (NFIXED) {
     // only the static ones around here, from lists made at export
@@ -838,14 +936,15 @@ function moveAndSlide(o, dx, dy, dz) {
   }
   for (let i = 1; i <= NMOVE; i++) { const s = $at(solMove, i); meets(s, o, x, y, z, rx, ry, rz); }
   let hits = 0;
-  $put(oX, o, $at(oX, o) + dx); if (near_ids.length > 0) hits += solveAxis(oX, hX, cX, oSX, o, dx);
-  $put(oZ, o, $at(oZ, o) + dz); if (near_ids.length > 0) hits += solveAxis(oZ, hZ, cZ, oSZ, o, dz);
-  $put(oY, o, $at(oY, o) + dy);
+  $put(oX, o, $at(oX, o) + dx); if (near_ids.length > 0) hits += solveSide(oX, hX, cX, oSX, o, dx, 1, step);
+  $put(oZ, o, $at(oZ, o) + dz); if (near_ids.length > 0) hits += solveSide(oZ, hZ, cZ, oSZ, o, dz, 3, step);
+  $put(oY, o, $at(oY, o) + dy - stay);
   let floor = 0;
-  if (near_ids.length > 0) floor = solveAxis(oY, hY, cY, oSY, o, dy);
+  if (near_ids.length > 0) floor = solveUp(o, dy);
+  if (floor == 0) if (stay) $put(oY, o, $at(oY, o) + stay);
   hits += floor;
   $put(oGround, o, 0);
-  if (floor > 0) if (dy < 0) $put(oGround, o, 1);
+  if (floor == 1) if (dy < 0) $put(oGround, o, 1);
   return hits > 0;
 }
 

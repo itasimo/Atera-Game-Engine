@@ -49,6 +49,28 @@ state Chase {
 }
 ```
 
+## Objects made during the game
+```
+every 0.25 {
+  if key("f") { spawn("Bullet", self.pos, self.yaw) }
+}
+```
+Put one Bullet in the scene, with its own script: `spawn` makes copies of it.
+
+- `spawn("Bullet")` uses the place and rotation it has in the scene; a position and then a direction (yaw) can follow. The name is written directly, or as `$Bullet`.
+- It gives the new object: `var b = spawn("Bullet", self.pos)`, then `b.scale = 2`. Its variables start from scratch and its `on start` runs later in the same frame, so what you set here is already there.
+- `self.destroy()` or `other.destroy()` takes an object out of the game and stops its scripts. `hide()` only makes it invisible: its scripts go on.
+- `count("Bullet")` is how many are in the game and visible. `all("Bullet")`, `on touch "Bullet"` and messages skip those that are not in the game.
+- *Copies* (Details > Gameplay, shown for objects that a script spawns) is how many can be in the game together, 10 if not changed and 100 at most. When all are in use `spawn` does nothing and gives 0.
+- An object that is spawned is not in the game at the beginning, unless *There at the start* is on. `$Bullet` is always the first copy. Lamps cannot be spawned.
+
+## Walking and collisions
+`self.slide(dx, dy, dz)` moves an object, stops it against everything *Solid*, and is true if it hit something. Call it with a small downward movement also when standing, as in the examples: that is how `self.grounded` is known.
+
+- **Ramps**: use the *Ramp* shape, or tilt a box. Up to 50° it can be walked, up and down, without leaving the ground; steeper ones are walls, and what falls on them slides down.
+- **Steps** up to 0.3 units, and at most a quarter of its height, are climbed while on the ground.
+- Static solid objects with at most 8 slanted sides, such as ramps, pyramids, and tilted or turned boxes, collide with their real shape. Cylinders, balls, hollow meshes and all movable objects collide as the box around them. What moves is always an upright box, whatever its rotation.
+
 The full list of functions is next to the code editor, and in [`src/lang/api.js`](../src/lang/api.js).
 
 ## Coordinates

@@ -5,7 +5,7 @@ import { API } from '../src/lang/api.js';
 import { blankGame } from '../src/engine/templates.js';
 import { buildGame } from '../src/engine/game.js';
 
-const FILL = { dx: 1, dy: 0, dz: 1, distance: 1, x: 1, y: 1, w: 1, h: 1, v: 1, a: 1, b: 2, t: 0.5, value: 1, sound: 'ding', message: 'hi', State: 'Idle', name: 'hi', Tag: 'Coin' };
+const FILL = { dx: 1, dy: 0, dz: 1, distance: 1, x: 1, y: 1, w: 1, h: 1, v: 1, a: 1, b: 2, t: 0.5, value: 1, sound: 'ding', message: 'hi', State: 'Idle', name: 'hi', Tag: 'Coin', Bullet: 'Player', Enemy: 'Coin' };
 const fill = s => s.replace(/\$\{([^{}]*)\}/g, (_, k) => k in FILL ? FILL[k] : k);
 for (const [group, list] of API) for (const [name, snippet] of list) test(`${group}: ${name}`, () => {
   const code = fill(snippet || name); let src;

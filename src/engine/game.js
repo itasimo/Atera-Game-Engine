@@ -7,6 +7,7 @@ import { parseAteraScript } from '../lang/aterascript.js';
 import { Baker, realTime } from './bake.js';
 import { buildFont } from './font.js';
 import { Hud } from './hud.js';
+import { withCopies } from './spawn.js';
 import runtime from './runtime.js';
 
 export { CompileError };
@@ -41,6 +42,7 @@ function makeApi(scene, baker, S) {
   const { hud } = S, ir = e => ({ type: '_', ir: e });
   const texts = rt('hudText', null, { label: 'text', hint: 'text(value, x, y, size, color)', defaults: [14, '#ffffff'], color: [4] }), rects = rt('hudRect', null, { label: 'rect', hint: 'rect(x, y, width, height, color)', color: [4] });
   const bars = rt('hudBar', null, { label: 'bar', hint: 'bar(x, y, width, height, value 0..1, color, background)', defaults: ['#222222'], color: [5, 6] }), steps = rt('hudBarStep'), same = rt('hudSame'), moving = rt('hudMoving');
+  const copies = rt('spawnCopy', 'num', { label: 'spawn' });
   const hexOf = n => n?.type === 'Literal' && /^#[0-9a-f]{6}$/i.test(n.value) ? n.value.toLowerCase() : null;
   const numOf = n => n?.type === 'Literal' && typeof n.value === 'number' ? n.value : n?.type === 'UnaryExpression' && n.operator === '-' ? -numOf(n.argument) : NaN;
   const put = (cx, k, text, x, y, size) => ([x, y, size].every(B.isLit) ? same : moving).fn(cx, [k, text, x, y, size].map(ir), null, false);
@@ -106,10 +108,21 @@ function makeApi(scene, baker, S) {
           fn(cx, a, n) {
             const m = str(cx, a[0], 'The message name'); const hs = S.messages.get(m);
             if (!hs) cx.fail(`Nobody listens to "${m}": add on message "${m}" { ... } to a script`, n);
-            for (const h of hs) { const f = h.unit.scope.get(h.fn); f.used = true; const c = [B.call(cx.procOf(f), [])]; if (h.state) cx.emit(B.ifElse(B.eq(B.V(cx.slot(h.unit.scope.get('$state'))), h.state), c)); else cx.emit(c[0]); }
+            for (const h of hs) { const f = h.unit.scope.get(h.fn); f.used = true; const c = [B.call(cx.procOf(f), [])], live = S.mortal.has(h.unit.self) ? B.eq(at('oLive', h.unit.self), 1) : null; if (live) cx.emit(B.ifElse(h.state ? B.and(live, B.eq(B.V(cx.slot(h.unit.scope.get('$state'))), h.state)) : live, c)); else if (h.state) cx.emit(B.ifElse(B.eq(B.V(cx.slot(h.unit.scope.get('$state'))), h.state), c)); else cx.emit(c[0]); }
           }
         },
-        all: { type: 'arr', fn: (cx, a, n) => { const tag = str(cx, a[0], 'The tag'); const ids = idsOf(scene, tag); if (!ids.length) cx.fail(`No object has the tag or name "${tag}"`, n); ids.forEach(i => S.listed.add(i)); return ids; } },
+        all: { type: 'arr', fn: (cx, a, n) => { const tag = str(cx, a[0], 'The tag'); const ids = idsOf(scene, tag); if (!ids.length) cx.fail(`No object has the tag or name "${tag}"`, n); ids.forEach(i => S.listed.add(i)); if (ids.some(i => S.mortal.has(i))) ids.only = o => B.eq(at('oLive', o), 1); return ids; } },
+        count: { type: 'num', fn: (cx, a, n) => {
+          const tag = str(cx, a[0], 'The tag'), ids = idsOf(scene, tag); if (!ids.length) cx.fail(`No object has the tag or name "${tag}"`, n);
+          const t = cx.temp(), k = cx.temp(), l = cx.list(cx.unique('ids.' + tag), ids); cx.emit(B.set(t, 0)); cx.emit(B.forEach(k, ids.length, [B.change(t, at('oVis', at(l, B.V(k))))])); return B.V(t);
+        } },
+        spawn: { type: 'num', fn(cx, a, n, want) {
+          const from = a[0]?.type === 'CallExpression' && a[0].callee.name === '$ref' ? a[0].arguments[0] : a[0], name = str(cx, from, 'What to spawn'), o = scene.objects.find(o => o.name === name);
+          if (!o) cx.fail(`There is no object called "${name}" in the scene`, n); if (o.light) cx.fail('Lamps cannot be spawned', n);
+          if (![1, 4, 5].includes(a.length)) cx.fail('spawn() needs a name and, if you want, a position and a direction: spawn("Bullet", self.pos, self.yaw)', n);
+          const { first, ids } = S.pools.get(name), i = ids[0];
+          return copies.fn(cx, [ir(first), ir(ids.length), ...(a.length > 1 ? a.slice(1, 4) : ['iX', 'iY', 'iZ'].map(l => ir(at(l, i)))), a[4] || ir(at('iRY', i))], n, want);
+        } },
         key: { type: 'bool', fn: (cx, a) => B.reporter('sensing_keypressed', { KEY_OPTION: keyOf(cx, a) }, {}) },
         pressed: {
           type: 'bool', fn: (cx, a) => {
@@ -169,6 +182,7 @@ function makeApi(scene, baker, S) {
         forward: method('moveForward', null, { moves: 1, label: 'forward' }), right: method('moveRight', null, { moves: 1, label: 'right' }),
         slide: method('moveAndSlide', 'bool', { moves: 1, label: 'slide', hint: 'object.slide(dx, dy, dz)' }),
         lookAt: method('lookAt', null, { moves: 1, label: 'lookAt' }), distanceTo: method('distanceTo', 'num'), touches: method('touches', 'bool'),
+        destroy: { fn: (cx, o) => { let i = cx.expr(o); move(cx, i); if (!B.isLit(i) && i.op !== 'var') i = cx.spill(i); cx.emit(B.setItem('oVis', i, 0)); cx.emit(B.setItem('oLive', i, 0)); } },
         hide: { fn: (cx, o) => { move(cx, cx.expr(o)); cx.emit(B.setItem('oVis', cx.expr(o), 0)); } }, show: { fn: (cx, o) => { move(cx, cx.expr(o)); cx.emit(B.setItem('oVis', cx.expr(o), 1)); } }
       }
     }
@@ -218,8 +232,9 @@ function expandEvents(unit, scene, self, S) {
   ast.body.push(...extra.body);
 }
 
-function compileOnce(scene, promoted, hide) {
-  const S = { promoted, request: new Set(), listed: new Set(), keys: new Set(), messages: new Map(), anyMoved: false, hud: new Hud() };
+function compileOnce(scene, promoted, hide, { pools, mortal }) {
+  const S = { mortal, pools: new Map(), pool: [], promoted, request: new Set(), listed: new Set(), keys: new Set(), messages: new Map(), anyMoved: false, hud: new Hud() };
+  for (const [name, ids] of pools) { S.pools.set(name, { first: S.pool.length, ids }); S.pool.push(...ids); }
   const baker = new Baker(scene, { hide }).bake(promoted);
   const api = makeApi(scene, baker, S);
   const cx = new Compiler();
@@ -228,6 +243,7 @@ function compileOnce(scene, promoted, hide) {
   for (const k in baker.consts) cx.globalConst(k, baker.consts[k]);
   for (const k in baker.lists) cx.globalList(k, baker.lists[k]);
   for (const k of LATE) cx.globalList(k, []);
+  cx.globalList('pool', S.pool);
   const { hud } = S, hudLists = hud.lists(); for (const [k, v] of Object.entries(hud.consts())) cx.globalConst(k, v);
   for (const k in hudLists) cx.globalList(k, hudLists[k], k === 'hudT' ? 'str' : 'num');
   const font = buildFont();
@@ -247,7 +263,7 @@ function compileOnce(scene, promoted, hide) {
     if (src === undefined) throw new CompileError(`Script "${s.asset}" does not exist`, o.name);
     const self = i + 1;
     units.push(cx.addUnit({
-      name: s.asset, object: o.name, prefix: `${o.name}.`, consts: { self: { value: self, type: 'num' } }, src,
+      name: s.asset, object: o.name, self, prefix: `${o.name}.`, consts: { self: { value: self, type: 'num' } }, src,
       parse: text => {
         const ast = parseAteraScript(text);
         for (const d of ast.body) if (d.type === 'VariableDeclaration' && d.declarations[0].prop) {
@@ -262,9 +278,21 @@ function compileOnce(scene, promoted, hide) {
   cx.inferTypes();
 
   const engineInit = cx.lowerInit(engine);
-  const inits = units.flatMap(u => cx.lowerInit(u));
-  const invoke = name => units.filter(u => u.has[name.slice(1)]).flatMap(u => cx.invoke(u, name));
-  const starts = invoke('$start'), ticks = invoke('$tick'), guis = invoke('$gui');
+  // copies made by spawn() set their variables and run "on start" when they appear, the others when the game begins
+  const copies = new Set([...pools.values()].flat()), born = [];
+  const inits = units.filter(u => !copies.has(u.self)).flatMap(u => cx.lowerInit(u));
+  for (const i of copies) {
+    const own = units.filter(u => u.self === i); if (!own.length) { born.push([i, []]); continue; }
+    const body = [...own.flatMap(u => cx.lowerInit(u)), ...own.filter(u => u.has.start).flatMap(u => cx.invoke(u, '$start'))];
+    const proc = { code: cx.unique(`ƒ ${scene.objects[i - 1].name}.born`), params: [], ids: [] }; cx.procs.push({ proc, body }); born.push([i, [B.call(proc, [])]]);
+  }
+  // scripts of an object that is not in the game do not run
+  const invoke = (name, list = units) => {
+    const out = [], by = new Map(); for (const u of list) if (u.has[name.slice(1)]) { if (!by.has(u.self)) by.set(u.self, []); by.get(u.self).push(...cx.invoke(u, name)); }
+    for (const [i, calls] of by) if (mortal.has(i)) out.push(B.ifElse(B.eq(at('oLive', i), 1), calls)); else out.push(...calls); return out;
+  };
+  const starts = [...invoke('$start', units.filter(u => !copies.has(u.self))), ...born.filter(([i, c]) => c.length && !scene.objects[i - 1].unborn).flatMap(([, c]) => c)], ticks = invoke('$tick'), guis = invoke('$gui');
+  const bornNow = born.length ? [B.ifElse(B.eq(B.V(cx.slot(cx.globals.get('born'))), 1), [B.set(cx.slot(cx.globals.get('born')), 0), ...born.map(([i, c]) => B.ifElse(B.eq(at('oLive', i), 2), [B.setItem('oLive', i, 1), ...c]))])] : [];
   const reset = cx.invoke(engine, 'reset'), render = cx.invoke(engine, 'render');
   cx.lowerFunctions();
   // only now it is known if something is shown on screen
@@ -280,7 +308,7 @@ function compileOnce(scene, promoted, hide) {
     B.ifElse(B.gt(B.V('dt'), 0.1), [B.set('dt', 0.1)]),
     B.change('time', B.V('dt')),
     B.set('fps', B.add(B.mul(B.V('fps'), 0.9), B.div(0.1, B.add(B.V('dt'), 0.0001)))),
-    ...keyNow, ...ticks, ...render, ...guis, ...hudEnd,
+    ...keyNow, ...ticks, ...bornNow, ...render, ...guis, ...hudEnd,
     // how long this frame took, in ms: when it gets close to the 33 that Scratch allows, use simpler versions of the objects sooner
     ...(baker.consts.ADAPT ? [B.set('load', B.add(B.mul(B.V('load'), 0.9), B.mul(B.sub(days, B.V('clock')), 8640000))),
       B.ifElse(B.gt(B.V('load'), 26), [B.ifElse(B.lt(B.V('detail'), 1.6), [B.change('detail', 0.04)])], [B.ifElse(B.and(B.lt(B.V('load'), 18), B.gt(B.V('detail'), 1)), [B.change('detail', -0.01)])])] : [])
@@ -307,15 +335,16 @@ function compileOnce(scene, promoted, hide) {
 /** Compile a scene. Returns { json, files, blockCount, stats }. `quick` skips the search for hidden objects. */
 export function buildGame(scene, { quick = false } = {}) {
   if (!scene.objects.length) scene = { ...scene, objects: [{ name: 'Empty', mesh: 'empty' }] };
+  const real = scene.objects.length, all = withCopies(scene); scene = all.scene;
   // Static objects that scripts turn out to move, hide or recolor are promoted to movable, then everything is compiled again.
   const promoted = new Set(); let r;
   for (let i = 0; i < 4; i++) {
-    r = compileOnce(scene, promoted, false);
+    r = compileOnce(scene, promoted, false, all);
     const more = new Set([...r.S.request, ...(r.S.anyMoved ? r.S.listed : [])].filter(o => !promoted.has(o) && !realTime(scene.objects[o - 1])));
     if (!more.size) break;
     more.forEach(o => promoted.add(o));
   }
-  if (!quick) r = compileOnce(scene, promoted, true);
+  if (!quick) r = compileOnce(scene, promoted, true, all);
   const { cx, baker, main } = r;
   const sky = baker.set.sky;
   const backdrop = svgAsset('sky', `<svg version="1.1" width="480" height="360" viewBox="0 0 480 360" xmlns="http://www.w3.org/2000/svg"><rect width="480" height="360" fill="${sky.horizon}"/></svg>`, 240, 180);
@@ -323,7 +352,7 @@ export function buildGame(scene, { quick = false } = {}) {
   const sounds = Object.entries(scene.assets?.sounds || {}).map(([name, s]) => ({ name, data: Uint8Array.from(atob(s.data), c => c.charCodeAt(0)), format: s.format, rate: s.rate, samples: s.samples }));
   const p = buildProject({ vars: cx.vars, lists: cx.lists, procs: cx.procs, scripts: [{ op: 'event_whenflagclicked', body: main }], ...r.S.hud.program() }, { costumes: [blank, ...baker.costumes], sounds, backdrop },
     { spriteName: 'Game', comment: `${scene.name || 'Game'}\n\nMade with Atera Game Engine.\nThe blocks on the right are generated: edit the game in Atera and export it again.` });
-  p.stats = { blocks: p.blockCount, faces: baker.nearFaces, lodFaces: baker.consts.NF - baker.nearFaces, vertices: baker.consts.NV, objects: scene.objects.length, materials: baker.mats.size, promoted: [...promoted].map(i => scene.objects[i - 1].name), hidden: baker.pvs ? 1 - baker.pvs.drawn : 0 };
+  p.stats = { blocks: p.blockCount, faces: baker.nearFaces, lodFaces: baker.consts.NF - baker.nearFaces, vertices: baker.consts.NV, objects: real, copies: scene.objects.length - real, materials: baker.mats.size, promoted: [...promoted].map(i => scene.objects[i - 1].name), hidden: baker.pvs ? 1 - baker.pvs.drawn : 0 };
   p.pvs = baker.pvs; p.records = baker.records;
   p.baked = baker.view;
   p.stats.warnings = []; p.stats.stamps = baker.pictures; p.stats.lamps = baker.lamps.map(i => scene.objects[i].name);

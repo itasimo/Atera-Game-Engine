@@ -8,7 +8,8 @@ import * as files from './files.js';
 import { thumbnails, meshThumb } from './thumbs.js';
 import { PRIMITIVES, parseObj } from '../engine/meshes.js';
 import { DEFAULT_SETTINGS, DEFAULT_LIGHT, realTime } from '../engine/bake.js';
-import { coinGame, blankGame, houseGame } from '../engine/templates.js';
+import { coinGame, blankGame, houseGame, arenaGame } from '../engine/templates.js';
+import { usesOf, COPIES, MOST } from '../engine/spawn.js';
 import { scriptProps } from '../lang/aterascript.js';
 
 const app = document.getElementById('app');
@@ -23,8 +24,8 @@ let homeType = 'coin';
 function home() {
   stop(); ed = null; document.title = 'Atera';
   const name = h('input', { value: 'My Game', id: 'pn' });
-  const tpl = h('select', { id: 'pt', onchange: () => { homeType = tpl.value; } }, h('option', { value: 'coin' }, 'Coin Island (playable example)'), h('option', { value: 'house' }, 'House with lamps (example)'), h('option', { value: 'blank' }, 'Blank scene')); tpl.value = homeType;
-  const create = () => { const s = { coin: coinGame, house: houseGame, blank: blankGame }[homeType](); s.name = name.value.trim() || 'My Game'; open(s); };
+  const tpl = h('select', { id: 'pt', onchange: () => { homeType = tpl.value; } }, h('option', { value: 'coin' }, 'Coin Island (playable example)'), h('option', { value: 'arena' }, 'Arena with enemies (example)'), h('option', { value: 'house' }, 'House with lamps (example)'), h('option', { value: 'blank' }, 'Blank scene')); tpl.value = homeType;
+  const create = () => { const s = { coin: coinGame, house: houseGame, arena: arenaGame, blank: blankGame }[homeType](); s.name = name.value.trim() || 'My Game'; open(s); };
   const rec = files.desktop ? files.recents() : [];
   app.replaceChildren(h('div.home', {},
     h('aside', {}, h('div.brand', {}, h('img', { src: '/icon.svg', alt: '' }), 'Atera'),
@@ -196,6 +197,8 @@ function details() {
     o.light ? null : sec('Lighting', check('Bake light', !realTime(o), v => { put('bake', v); details(); }, o.mobility === 'movable'), h('div.note', {}, o.mobility === 'movable' ? 'Movable objects are always lit in real time.' : realTime(o) ? 'Lit in real time by where it is and by the lamps near it. It costs more, and casts no baked shadow.' : 'Light and shadows are computed at export and cost nothing in the game. Turn it off to light this object in real time.')),
     o.light ? null : sec('Gameplay', choose('Mobility', o.mobility, [['static', 'Static (fastest)'], ['movable', 'Movable']], v => { put('mobility', v); details(); }), check('Solid', !!o.solid, v => put('solid', v)),
       field('Tag', h('input', { value: o.tag || '', placeholder: 'e.g. Coin', 'aria-label': 'Tag', onchange: e => put('tag', e.target.value.trim()) })),
+      ...(!spawned(o.name) ? [] : [field('Copies', num(o.copies ?? COPIES, v => put('copies', Math.round(v)), { step: 1, min: 1, max: MOST, label: 'Copies' })), check('There at the start', !!o.atStart, v => put('atStart', v)),
+        h('div.note', {}, 'A script makes this object with spawn(). Copies: how many can be in the game together. Each one makes the project bigger, but costs almost nothing while it is not in the game.')]),
       choose('Draw order', String(o.layer ?? 1), [['0', 'Background (floors)'], ['1', 'Normal'], ['2', 'Foreground']], v => put('layer', +v))),
     sec('Scripts', (o.scripts || []).map((s, i) => {
       const src = S.scene.assets.scripts[s.asset], ps = src != null ? scriptProps(src) : [];
@@ -222,6 +225,7 @@ function worldSettings() {
       h('div.note', {}, h('button.btn', { onclick: () => { Object.assign(st.camera, ed.view.view()); commit(); } }, icon('camera', 14), 'Set from this view'))),
     sec('Rendering', n('render', 'lod', 'LOD distance', { step: 0.25, min: 0, max: 10 }), b('bake', 'occlusion', 'Skip hidden objects'), b('render', 'stamps', 'Stamp far objects'), b('render', 'adapt', 'Keep 30 FPS'), h('div.note', {}, 'When a computer is too slow, the game switches to simpler objects and pictures sooner, and goes back when there is time.'), h('div.note', {}, 'Static objects behind walls are not drawn, and far ones become a single picture, chosen from 48 directions. This is worked out when you press Play or export.'), h('div.note', {}, 'Objects that look small use simpler meshes, made automatically. Higher keeps detail for longer; 0 turns it off.'), n('render', 'maxFace', 'Split faces over', { step: 1, min: 1, max: 100 }), h('div.note', {}, 'Big faces are cut into pieces of this size so they sort correctly. Smaller is more accurate and slower.')));
 }
+const spawned = name => S.scene.objects.some(o => (o.scripts || []).some(s => usesOf(String(S.scene.assets.scripts[s.asset] ?? '')).names.includes(name)));
 let filter = '';
 function outliner() {
   if (!ed) return; const f = filter.toLowerCase();

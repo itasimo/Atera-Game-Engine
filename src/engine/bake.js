@@ -27,6 +27,7 @@ const clamp01 = v => Math.max(0, Math.min(1, v));
 const CHUNK = 10, BLOCKS = 48; // big static objects are cut into blocks of this size in world units, or bigger to have at most so many
 const STAMP = 28; // radius on screen, in pixels, below which an object becomes one picture
 const R3 = v => Math.round(v * 1e4) / 1e4;
+const R6 = v => Math.round(v * 1e6) / 1e6, SIDES = 8; // more sides than this (cylinders, balls): the box around them is used
 
 /** Lit while the game runs: because it moves, or because the user left it out of the baking. */
 export const realTime = o => o.mobility === 'movable' || o.bake === false;
@@ -187,7 +188,7 @@ export class Baker {
     const objs = this.scene.objects;
     this.lamps = objs.map((o, i) => i).filter(i => objs[i].light && (realTime(objs[i]) || promoted.has(i + 1)));
     const L = this.lists = {}; const add = (k, v) => (L[k] ||= []).push(v);
-    for (const k of ['vx', 'vy', 'vz', 'fa', 'fb', 'fc', 'fd', 'fnx', 'fny', 'fnz', 'fnd', 'fmat', 'shade', 'solids']) L[k] = [];
+    for (const k of ['vx', 'vy', 'vz', 'fa', 'fb', 'fc', 'fd', 'fnx', 'fny', 'fnz', 'fnd', 'fmat', 'shade', 'solids', 'qX', 'qY', 'qZ', 'qD']) L[k] = [];
     const sun = this.sun(), { buckets: NB, maxFace, lod } = this.set.render, chunks = [];
     const layers = Math.max(1, ...objs.map(o => 1 + (o.layer ?? 1)));
     // ---- 1. geometry
@@ -284,7 +285,7 @@ export class Baker {
       add('iX', pos[0]); add('iY', pos[1]); add('iZ', pos[2]);
       add('iRX', o.rx || 0); add('iRY', o.ry || 0); add('iRZ', o.rz || 0);
       add('iSX', scale[0]); add('iSY', scale[1]); add('iSZ', scale[2]);
-      add('iVis', o.visible === false ? 0 : 1);
+      add('iVis', o.visible === false ? 0 : 1); add('iLive', o.unborn ? 0 : 1);
       add('oDyn', dyn ? 1 : 0);
       add('oLayer', (o.layer ?? 1) + 1); add('oHull', !o.doubleSided && hull(verts, near, 0.01) ? 1 : 0);
       // axis-aligned bounds relative to the position, in units of the object's scale
@@ -294,6 +295,9 @@ export class Baker {
         add('h' + 'XYZ'[k], R3(Math.abs((hi - lo) / 2 / s))); add('c' + 'XYZ'[k], R3((hi + lo) / 2 / s));
       });
       if (o.solid) L.solids.push(idx + 1);
+      // ramps and turned boxes collide with their real sides: planes besides those of the box around them
+      const sides = o.solid && !dyn && it.src.faces.length <= 60 ? (hull(verts, it.world, 0.01) || []).filter(({ n }) => Math.max(...n.map(Math.abs)) < 0.9999) : [], few = sides.length <= SIDES ? sides : [];
+      add('sP', L.qX.length); add('sN', few.length); for (const { n, d } of few) { L.qX.push(R6(n[0])); L.qY.push(R6(n[1])); L.qZ.push(R6(n[2])); L.qD.push(R6(d)); }
     });
     for (const { it, own, view } of chunks) for (const trees of own) {
       const near = flat(trees, 0); if (!near.length) continue;
@@ -302,7 +306,7 @@ export class Baker {
       solid.push({ id: idx + 1, o: it.o, verts: it.verts, near }); this.records.push({ id: idx + 1, layer: it.o.layer ?? 1, verts: it.verts, faces: near, twoSided: it.o.doubleSided });
       drawAs.set(idx + 1, emit(it.o, false, it.verts, near, (k, v) => geo[k].push(v), view));
       ['iX', 'iY', 'iZ'].forEach((k, i) => add(k, R3(c[i]))); for (const k of ['iRX', 'iRY', 'iRZ']) add(k, 0); for (const k of ['iSX', 'iSY', 'iSZ']) add(k, 1);
-      add('iVis', it.o.visible === false ? 0 : 1); add('oDyn', 0); add('oLayer', (it.o.layer ?? 1) + 1); add('oHull', !it.o.doubleSided && hull(it.verts, near, 0.01) ? 1 : 0); add('oR', R3(R));
+      add('iVis', it.o.visible === false ? 0 : 1); add('iLive', 1); add('oDyn', 0); add('oLayer', (it.o.layer ?? 1) + 1); add('oHull', !it.o.doubleSided && hull(it.verts, near, 0.01) ? 1 : 0); add('oR', R3(R));
       const chain = []; let count = near.length;
       if (lod > 0) for (const px of [10, 22]) { const d = R + F0 / 11 * (px / 10) * lod, ff = flat(trees, px * (d - R) / F0); if (ff.length > count * 0.75) continue; count = ff.length; chain.push({ d, fv: it.verts, ff }); }
       add('oFar1', chain[0] ? R3(chain[0].d) : 1e9); add('oFar2', chain[1] ? R3(chain[1].d) : 1e9); add('oLod', 0);
@@ -347,7 +351,7 @@ export class Baker {
     for (const k of ['fa', 'fb', 'fc', 'fd', 'shade']) L[k].push(...zeros(SF));
     L.next = zeros(NF + SF); L.dyn = zeros(DN ? NF + SF : 0); L.room = new Array(DN).fill(1);
     L.bucket = zeros(NB); L.queue = zeros(NF + SF); L.haze = zeros(this.fogs > 1 ? NF + SF : 0);
-    for (const [a, b] of [['oX', 'iX'], ['oY', 'iY'], ['oZ', 'iZ'], ['oRX', 'iRX'], ['oRY', 'iRY'], ['oRZ', 'iRZ'], ['oSX', 'iSX'], ['oSY', 'iSY'], ['oSZ', 'iSZ'], ['oVis', 'iVis']]) L[a] = (L[b] ||= []).slice();
+    for (const [a, b] of [['oX', 'iX'], ['oY', 'iY'], ['oZ', 'iZ'], ['oRX', 'iRX'], ['oRY', 'iRY'], ['oRZ', 'iRZ'], ['oSX', 'iSX'], ['oSY', 'iSY'], ['oSZ', 'iSZ'], ['oVis', 'iVis'], ['oLive', 'iLive']]) L[a] = (L[b] ||= []).slice();
     L.oMat = zeros(NDRAW); L.oGround = zeros(NDRAW);
 
     // depth buckets are logarithmic: constant relative precision near and far
@@ -372,7 +376,7 @@ export class Baker {
       NOBJ: NDRAW, ...this.solidCells(), NV, NF, VMAX: NV + SV, FMAX: NF + SF, NB, NEAR, SAFE_NEAR,
       DEPTH1, DEPTH3: DEPTH1 / 3, DEPTH4: DEPTH1 / 4, GROUPS: L.pQ0.length ? 1 : 0,
       LAYERS: layers, GROUPED: L.tR.some(r => r > 0) ? 1 : 0, MOVERS: L.mov.length, FOG: this.fogs > 1 ? 1 : 0, FOGZ,
-      ...probes, ...pvs, ...moving, STAMPS: imp.at.size ? 1 : 0, PACKS: L.kN.length ? 1 : 0, TOGETHER: this.packs.length ? 1 : 0, ROWS: rows.length ? 1 : 0, LIVE_STAMPS: distant.some(f => f.dyn && imp.at.has(f.id)) ? 1 : 0, VIEWS, TILT1: Math.tan((TILTS[0] + TILTS[1]) * Math.PI / 360) ** 2, TILT2: Math.tan((TILTS[1] + TILTS[2]) * Math.PI / 360) ** 2, TOP: LEVELS + 0.98 - this.mid, HALFL: this.half, FOGK: LEVELS * Math.max(1, this.fogs - 1), LODS: extra.length ? 1 : 0,
+      ...probes, ...pvs, ...moving, STAMPS: imp.at.size ? 1 : 0, PACKS: L.kN.length ? 1 : 0, TOGETHER: this.packs.length ? 1 : 0, ROWS: rows.length ? 1 : 0, SLOPES: L.qX.length ? 1 : 0, LIVE_STAMPS: distant.some(f => f.dyn && imp.at.has(f.id)) ? 1 : 0, VIEWS, TILT1: Math.tan((TILTS[0] + TILTS[1]) * Math.PI / 360) ** 2, TILT2: Math.tan((TILTS[1] + TILTS[2]) * Math.PI / 360) ** 2, TOP: LEVELS + 0.98 - this.mid, HALFL: this.half, FOGK: LEVELS * Math.max(1, this.fogs - 1), LODS: extra.length ? 1 : 0,
       SKY: this.set.sky.enabled ? 1 : 0, SKYC, ADAPT: this.set.render.adapt ? 1 : 0
     };
     this.sunHalf = sun.map(v => v * this.half);
@@ -384,7 +388,7 @@ export class Baker {
     const box = fixed.map(s => ['X', 'Z'].map(a => { const c = L['i' + a][s - 1] + L['c' + a][s - 1] * L['iS' + a][s - 1], h = Math.abs(L['h' + a][s - 1] * L['iS' + a][s - 1]) + REACH; return [c - h, c + h]; }));
     L.solIn = fixed.slice(); L.solAt = []; L.solN = []; delete L.solids; // first all of them, for objects that are too big
     const lo = [0, 1].map(k => Math.min(...box.map(b => b[k][0]))), hi = [0, 1].map(k => Math.max(...box.map(b => b[k][1])));
-    const none = { NFIXED: fixed.length, NMOVE: L.solMove.length, REACH, SX0: 0, SZ0: 0, SNX: 0, SNZ: 0, SCELL: 1 }; if (!fixed.length) return none;
+    const none = { STEP: 0.3, CLIMB: 1.2, STEEP: 0.64, NFIXED: fixed.length, NMOVE: L.solMove.length, REACH, SX0: 0, SZ0: 0, SNX: 0, SNZ: 0, SCELL: 1 }; if (!fixed.length) return none;
     for (let cell = 3; ; cell *= 1.5) {
       const n = lo.map((v, k) => Math.ceil((hi[k] - v) / cell)); if (n[0] * n[1] > 4000) continue;
       const at = [], count = [], list = []; for (let z = 0; z < n[1]; z++) for (let x = 0; x < n[0]; x++) { const x0 = lo[0] + x * cell, z0 = lo[1] + z * cell, near = fixed.filter((_, i) => box[i][0][0] < x0 + cell && box[i][0][1] > x0 && box[i][1][0] < z0 + cell && box[i][1][1] > z0); at.push(fixed.length + list.length); count.push(near.length); list.push(...near); }

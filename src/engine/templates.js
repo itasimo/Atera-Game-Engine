@@ -173,6 +173,99 @@ export function houseGame() {
     assets: { meshes: {}, sounds: {}, scripts: { 'Walker.as': WALKER, 'Spin.as': SPIN, 'Patrol.as': PATROL } }
   };
 }
+const HERO = `// WASD or arrows to move, space to jump, F or the mouse button to shoot.
+prop speed = 6
+prop turn = 150
+prop jump = 10
+
+var fall = 0
+var safe = 0        // seconds without damage after a hit
+
+on start { game.lives = 3 }
+
+on update {
+  if key("a") or key("left")  { self.yaw -= turn * dt }
+  if key("d") or key("right") { self.yaw += turn * dt }
+  var walk = 0
+  if key("w") or key("up")   { walk = speed }
+  if key("s") or key("down") { walk = -speed }
+
+  // slide() climbs ramps and low steps by itself
+  if self.grounded { fall = -1 } else { fall -= 26 * dt }
+  if self.grounded and key("space") { fall = jump }
+  self.slide(sin(self.yaw) * walk * dt, fall * dt, cos(self.yaw) * walk * dt)
+
+  safe -= dt
+  if self.y < -10 or game.lives < 1 { restart() }
+  camera.follow(self, 8, 3.5, 6)
+}
+
+every 0.25 {
+  if key("f") or mouse.down { spawn("Bullet", self.pos, self.yaw) }
+}
+
+on touch "Enemy" {
+  if safe <= 0 {
+    game.lives -= 1
+    safe = 1.5
+  }
+}
+`;
+const BULLET = `prop speed = 18
+var life = 0
+
+on update {
+  life += dt
+  // slide() is true when it hits something solid
+  if self.slide(sin(self.yaw) * speed * dt, 0, cos(self.yaw) * speed * dt) or life > 1.5 { self.destroy() }
+}
+
+on touch "Enemy" {
+  other.destroy()
+  self.destroy()
+  game.score += 1
+}
+`;
+const CHASER = `prop speed = 2.5
+var fall = 0
+
+on update {
+  self.lookAt(($Player.x, self.y, $Player.z))
+  if self.grounded { fall = -1 } else { fall -= 26 * dt }
+  self.slide(sin(self.yaw) * speed * dt, fall * dt, cos(self.yaw) * speed * dt)
+  if self.y < -10 { self.destroy() }
+}
+`;
+const WAVES = `// A new enemy every now and then, while there are free copies (see Copies in the Details of Enemy).
+every 1.5 {
+  var side = randomInt(0, 1) * 2 - 1
+  spawn("Enemy", (side * 12, 3, random(-10, 10)))
+}
+
+on gui {
+  text("SCORE {game.score}", -228, 158, 13, #ffffff)
+  text("LIVES {game.lives}", -228, 138, 11, #ffe066)
+  watch("FPS", round(fps), 162, 174)
+}
+`;
+/** Bullets and enemies made by spawn(), a deck with ramps and stairs. */
+export function arenaGame() {
+  const g = coinGame(); n = 0; const S = { solid: true }, scr = asset => ({ scripts: [{ asset, props: {} }] });
+  const wall = (name, x, z, sx, sz) => obj(name, 'cube', [x, 0.75, z], [sx, 1.5, sz], '#8d95a8', S);
+  return { ...g, name: 'Arena', objects: [
+    obj('Player', 'cube', [0, 1, -9], [0.8, 1.4, 0.8], '#4fa3ff', { mobility: 'movable', ...scr('Hero.as') }),
+    obj('Game', 'empty', [0, 0, 0], [1, 1, 1], '#ffffff', scr('Waves.as')),
+    obj('Bullet', 'cube', [-3, 1, -12], [0.2, 0.2, 0.5], '#ffe066', { mobility: 'movable', glow: true, copies: 8, ...scr('Bullet.as') }),
+    obj('Enemy', 'lowsphere', [3, 1, -12], [1.1, 1.3, 1.1], '#e0503c', { mobility: 'movable', copies: 6, ...scr('Chaser.as') }),
+    obj('Ground', 'cube', [0, -0.5, 0], [30, 1, 30], '#c9b18a', { ...S, layer: 0 }),
+    wall('North wall', 0, 14.5, 30, 1), wall('South wall', 0, -14.5, 30, 1), wall('East wall', 14.5, 0, 1, 28), wall('West wall', -14.5, 0, 1, 28),
+    obj('Deck', 'cube', [0, 1, 6], [8, 2, 6], '#7f8bb0', S),
+    obj('Front ramp', 'wedge', [0, 1, 0.5], [4, 2, 5], '#9aa6cc', S),
+    ...[0, 1, 2, 3, 4, 5, 6].map(i => obj(`Step ${i + 1}`, 'cube', [7.25 - i * 0.5, 0.125 + i * 0.125, 6], [0.5, 0.25 + i * 0.25, 3], '#b08d5e', S)),
+    obj('Plank', 'cube', [-8, 0.55, -3], [2.6, 0.3, 6], '#a8703e', { ...S, rx: 14, ry: 35 }),
+    obj('Turned crate', 'cube', [8, 0.9, -5], [2.4, 1.8, 2.4], '#a8703e', { ...S, ry: 30 }), obj('Crate', 'cube', [2.4, 2.6, 7.4], [1.2, 1.2, 1.2], '#a8703e', S)
+  ], assets: { meshes: {}, sounds: {}, scripts: { 'Hero.as': HERO, 'Bullet.as': BULLET, 'Chaser.as': CHASER, 'Waves.as': WAVES } } };
+}
 export function blankGame() {
   n = 0;
   const g = coinGame(); n = 0;
