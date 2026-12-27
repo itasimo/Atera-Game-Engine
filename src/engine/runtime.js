@@ -5,17 +5,20 @@
 // $at / $put index lists from 1, exactly like Scratch does.
 //
 // Pipeline, per frame:
-//   1. bounding-sphere frustum culling per object
-//   2. back-face culling with precomputed planes in object space (once per group of coplanar faces)
-//   3. visible faces go straight into logarithmic depth buckets (linked lists, depth read from a table) - no sorting
-//   4. buckets are walked far → near and filled with concentric pen rings
+//   1. a tree of planes prepared at export gives the objects from the nearest to the farthest (see order.js)
+//   2. bounding-sphere frustum culling per object
+//   3. back-face culling with precomputed planes in object space (once per group of coplanar faces)
+//   4. visible faces are added to a queue. Only the ones of hollow or touching objects are sorted by distance first,
+//      with logarithmic buckets (linked lists, depth read from a table)
+//   5. the queue is walked backwards, far → near, and faces are filled with concentric pen rings
 export default String.raw`
 let F = 0, near = 0;
 let m1 = 0, m3 = 0, m4 = 0, m5 = 0, m6 = 0, m7 = 0, m8 = 0, m9 = 0;
 let a1 = 0, a2 = 0, a3 = 0, a4 = 0, a5 = 0, a6 = 0, a7 = 0, a8 = 0, a9 = 0, b1 = 0, b2 = 0, b3 = 0;
-let ex = 0, ey = 0, ez = 0, lx = 0, ly = 0, lz = 0, mat = 0, lo = 0, ls = 1, glo = 0;
+let ex = 0, ey = 0, ez = 0, lx = 0, ly = 0, lz = 0, mat = 0, glo = 0;
 let w1 = 0, w2 = 0, w3 = 0;
 let nv = 0, nf = 0, b = 0, drawn = 0;
+let nq = 0, haze_ = 0, foggy = 0, direct = 0, least = 0, most = 0, nt = 0, tick = 0;
 let lampKey = '';
 let polyX = [], polyY = [], polyZ = [], polyU = [], polyV = [], polyW = [];
 let near_ids = [];
@@ -28,7 +31,9 @@ function reset() {
     $put(oVis, i, $at(iVis, i)); $put(oMat, i, 0); $put(oGround, i, 0);
     if (DYN) { $put(oPow, i, $at(iPow, i)); $put(oLC, i, $at(iLC, i)); }
   }
-  for (let i = 1; i <= NBUCKETS; i++) $put(bucket, i, 0);
+  for (let i = 1; i <= NB; i++) $put(bucket, i, 0);
+  for (let i = 1; i <= tHas.length; i++) $put(tHas, i, 0);
+  tick = 0;
   lampKey = 'new';
 }
 
@@ -163,6 +168,17 @@ function clipPlane(px, py, pz, qx, qy, qz, A, B, C, D) {
     dj = di; j = i;
   }
 }
+/** z: depth, as a position in the tables. Faces of a solid object never cover each other: they need no sorting. */
+function where(z) {
+  "inline";
+  if (direct) { if (FOG) if (foggy) haze_ = $at(hazeAt, z); }
+  else { b = $at(depth, z); if (b < least) least = b; if (b > most) most = b; }
+}
+function enqueue(f) {
+  "inline";
+  if (direct) { nq += 1; $put(queue, nq, f); if (FOG) $put(haze, nq, haze_); }
+  else { $put(next, f, $at(bucket, b)); $put(bucket, b, f); }
+}
 function loadCorner(v) {
   "inline";
   polyX.push($at(sx, v) * $at(cz, v)); polyY.push($at(sy, v) * $at(cz, v)); polyZ.push($at(cz, v));
@@ -185,7 +201,7 @@ function clipFace(f) {
         $put(sx, nv + i, $at(polyU, i) / $at(polyW, i));
         $put(sy, nv + i, $at(polyV, i) / $at(polyW, i));
       }
-      b = lo + ls * $at(depth, z / n * DEPTH1 + 1);
+      where(z / n * DEPTH1 + 1);
       let i = 2;
       while (i < n) {
         nf += 1;
@@ -193,7 +209,7 @@ function clipFace(f) {
         if (i + 1 < n) $put(fd, nf, nv + i + 2); else $put(fd, nf, 0);
         $put(shade, nf, $at(shade, f));
         if (DYN) $put(dyn, nf, $at(dyn, f));
-        $put(next, nf, $at(bucket, b)); $put(bucket, b, nf);
+        enqueue(nf);
         i += 2;
       }
       nv += n;
@@ -222,15 +238,15 @@ function light(f, moving) {
 }
 function insertTri(f, va, vb, vc) {
   "inline";
-  b = lo + ls * $at(depth, ($at(cz, va) + $at(cz, vb) + $at(cz, vc)) * DEPTH3);
-  $put(next, f, $at(bucket, b)); $put(bucket, b, f);
+  where(($at(cz, va) + $at(cz, vb) + $at(cz, vc)) * DEPTH3);
+  enqueue(f);
 }
 function insertQuad(f, va, vb, vc, vd) {
   "inline";
-  b = lo + ls * $at(depth, ($at(cz, va) + $at(cz, vb) + $at(cz, vc) + $at(cz, vd)) * DEPTH4);
-  $put(next, f, $at(bucket, b)); $put(bucket, b, f);
+  where(($at(cz, va) + $at(cz, vb) + $at(cz, vc) + $at(cz, vd)) * DEPTH4);
+  enqueue(f);
 }
-/** Light the face and drop it into its depth bucket unless it is completely off screen. */
+/** Light the face and queue it unless it is completely off screen. */
 function submitChecked(f, va, vb, vc, vd, isQuad, moving) {
   "inline";
   if (offscreen(sx, 240, va, vb, vc, vd, isQuad) == 0)
@@ -414,6 +430,103 @@ function lampsOn(o) {
   if (glo + len > TOP) { const k = (TOP - glo) / len; lx *= k; ly *= k; lz *= k; }
 }
 
+/** Group of movable objects that are in the same place: one by itself needs no marks around it. */
+function closeGroup(start) {
+  "inline";
+  if (nt == start) nt -= 1;
+  else if (nt == start + 1) { $put(todo, start, $at(todo, nt)); nt = start; }
+  else { nt += 1; $put(todo, nt, -2); }
+}
+/** Fill "todo" with the objects from the nearest to the farthest. -1 ... -2: sort the faces of these together. */
+function arrange(row, kx) {
+  "inline";
+  tick += 1; nt = 0;
+  // find the place of each movable object, and mark the way to it
+  for (let i = 1; i <= MOVERS; i++) {
+    const o = $at(mov, i);
+    if ($at(oVis, o)) {
+      let n = $at(root, $at(oLayer, o));
+      const x = $at(oX, o), y = $at(oY, o), z = $at(oZ, o);
+      $until($at(tA, n) == 0, () => {
+        $put(tHas, n, tick);
+        if ($at(tX, n) * x + $at(tY, n) * y + $at(tZ, n) * z > $at(tD, n)) n = $at(tA, n); else n = $at(tB, n);
+      });
+      if ($at(tHas, n) == tick) $put(mNext, o, $at(tHead, n)); else { $put(tHas, n, tick); $put(mNext, o, 0); }
+      $put(tHead, n, o);
+    }
+  }
+  let sp = LAYERS;
+  for (let i = 1; i <= LAYERS; i++) $put(stack, i, $at(root, i));
+  $until(sp == 0, () => {
+    const n = $at(stack, sp);
+    sp -= 1;
+    let seen = 1;
+    if (PVS) seen = $at(visFlag, row + n);
+    const has = $at(tHas, n) == tick;
+    if (GROUPED) if ($at(tR, n)) if (seen) if (has == 0) {
+      const R = $at(tR, n), x = $at(tLoX, n) - camX, y = $at(tLoY, n) - camY, z = $at(tLoZ, n) - camZ, zc = m7 * x + m8 * y + m9 * z;
+      if (zc < -R) seen = 0;
+      else if (zc - R > camFar) seen = 0;
+      else if (Math.abs(m1 * x + m3 * z) - R * kx > 240 * zc) seen = 0;
+    }
+    if (seen || has) {
+      if ($at(tA, n)) {
+        if ($at(tX, n) * camX + $at(tY, n) * camY + $at(tZ, n) * camZ > $at(tD, n)) { $put(stack, sp + 1, $at(tB, n)); $put(stack, sp + 2, $at(tA, n)); }
+        else { $put(stack, sp + 1, $at(tA, n)); $put(stack, sp + 2, $at(tB, n)); }
+        sp += 2;
+      } else {
+        const joint = $at(tKind, n);
+        let start = 0;
+        if (joint) { nt += 1; $put(todo, nt, -1); }
+        if (has) {
+          // movable objects in front of the static ones: a side of their box has it and the camera on the outside
+          if (joint == 0) { nt += 1; start = nt; $put(todo, nt, -1); }
+          let m = $at(tHead, n);
+          if (joint || seen == 0) $until(m == 0, () => { nt += 1; $put(todo, nt, m); m = $at(mNext, m); });
+          else $until(m == 0, () => {
+            let front = 0;
+            if ($at(oX, m) > $at(tHiX, n)) { if (camX > $at(tHiX, n)) front = 1; } else if ($at(oX, m) < $at(tLoX, n)) if (camX < $at(tLoX, n)) front = 1;
+            if ($at(oY, m) > $at(tHiY, n)) { if (camY > $at(tHiY, n)) front = 1; } else if ($at(oY, m) < $at(tLoY, n)) if (camY < $at(tLoY, n)) front = 1;
+            if ($at(oZ, m) > $at(tHiZ, n)) { if (camZ > $at(tHiZ, n)) front = 1; } else if ($at(oZ, m) < $at(tLoZ, n)) if (camZ < $at(tLoZ, n)) front = 1;
+            if (front) { nt += 1; $put(todo, nt, m); $put(oFront, m, 1); } else $put(oFront, m, 0);
+            m = $at(mNext, m);
+          });
+          if (joint == 0) closeGroup(start);
+        }
+        if (seen) {
+          let i = $at(tFrom, n);
+          $repeat($at(tCount, n), () => {
+            i += 1;
+            if (PVS == 0 || $at(visFlag, row + VENT + i)) { nt += 1; $put(todo, nt, $at(tIds, i)); }
+          });
+          if (has) if (joint == 0) {
+            nt += 1; start = nt; $put(todo, nt, -1);
+            let m = $at(tHead, n);
+            $until(m == 0, () => { if ($at(oFront, m) == 0) { nt += 1; $put(todo, nt, m); } m = $at(mNext, m); });
+            closeGroup(start);
+          }
+        }
+        if (joint) { nt += 1; $put(todo, nt, -2); }
+      }
+    }
+  });
+}
+/** Move the faces sorted by distance to the queue. */
+function flush() {
+  "inline";
+  let i = most;
+  least = most - least + 1; most = 0;
+  $repeat(least, () => {
+    if ($at(bucket, i)) {
+      let f = $at(bucket, i);
+      $put(bucket, i, 0);
+      $until(f < 1, () => { nq += 1; $put(queue, nq, f); if (FOG) $put(haze, nq, $at(fogOf, i)); f = $at(next, f); });
+    }
+    i -= 1;
+  });
+  least = NB;
+}
+
 function render() {
   if (DYN) lamps();
   // camera matrix, rows already multiplied by the focal length
@@ -426,16 +539,19 @@ function render() {
   w1 = -(m1 * camX + m3 * camZ); w2 = -(m4 * camX + m5 * camY + m6 * camZ); w3 = -(m7 * camX + m8 * camY + m9 * camZ);
   nv = NV; nf = NF; drawn = 0;
 
-  let count = NOBJ, from = 0, o = 0;
+  nq = 0;
+  let row = 0, o = 0, batch = 0;
   if (PVS) {
     // the part of the level where the camera is knows which objects are not behind a wall; outside: draw everything
     const ix = Math.floor((camX - VX0) / VCELL), iy = Math.floor((camY - VY0) / VCELL), iz = Math.floor((camZ - VZ0) / VCELL);
-    let row = 1;
     if (ix >= 0) if (ix < VNX) if (iy >= 0) if (iy < VNY) if (iz >= 0) if (iz < VNZ) row = $at(visRow, (iy * VNZ + iz) * VNX + ix + 1);
-    from = $at(visFrom, row); count = $at(visCount, row);
   }
-  for (let k = 1; k <= count; k++) {
-    if (PVS) o = $at(visIds, from + k); else o = k;
+  direct = 1; least = NB; most = 0;
+  arrange(row, kx);
+  for (let k = 1; k <= nt; k++) {
+    o = $at(todo, k);
+    if (o > 0) {
+    if (batch == 0) direct = $at(oHull, o);
     if ($at(oVis, o)) {
       const px = $at(oX, o) - camX, py = $at(oY, o) - camY, pz = $at(oZ, o) - camZ;
       const zc = m7 * px + m8 * py + m9 * pz;
@@ -452,7 +568,7 @@ function render() {
           const yc = Math.abs(m4 * px + m5 * py + m6 * pz);
           if (yc - R * ky < 180 * zc) {
             const border = xc + R * kx > 240 * zc || yc + R * ky > 180 * zc;
-            lo = $at(oLayer, o); ls = $at(oLayerK, o);
+            if (FOG) if (direct) { foggy = zc + R > FOGZ; haze_ = 0; }
             let g = o;
             if (LODS) if (zc > $at(oFar1, o)) { g = $at(oLod, o); if (zc > $at(oFar2, o)) g += 1; }
             if ($at(oDyn, o)) {
@@ -488,8 +604,8 @@ function render() {
                 nf += 1; nv += 1;
                 $put(sx, nv, (m1 * px + m3 * pz) / zc); $put(sy, nv, (m4 * px + m5 * py + m6 * pz) / zc);
                 $put(fa, nf, nv); $put(fb, nf, $at(impAt, $at(oImp, o) + Math.floor($atan2(px, pz) / (360 / VIEWS) + 0.5) % VIEWS)); $put(fc, nf, $at(oImpS, o) * F / zc); $put(fd, nf, -1);
-                b = lo + ls * $at(depth, zc * DEPTH1 + 1);
-                $put(next, nf, $at(bucket, b)); $put(bucket, b, nf);
+                where(zc * DEPTH1 + 1);
+                enqueue(nf);
               } else {
                 ex = camX; ey = camY; ez = camZ;
                 // already in world space: the camera matrix is enough (and it never tilts, so x ignores height)
@@ -501,6 +617,9 @@ function render() {
         }
       }
     }
+    }
+    else { batch = 0; if (o == -1) batch = 1; }
+    if (batch) direct = 0; else if (direct == 0) { flush(); direct = 1; }
   }
 
   $clear();
@@ -513,11 +632,10 @@ function render() {
       if (Math.abs(yy) < 180 + SKY_STEP) { $color($at(sky, i)); $goto(-240, yy); $down(); $goto(240, yy); $up(); }
     }
   }
-  let f = 0, fog = 0;
-  for (let i = 1; i <= NBUCKETS; i++) if ($at(bucket, i)) {
-    f = $at(bucket, i); $put(bucket, i, 0);
-    fog = $at(fogOf, i);
-    $until(f < 1, () => {
+  let i = nq, fog = 0;
+  $repeat(nq, () => {
+      const f = $at(queue, i);
+      if (FOG) fog = $at(haze, i);
       if (STAMPS && $at(fd, f) < 0) {
         $goto($at(sx, $at(fa, f)), $at(sy, $at(fa, f))); // moved first: a sprite of infinite size is never stopped at the border
         $costume($at(fb, f)); $scale($at(fc, f)); $ghost(fog * (100 / FOGK)); $stamp();
@@ -533,10 +651,9 @@ function render() {
       if ($at(fd, f)) fillQuad($at(sx, $at(fa, f)), $at(sy, $at(fa, f)), $at(sx, $at(fb, f)), $at(sy, $at(fb, f)), $at(sx, $at(fc, f)), $at(sy, $at(fc, f)), $at(sx, $at(fd, f)), $at(sy, $at(fd, f)));
       else fillTri($at(sx, $at(fa, f)), $at(sy, $at(fa, f)), $at(sx, $at(fb, f)), $at(sy, $at(fb, f)), $at(sx, $at(fc, f)), $at(sy, $at(fc, f)));
       }
-      drawn += 1;
-      f = $at(next, f);
-    });
-  }
+      i -= 1;
+  });
+  drawn = nq;
 }
 
 // ------------------------------------------------------------------ gameplay helpers

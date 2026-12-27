@@ -159,7 +159,7 @@ export function houseGame() {
       wall('Back', [0, 1.5, 6], [10.4, 3, 0.3]), wall('Right side', [5.05, 1.5, 1], [0.3, 3, 9.7]),
       wall('Left side front', [-5.05, 1.5, -1.9], [0.3, 3, 3.9]), wall('Left side back', [-5.05, 1.5, 4], [0.3, 3, 3.7]), wall('Under the window', [-5.05, 0.5, 1.1], [0.3, 1, 2.1]), wall('Over the window', [-5.05, 2.65, 1.1], [0.3, 0.7, 2.1]),
       wall('Divider', [1.5, 1.5, 2], [6.8, 3, 0.25]),
-      obj('Floor', 'cube', [0, 0.02, 1], [9.9, 0.06, 9.9], '#a9794f', S), obj('Ceiling', 'cube', [0, 2.9, 1], [9.9, 0.2, 9.8], '#d8cfc0', S), obj('Roof', 'pyramid', [0, 3.92, 1], [10.35, 2, 10.25], '#a5483c'),
+      obj('Floor', 'cube', [0, 0.02, 1], [9.9, 0.06, 9.9], '#a9794f', S), obj('Ceiling', 'cube', [0, 2.9, 1], [9.9, 0.2, 9.8], '#d8cfc0', S), obj('Roof', 'pyramid', [0, 4, 1], [10.35, 2, 10.25], '#a5483c'),
       obj('Table', 'cube', [3, 0.8, -0.6], [2, 0.12, 1.4], '#8a5a34', S), obj('Table leg', 'cube', [3, 0.37, -0.6], [0.3, 0.74, 0.3], '#6f4628', S),
       obj('Vase', 'cube', [3, 1.25, -0.6], [0.5, 0.5, 0.5], '#4fa3e0', { mobility: 'movable', scripts: [{ asset: 'Spin.as', props: {} }] }),
       obj('Bed', 'cube', [3.2, 0.3, 4.7], [2.6, 0.6, 1.8], '#5d6fc4', S),

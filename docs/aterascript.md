@@ -71,3 +71,4 @@ x is right, y is up, z is forward. Angles are in degrees; `yaw` turns clockwise,
 - Objects that look small on screen switch to simpler meshes automatically, and static objects larger than 10 units are culled in blocks.
 - Static objects behind walls are skipped. Only static objects hide things, and movable objects are never hidden this way, so keep walls static. Build rooms from several objects: an object is skipped only when no part of it is in view.
 - Large floors: draw order **Background**. They are then always drawn before everything else, so they never sort in front of objects standing on them.
+- Let static objects touch instead of going deep into each other: up to 0.35 units is fine, more than that and their faces are sorted by distance, which can go wrong when they are long.

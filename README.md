@@ -5,7 +5,7 @@ A desktop 3D game editor that exports to **vanilla Scratch** (not TurboWarp). Bu
 - **Editor**: viewport with gizmos, outliner, details, content browser, code editor with completion and live errors.
 - **Play** runs the exported project in Scratch's own VM and renderer, so what you see is what the exported game does. A meter shows the time per frame against Scratch's 33 ms limit.
 - **[AteraScript](docs/aterascript.md)**: a small text language for games, compiled to Scratch blocks.
-- **Renderer**: pen based; fog, sky, collisions, HUD text, automatic LODs, rooms and objects behind walls skipped. OBJ/MTL import.
+- **Renderer**: pen based; fog, sky, collisions, HUD text, automatic LODs, rooms and objects behind walls skipped, near things drawn over far ones in the right order. OBJ/MTL import.
 - **Lights**: sun, point lights and spotlights, with shadows and dark interiors, baked into static objects at export. Movable objects get lighter or darker from a baked light grid. Lights set to *Movable*, or moved by a script, work in real time: they can move, blink, dim and change color, and walls stop them. Their shadows are approximate, worked out per area of the level, and movable objects do not cast any.
 
 Only *Polygon 3D* projects exist today. *Sector 3D* (Doom-style rooms) is planned.
@@ -20,6 +20,16 @@ npm test
 ```
 On Windows without Visual Studio, use the GNU toolchain: `RUSTUP_TOOLCHAIN=stable-x86_64-pc-windows-gnu` with a MinGW gcc on PATH.
 
+## Drawing order
+Scratch has no depth buffer, so what is far must be drawn first. At export Atera builds a tree of planes that keep the static objects apart (a BSP tree). During the game, one test per plane gives their order from wherever the camera is, and each movable object is placed in the same tree.
+
+Compared with a real depth buffer over 60 views, the share of wrong pixels went from 1.34% to 0.09% in the House and from 0.10% to 0.00% in Coin Island. Sorting faces by distance, as before, went wrong where long walls, floors and roofs meet. The House's roof was also raised by 8 cm, so that it no longer cuts into the walls.
+
+It is still approximate, sorted by the distance of each face, for:
+- objects that go through each other by more than 0.35 units, and hollow or concave meshes: split them into simple parts where it matters;
+- large groups of small scattered objects, such as a forest, where it is faster and looks the same;
+- movable objects that are long, because only their centre decides their place.
+
 ## Speed
 Median ms per frame, same mesh and camera, measured with `bench/` on one PC in the Scratch VM. Lower is better; numbers vary by computer and scene.
 
@@ -32,13 +42,13 @@ These figures were taken without baked light. Two more, same PC, scratch-vm 3.0.
 
 Skipping what walls hide, worked out during export (scratch-vm 5.0.300, same PC): 16 furnished rooms 41 → 31 ms, House seen from behind 22 → 11 ms, House seen from the front, where most of it is in view, 22 → 21 ms.
 
-Far static objects drawn as one stamped costume (up to 12 views each, chosen automatically), scratch-vm 5.0.300, same PC: the forest 72 → 27 ms, Coin Island 18.8 → 17.3 ms. Near objects stay on the pen: a stamp can only be turned and scaled evenly, so it cannot follow a face in perspective.
+Far static objects drawn as one stamped costume (up to 12 views each, chosen automatically), scratch-vm 5.0.300, same PC: the forest 72 → 27 ms (29 ms since the drawing order became exact), Coin Island 18.8 → 17.3 ms. Near objects stay on the pen: a stamp can only be turned and scaled evenly, so it cannot follow a face in perspective.
 
 A moving lamp that changes every frame adds roughly 2 to 5 ms, depending on how many faces it reaches (Coin Island 17 → 21 ms). One that stands still costs almost nothing.
 
 Not used: several sprites drawing in parallel. Scratch runs them one after another, so the same work took 172 ms with one sprite and 174 ms with eight.
 
-How: whole-object culling, back faces rejected in object space before projection, linked-list depth buckets instead of a comparison sort, colors precomputed per material, and fewer pen strokes per polygon.
+How: whole-object culling, back faces rejected in object space before projection, a prepared tree for the drawing order instead of sorting every face, colors precomputed per material, and fewer pen strokes per polygon.
 
 ## Credits
 The design was informed by studying [Lunar 3D Engine](https://scratch.mit.edu/projects/701357596) and its successors by TheGoodGuy8000. No code or assets from them are included. Play uses Scratch's BSD-3 packages by the Scratch Foundation; Atera is not affiliated with Scratch.

@@ -4,6 +4,7 @@ import { PRIMITIVES, mergeQuads, tessellate, normal, dot, rotation, apply } from
 import { Lighting, lightTrees, leaves, isClosed } from './light.js';
 import { simplify } from './lod.js';
 import { visibility } from './visibility.js';
+import { bury, tree, hull } from './order.js';
 import { impostors, VIEWS } from './impostor.js';
 import { reach, FALL, INV } from './moving.js';
 
@@ -22,7 +23,7 @@ export const rgb = h => [1, 3, 5].map(k => parseInt(h.slice(k, k + 2), 16));
 const pack = c => c.reduce((a, v) => a * 256 + Math.max(0, Math.min(255, Math.round(v))), 0);
 const mix = (a, b, t) => a.map((v, k) => v + (b[k] - v) * t);
 const clamp01 = v => Math.max(0, Math.min(1, v));
-const FLAT = 8, CHUNK = 10; // world units
+const CHUNK = 10; // world units
 const R3 = v => Math.round(v * 1e4) / 1e4;
 
 /** Sets of quads on the same plane, where testing the plane once and projecting its corners apart costs less. */
@@ -120,14 +121,20 @@ export class Baker {
 
   /** Objects that walls hide, for each part of the level (see visibility.js). */
   hidden(statics, light) {
-    const L = this.lists, none = { PVS: 0, VNX: 1, VNY: 1, VNZ: 1, VX0: 0, VY0: 0, VZ0: 0, VCELL: 1 }; L.visRow = []; L.visFrom = []; L.visCount = []; L.visIds = [];
+    const L = this.lists, none = { PVS: 0, VENT: 0, VNX: 1, VNY: 1, VNZ: 1, VX0: 0, VY0: 0, VZ0: 0, VCELL: 1 }; L.visRow = []; L.visFlag = [];
     if (!this.hide || !this.set.bake.occlusion) return none;
     const walls = statics.filter(s => s.o.visible !== false && s.verts.length);
-    const key = JSON.stringify([walls.map(s => [s.verts, s.world.map(f => f.v), s.o.doubleSided]), this.records.map(r => [r.id, r.faces?.map(f => f.v)])]);
+    const key = JSON.stringify([walls.map(s => [s.verts, s.world.map(f => f.v), s.o.doubleSided]), this.records.map(r => [r.id, r.layer, r.faces?.map(f => f.v)])]);
     if (Baker.lastSeen?.key !== key) Baker.lastSeen = { key, pvs: visibility(walls.map(s => ({ verts: s.verts, faces: s.world, twoSided: s.o.doubleSided })), this.records, p => light.inside(p)) };
     const v = Baker.lastSeen.pvs; this.pvs = v; if (!v) return none;
-    for (const r of v.row) L.visRow.push(r + 1); for (const r of v.rows) { L.visFrom.push(L.visIds.length); L.visCount.push(r.length); for (const id of r) L.visIds.push(id); }
-    return { PVS: 1, VNX: v.n[0], VNY: v.n[1], VNZ: v.n[2], VX0: v.lo[0], VY0: v.lo[1], VZ0: v.lo[2], VCELL: v.cell };
+    // for each group of cells: is there anything to draw below each entry of the tree, and in each place of tIds?
+    const M = L.tA.length, W = M + L.tIds.length; for (const r of v.row) L.visRow.push(r * W);
+    for (const r of v.rows) {
+      const on = new Set(r), at = L.visFlag.length, ids = L.tIds.map(id => on.has(id) ? 1 : 0), f = new Array(M).fill(0);
+      for (let i = M - 1; i >= 0; i--) f[i] = L.tA[i] ? f[L.tA[i] - 1] | f[L.tB[i] - 1] : ids.slice(L.tFrom[i], L.tFrom[i] + L.tCount[i]).includes(1) ? 1 : 0; // children come after their parent
+      for (const x of f) L.visFlag.push(x); for (const x of ids) L.visFlag.push(x);
+    }
+    return { PVS: 1, VENT: M, VNX: v.n[0], VNY: v.n[1], VNZ: v.n[2], VX0: v.lo[0], VY0: v.lo[1], VZ0: v.lo[2], VCELL: v.cell };
   }
 
   /** Size of the pieces that moving lamps light: small lamps need smaller ones. */
@@ -159,8 +166,6 @@ export class Baker {
     for (const k of ['vx', 'vy', 'vz', 'fa', 'fb', 'fc', 'fd', 'fnx', 'fny', 'fnz', 'fnd', 'fmat', 'shade', 'solids']) L[k] = [];
     const sun = this.sun(), { buckets: NB, maxFace, lod } = this.set.render, chunks = [];
     const layers = Math.max(1, ...objs.map(o => 1 + (o.layer ?? 1)));
-    // layer 0 (the ground) is drawn first and needs no fine sorting: fewer buckets to scan every frame
-    const NB0 = Math.ceil(NB / FLAT) + 2, layerAt = o => (o.layer ?? 1) === 0 ? 1 : NB0 + ((o.layer ?? 1) - 1) * NB;
     // ---- 1. geometry
     const items = objs.map((o, idx) => {
       const dyn = o.mobility === 'movable' || promoted.has(idx + 1), src = meshOf(this.scene, o.mesh), mesh = mergeQuads(src);
@@ -180,7 +185,7 @@ export class Baker {
       return it;
     });
     // ---- 2. light
-    const statics = items.filter(i => !i.dyn), light = this.lighting(statics, objs);
+    const statics = items.filter(i => !i.dyn); bury(statics); const light = this.lighting(statics, objs);
     const probes = this.probes(light, statics, sun);
     // ---- 3. lists for the engine
     const F0 = 240 / Math.tan(this.set.camera.fov * Math.PI / 360), extra = [], solid = [], distant = [];
@@ -220,7 +225,7 @@ export class Baker {
       if (own.length) { emit(o, dyn, verts, [], (k, v) => geo[k].push(v)); chunks.push({ it, own, view }); }
       else emit(o, dyn, verts, near, (k, v) => geo[k].push(v), view);
       const ref = dyn ? [0, 0, 0] : pos, R = Math.max(0.01, ...verts.map(v => Math.hypot(v[0] - ref[0], v[1] - ref[1], v[2] - ref[2])));
-      if (dyn ? near.length : near.length && !own.length) this.records.push(dyn ? { id: idx + 1 } : { id: idx + 1, verts, faces: near, twoSided: o.doubleSided });
+      if (dyn ? near.length : near.length && !own.length) this.records.push(dyn ? { id: idx + 1 } : { id: idx + 1, layer: o.layer ?? 1, verts, faces: near, twoSided: o.doubleSided });
       if (!dyn && near.length && !own.length) solid.push({ id: idx + 1, o, verts, near });
       add('oR', own.length ? 0 : R3(R));
       // simpler versions, used when the object gets small on screen
@@ -245,7 +250,7 @@ export class Baker {
       add('iSX', scale[0]); add('iSY', scale[1]); add('iSZ', scale[2]);
       add('iVis', o.visible === false ? 0 : 1);
       add('oDyn', dyn ? 1 : 0);
-      add('oLayer', layerAt(o)); add('oLayerK', (o.layer ?? 1) === 0 ? 1 / FLAT : 1);
+      add('oLayer', (o.layer ?? 1) + 1); add('oHull', !o.doubleSided && hull(verts, near, 0.01) ? 1 : 0);
       // axis-aligned bounds relative to the position, in units of the object's scale
       const bv = verts.length ? verts : [[-0.5, -0.5, -0.5], [0.5, 0.5, 0.5]].map(v => dyn ? v : v.map((c, k) => c * scale[k] + pos[k]));
       [0, 1, 2].forEach(k => {
@@ -258,16 +263,18 @@ export class Baker {
       const near = flat(trees, 0); if (!near.length) continue;
       const used = [...new Set(near.flatMap(f => f.v))].map(i => it.verts[i]), lo = [0, 1, 2].map(k => Math.min(...used.map(v => v[k]))), hi = [0, 1, 2].map(k => Math.max(...used.map(v => v[k])));
       const c = lo.map((v, k) => (v + hi[k]) / 2), R = Math.max(...used.map(v => Math.hypot(...v.map((x, k) => x - c[k])))), idx = geo.oT0.length;
-      solid.push({ id: idx + 1, o: it.o, verts: it.verts, near }); this.records.push({ id: idx + 1, verts: it.verts, faces: near, twoSided: it.o.doubleSided });
+      solid.push({ id: idx + 1, o: it.o, verts: it.verts, near }); this.records.push({ id: idx + 1, layer: it.o.layer ?? 1, verts: it.verts, faces: near, twoSided: it.o.doubleSided });
       emit(it.o, false, it.verts, near, (k, v) => geo[k].push(v), view);
       ['iX', 'iY', 'iZ'].forEach((k, i) => add(k, R3(c[i]))); for (const k of ['iRX', 'iRY', 'iRZ']) add(k, 0); for (const k of ['iSX', 'iSY', 'iSZ']) add(k, 1);
-      add('iVis', it.o.visible === false ? 0 : 1); add('oDyn', 0); add('oLayer', layerAt(it.o)); add('oLayerK', (it.o.layer ?? 1) === 0 ? 1 / FLAT : 1); add('oR', R3(R));
+      add('iVis', it.o.visible === false ? 0 : 1); add('oDyn', 0); add('oLayer', (it.o.layer ?? 1) + 1); add('oHull', !it.o.doubleSided && hull(it.verts, near, 0.01) ? 1 : 0); add('oR', R3(R));
       const chain = []; let count = near.length;
       if (lod > 0) for (const px of [10, 22]) { const d = R + F0 / 11 * (px / 10) * lod, ff = flat(trees, px * (d - R) / F0); if (ff.length > count * 0.75) continue; count = ff.length; chain.push({ d, fv: it.verts, ff }); }
       add('oFar1', chain[0] ? R3(chain[0].d) : 1e9); add('oFar2', chain[1] ? R3(chain[1].d) : 1e9); add('oLod', 0);
       if (chain.length) extra.push({ idx, o: it.o, dyn: false, chain });
     }
-    const NDRAW = geo.oT0.length, pvs = this.hidden(statics, light);
+    const NDRAW = geo.oT0.length, T = tree(this.records.filter(r => r.faces), layers); Object.assign(L, T); const TN = T.tA.length;
+    L.mov = this.records.filter(r => !r.faces).map(r => r.id); L.tHas = new Array(TN).fill(0); L.tHead = new Array(TN).fill(0); L.mNext = new Array(NDRAW).fill(0); L.oFront = new Array(NDRAW).fill(0); L.stack = new Array(TN + 2).fill(0); L.todo = new Array(NDRAW * 3 + 9).fill(0);
+    const pvs = this.hidden(statics, light);
     this.nearFaces = L.fa.length;
     for (const { idx, o, dyn, chain } of extra) { L.oLod[idx] = geo.oT0.length + 1; for (const { fv, ff } of chain) emit(o, dyn, fv, ff, (k, v) => geo[k].push(v)); }
     // finer versions of static objects, used only while a moving lamp is near them
@@ -292,7 +299,7 @@ export class Baker {
     L.sx = zeros(NV + SV); L.sy = zeros(NV + SV); L.cz = zeros(NV + SV);
     for (const k of ['fa', 'fb', 'fc', 'fd', 'shade']) L[k].push(...zeros(SF));
     L.next = zeros(NF + SF); L.dyn = zeros(DN ? NF + SF : 0); L.room = new Array(DN).fill(1);
-    const NBUCKETS = NB0 + NB * (layers - 1); L.bucket = zeros(NBUCKETS);
+    L.bucket = zeros(NB); L.queue = zeros(NF + SF); L.haze = zeros(this.fogs > 1 ? NF + SF : 0);
     for (const [a, b] of [['oX', 'iX'], ['oY', 'iY'], ['oZ', 'iZ'], ['oRX', 'iRX'], ['oRY', 'iRY'], ['oRZ', 'iRZ'], ['oSX', 'iSX'], ['oSY', 'iSY'], ['oSZ', 'iSZ'], ['oVis', 'iVis']]) L[a] = (L[b] ||= []).slice();
     L.oMat = zeros(NDRAW); L.oGround = zeros(NDRAW);
 
@@ -305,13 +312,15 @@ export class Baker {
       const t = this.set.fog.enabled ? Math.max(0, Math.min(1, (z - s) / (far - s))) : 0;
       return Math.min(this.fogs - 1, Math.floor(t * this.fogs)) * LEVELS;
     };
-    for (let b = 1; b <= NB0; b++) L.fogOf.push(fogAt(Math.min(NB, Math.max(1, (b - 0.5) * FLAT))));
-    for (let l = 1; l < layers; l++) for (let b = 1; b <= NB; b++) L.fogOf.push(fogAt(b));
+    for (let b = 1; b <= NB; b++) L.fogOf.push(fogAt(b));
     const DEPTH1 = 20000 / zmax; // distance → bucket, so the game needs no logarithm per face
     L.depth = Array.from({ length: 20001 }, (_, i) => Math.max(1, Math.min(NB, Math.round(A - Bk * Math.log(Math.max(SAFE_NEAR / 2, (i + 0.5) / DEPTH1))))));
+    L.hazeAt = this.fogs > 1 ? L.depth.map(b => L.fogOf[b - 1]) : []; // the same for fog
+    const clear = L.hazeAt.findIndex(v => v > 0), FOGZ = clear < 0 ? 1e9 : clear / DEPTH1;
     this.consts = {
-      NOBJ: NDRAW, NSOLID: L.solids.length, NV, NF, VMAX: NV + SV, FMAX: NF + SF, NB, NBUCKETS, NEAR, SAFE_NEAR,
+      NOBJ: NDRAW, NSOLID: L.solids.length, NV, NF, VMAX: NV + SV, FMAX: NF + SF, NB, NEAR, SAFE_NEAR,
       DEPTH1, DEPTH3: DEPTH1 / 3, DEPTH4: DEPTH1 / 4, GROUPS: L.pQ0.length ? 1 : 0,
+      LAYERS: layers, GROUPED: L.tR.some(r => r > 0) ? 1 : 0, MOVERS: L.mov.length, FOG: this.fogs > 1 ? 1 : 0, FOGZ,
       ...probes, ...pvs, ...moving, STAMPS: imp.at.size ? 1 : 0, VIEWS, TOP: LEVELS + 0.98 - this.mid, HALFL: this.half, FOGK: LEVELS * Math.max(1, this.fogs - 1), LODS: extra.length ? 1 : 0,
       SKY: this.set.sky.enabled ? 1 : 0, SKY_BANDS: 12, SKY_STEP: 36
     };
