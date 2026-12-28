@@ -232,6 +232,7 @@ In Polygon 3D, *Add > Sprites* or a picture dragged into the scene makes a flat 
 - **Emission**: all the time, so many per second, or all at once, once or again every some seconds; lifetime; at most 300 in the air for each emitter. *Goes away when finished* is for explosions made with `spawn()`. *Stay behind when it moves* leaves a trail; without it they go with the emitter.
 - **Motion**: from a point, a disc, a ring, a flat square or a ball; speed and its variation, spread, gravity, air drag, wander, swirl. They go up from the emitter: turn it to aim them. In Sector 3D they always go up, or down with a negative speed.
 - `$Fire.emitting = false` stops it, and what is in the air goes on until its end; `$Fire.emitting = true` starts it again. `$Boom.emit()` is another burst. `$Fire.color = #40ff80` gives one color to dots and streaks. The actions of triggers and buttons can start, stop and emit too.
+- In Sector 3D the game times the computer when it starts, and a slow one draws fewer and bigger particles (World Settings > Rendering > *Keep 30 FPS*).
 - They do not hit anything, and no light falls on them. The other values are fixed at export: a script cannot change them during the game.
 
 ```

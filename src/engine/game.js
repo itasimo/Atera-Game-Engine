@@ -387,7 +387,7 @@ function compileOnce(list, hide, { titles, first = 1, controls, ui, skies, voice
   const font = buildFont();
   cx.globalList('glyphs', font.glyphs, 'str'); cx.globalList('glyphAt', font.at); cx.globalList('strokeX', font.x); cx.globalList('strokeY', font.y);
   const camera = {}; for (const k of ['camX', 'camY', 'camZ', 'camYaw', 'camPitch', 'camFov', 'camFar']) { camera[k] = 'first ' + k in fixed ? fixed['first ' + k] : B.V('first ' + k); cx.globalVar(k, levels[first - 1].baker.consts['first ' + k]); }
-  for (const k of ['dt', 'time', 'fps', 'restart']) cx.globalVar(k, 0); cx.globalVar('detail', 1); cx.globalVar('grain', 1); cx.globalVar('load', 0); cx.globalVar('took', 0); cx.globalVar('before', 0); cx.globalVar('found', 0); cx.globalVar('hurry', 1); cx.globalVar('yawWas', 0); cx.globalVar('onTop', 0);
+  for (const k of ['dt', 'time', 'fps', 'restart']) cx.globalVar(k, 0); cx.globalVar('detail', 1); cx.globalVar('grain', 1); cx.globalVar('pace', 1); cx.globalVar('load', 0); cx.globalVar('took', 0); cx.globalVar('before', 0); cx.globalVar('found', 0); cx.globalVar('hurry', 1); cx.globalVar('yawWas', 0); cx.globalVar('onTop', 0);
   const engine = cx.addUnit({ name: 'engine', prefix: '', src: (sector ? sectorRuntime : runtime) + saveRuntime, runtime: true, api: { values: {}, calls: levels[0].api.runtime.calls, props: {}, methods: {} } });
 
   // scripts: one specialised copy per object, so `self` is a compile-time constant
@@ -446,7 +446,8 @@ function compileOnce(list, hide, { titles, first = 1, controls, ui, skies, voice
   l.starts = starts; l.ticks = ticks; l.guis = guis; l.inits = inits;
   l.bornNow = born.length ? [B.ifElse(B.eq(B.V(cx.slot(cx.globals.get('born'))), 1), [B.set(cx.slot(cx.globals.get('born')), 0), ...born.map(([i, c]) => B.ifElse(B.eq(at('oLive', i), 2), [B.setItem('oLive', i, 1), ...c]))])] : [];
   }
-  const reset = cx.invoke(engine, 'reset'), render = cx.invoke(engine, 'render');
+  // Sector 3D with particles: at the start the game sees how fast this computer is
+  const tests = sector && levels.some(l => l.baker.consts.PARTS && l.baker.consts.ADAPT) ? cx.invoke(engine, 'speedTest') : [], reset = cx.invoke(engine, 'reset'), render = cx.invoke(engine, 'render');
   cx.lowerFunctions();
   const film = uses.film || ui.intro > 0, stops = ui.list.length > 0 || film || uses.halt, E = n => B.V(cx.slot(cx.globals.get(n))), first_ = stops ? cx.invoke(engine, 'screensAt', [1]) : [], begins = stops ? cx.invoke(engine, 'screensAt', [2]) : [], looks = [...(uses.camera ? cx.invoke(engine, 'cameraFrom') : []), ...(voices ? cx.invoke(engine, 'hear') : []), ...(hues.length ? cx.invoke(engine, 'hues') : [])];
   const loads = ui.loading.some(l => l.k), screenTo = k => cx.invoke(engine, 'screenTop', [k]), loadK = B.V('load screen'), showLoad = loads ? screenTo(loadK) : [], hideLoad = loads ? screenTo(0) : [];
@@ -493,7 +494,7 @@ function compileOnce(list, hide, { titles, first = 1, controls, ui, skies, voice
     B.stack('looks_switchcostumeto', { COSTUME: 'blank' }),
     B.stack('looks_setsizeto', { SIZE: B.reporter('operator_divide', { NUM1: 1, NUM2: 0 }, {}) }), // infinite size: no stage fencing
     B.stack('pen_penUp'),
-    B.set('fps', 30), ...(touch?.before || []), ...(shown ? [B.set('hudMade', 0)] : []), ...(many || loads ? [B.set('loaded', 0)] : []), ...(film ? [B.set('film', 0)] : []), ...(stops ? [B.set('screen click', 0)] : []), ...(ui.intro ? watchFilm(ui.intro) : []),
+    B.set('fps', 30), ...(tests.length ? [B.set('pace', 99), B.set('clock', days), ...Array.from({ length: 5 }, () => [...tests, B.stack('control_wait', { DURATION: 0 })]).flat()] : []), ...(touch?.before || []), ...(shown ? [B.set('hudMade', 0)] : []), ...(many || loads ? [B.set('loaded', 0)] : []), ...(film ? [B.set('film', 0)] : []), ...(stops ? [B.set('screen click', 0)] : []), ...(ui.intro ? watchFilm(ui.intro) : []),
     B.forever([
       B.set('time', 0), B.set('restart', 0), ...(cx.lists.has('console') ? [B.clearList('console')] : []), ...shared_, B.set('level', first), ...(stops ? [B.set('begins', 1)] : []),
       B.until(B.eq(B.V('restart'), 1), [

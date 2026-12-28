@@ -108,9 +108,19 @@ On scratch.mit.edu, in an unshared project (Chrome, same PC), with all nine read
 | Scene | FPS | Median | 95% under | Frames over 33 ms |
 |---|---|---|---|---|
 | Polygon 3D | 30 | 11.0 ms | 16.8 ms | 3 or 4 in 1,000 |
-| Sector 3D, one room | 30 | 24.2 ms | 29.2 ms | about 3 in 100 |
+| Sector 3D, one room | 30 | 18.3 ms | 20.9 ms | none of 910 |
 
-Nine at once in Sector 3D is close to the limit: leave some of them out of view.
+**Fewer on a slow computer.** Rooms leave less time to particles than Polygon 3D does. So a Sector 3D game with emitters times the computer when it starts: five times the same 2,700 dots, never seen, in the first six or so frames, and the best time counts. That says how many particles fit in a frame, all the emitters together. Above that, each one draws one in two, three or four, a bit bigger, and the walls keep their detail. On the PC of these measures nine emitters draw one in two, while three (fire, smoke and magic) stay whole.
+
+The same nine in Sector 3D on scratch.mit.edu. In the last two rows the pen was made slower on purpose, to imitate slower computers:
+
+| Time of the test, compared to this PC | Drawn | Median, 95% under | If all are drawn |
+|---|---|---|---|
+| 1 | one in two | 18.3 ms, 20.9 | 23.5 ms, 26.9 |
+| 2 times | one in four | 19.8 ms, 22.7 | 26.0 ms, 30.1, and coarser walls |
+| 2.9 times | one in four | 21.9 ms, 24.5 | 26.4 ms, 29.3, and coarser walls |
+
+It is part of *Keep 30 FPS*: with that off, there is no test and all the particles are drawn.
 
 ### Sprites and 3D sound
 ![The Camp in the editor](docs/camp.png)

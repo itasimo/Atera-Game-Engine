@@ -598,6 +598,7 @@ let worked = 1e9;
 function render() {
   if (ZONES) { zones(); if (zDirty) gather(); }
   if (PARTS) partsTick();
+  if (PARTS && ADAPT) crowd();
   F = 240 / $tan(camFov / 2); DIMF = DIM * F;
   // looking up and down moves the picture instead of turning it, so walls stay vertical
   hor = -F * $tan(camPitch);
