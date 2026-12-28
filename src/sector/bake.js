@@ -1,6 +1,7 @@
 // A map of rooms and the things in it → the lists that sector/runtime.js reads.
 
-import { buildCells } from './map.js';
+import { zonesOf, zoneLists } from '../engine/zones.js';
+import { buildCells, roomAt } from './map.js';
 import { TEXELS, pictureOf, PICTURES, textureOf, solidColor } from './textures.js';
 
 export const SECTOR_SETTINGS = {
@@ -15,7 +16,8 @@ const rgb = h => [1, 3, 5].map(k => parseInt(h.slice(k, k + 2), 16)), pack = c =
 const wrong = m => { throw Object.assign(new Error(m), { unit: 'map' }); };
 
 export class SectorBaker {
-  constructor(scene, { shared = { costumes: [], pics: new Map(), picH: [1], picN: [1], picFps: [0] } } = {}) {
+  constructor(scene, { shared = { costumes: [], pics: new Map(), picH: [1], picN: [1], picFps: [0] }, inPool } = {}) {
+    this.inPool = inPool;
     this.shared = shared;
     const s = scene.settings || {}; this.scene = scene; this.set = Object.fromEntries(Object.entries(SECTOR_SETTINGS).map(([k, v]) => [k, { ...v, ...s[k] }]));
     this.costumes = shared.costumes; this.colors = new Map(); this.mats = new Map(); this.lamps = []; this.view = []; this.records = []; this.sunHalf = [0, 1, 0]; this.mid = 0; this.pictures = 0; this.nearFaces = 0;
@@ -81,9 +83,11 @@ export class SectorBaker {
     });
     portals.forEach((p, k) => { const j = L.iTo[k] - 1; if (j >= 0 && Math.abs(L.pHalf[j] - L.pHalf[k]) > 0.01) wrong(`Portals "${p.name}" and "${p.to}" must have the same width: they are ${(L.pHalf[k] * 2).toFixed(2)} and ${(L.pHalf[j] * 2).toFixed(2)}`); });
     L.pOpen = L.iOpen.slice(); L.pTo = L.iTo.slice(); L.pBy = portals.map(() => 0); L.pView = portals.map(() => 0);
+    const Z = this.zones = zonesOf(scene, this.set.light.distance, this.inPool); if (Z.list.length) scene.objects.forEach((o, i) => { if (!Z.of[i] && !Z.roams[i]) Z.of[i] = Z.rooms[roomAt(R, o.x || 0, o.z || 0)] || 0; });
+    const zoned = zoneLists(L, Z.list, Z.of, Z.list.map((_, k) => Z.rooms.map((z, r) => z === k + 1 ? r + 1 : 0).filter(Boolean))); L.zRoom = Z.rooms; L.zC = Z.list.length ? R.map(() => 0) : [];
     // borders near each cell that can stop something: solid ones, and those between rooms that are not on the same level all the time
     const moving = this.moving = new Set(scene.movingRooms || []), level = r => [L.sF[r], L.sC[r]].join();
-    const stops = edges.map((e, i) => [e, i + 1]).filter(([e, i]) => { if (!e.to) return true; if (L.eP[i - 1]) return true; if (e.from > e.to && edges.some(f => f.from === e.to && f.to === e.from && Math.hypot(f.a[0] - e.b[0], f.a[1] - e.b[1]) < 0.01)) return false; const a = cells[e.from - 1].room, b = cells[e.to - 1].room; return a !== b && (level(a) !== level(b) || moving.has(a) || moving.has(b)); });
+    const stops = edges.map((e, i) => [e, i + 1]).filter(([e, i]) => { if (!e.to) return true; if (L.eP[i - 1]) return true; if (e.from > e.to && edges.some(f => f.from === e.to && f.to === e.from && Math.hypot(f.a[0] - e.b[0], f.a[1] - e.b[1]) < 0.01)) return false; const a = cells[e.from - 1].room, b = cells[e.to - 1].room; return a !== b && (Z.rooms[a] !== Z.rooms[b] || level(a) !== level(b) || moving.has(a) || moving.has(b)); });
     const reach = Math.max(REACH, ...scene.objects.map(o => (o.sx || 1) * 0.5 + 0.3)), gap = (p, a, b) => { const l = (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2, t = Math.max(0, Math.min(1, ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / l)); return Math.hypot(p[0] - a[0] - t * (b[0] - a[0]), p[1] - a[1] - t * (b[1] - a[1])); };
     for (const c of cells) {
       L.cNear.push(L.nearE.length); const own = c.points.map((p, i) => [p, c.points[(i + 1) % c.points.length]]);
@@ -117,7 +121,7 @@ export class SectorBaker {
     const { sky } = this.set; L.skyRow = Array.from({ length: SKYN }, (_, i) => pack(mix(rgb(sky.horizon), rgb(sky.top), Math.min(1, i * 6 / 260))));
     const DIM = SHADES / Math.max(1, this.set.light.distance), fov = Math.max(30, Math.min(120, this.set.camera.fov)); this.set.camera.fov = fov;
     this.nearFaces = edges.filter(e => !e.to).length;
-    this.consts = { NOBJ: scene.objects.length, NSEC: R.length, NCELL: cells.length, ROOT: root, NSOLID: L.solidO.length, NPORT: portals.length, NBUT: L.butO.length, VIEWS: views, PLATE: this.color('#4a4e58'), OFF: this.color('#e0483a'), ON: this.color('#58e078'), SHADES, DIM, ROWH, SKYN, NEAR, STEP: 0.5, COLW: Math.max(2, Math.min(12, Math.round(this.set.render.column))), ADAPT: this.set.render.adapt ? 1 : 0, MOVING: L.mFr.some(n => n > 1) ? 1 : 0, MOVES: 1, NF: this.nearFaces, NV: edges.length };
+    this.consts = { ...zoned, NOBJ: scene.objects.length, NSEC: R.length, NCELL: cells.length, ROOT: root, NSOLID: L.solidO.length, NPORT: portals.length, NBUT: L.butO.length, VIEWS: views, PLATE: this.color('#4a4e58'), OFF: this.color('#e0483a'), ON: this.color('#58e078'), SHADES, DIM, ROWH, SKYN, NEAR, STEP: 0.5, COLW: Math.max(2, Math.min(12, Math.round(this.set.render.column))), ADAPT: this.set.render.adapt ? 1 : 0, MOVING: L.mFr.some(n => n > 1) ? 1 : 0, MOVES: 1, NF: this.nearFaces, NV: edges.length };
     return this;
   }
   finish() {

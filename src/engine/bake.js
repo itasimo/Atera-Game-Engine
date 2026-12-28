@@ -7,6 +7,7 @@ import { visibility } from './visibility.js';
 import { bury, tree, hull } from './order.js';
 import { svgAsset } from '../compiler/sb3.js';
 import { impostors, packs, roundShadows, FLATS, VIEWS, TILTS } from './impostor.js';
+import { zonesOf, zoneLists } from './zones.js';
 import { reach, FALL, INV } from './moving.js';
 import { solidColor } from '../sector/textures.js';
 import { Texturer, prepare, mapper, unplace } from './texture.js';
@@ -54,7 +55,8 @@ const KEEP = 12, caches = { lit: new Map(), seen: new Map(), reach: new Map() };
 const cached = (name, key, make) => { const m = caches[name], v = m.has(key) ? m.get(key) : make(); m.delete(key); m.set(key, v); if (m.size > KEEP) m.delete(m.keys().next().value); return v; };
 
 export class Baker {
-  constructor(scene, { hide = true, before = 0 } = {}) {
+  constructor(scene, { hide = true, before = 0, inPool } = {}) {
+    this.inPool = inPool;
     this.scene = scene; this.hide = hide; this.before = before; this.records = []; // before: how many costumes the levels before this one have
     const s = scene.settings || {};
     this.set = Object.fromEntries(Object.entries(DEFAULT_SETTINGS).map(([k, v]) => [k, { ...v, ...s[k] }]));
@@ -193,6 +195,7 @@ export class Baker {
     // a textured object is the main color of its texture, wherever the strokes are not drawn
     const objs = this.scene.objects.map(o => { const one = o.texture && o.mesh !== 'empty' && solidColor(this.scene.assets, o.texture); if (one) return { ...o, texture: undefined, color: one, overrideColor: true }; const tex = o.texture && o.mesh !== 'empty' && prepare(this.scene, o.texture, o.color || '#c8c8c8'); if (o.texture && !tex && o.texture !== 'plain') this.warnings.push(`${o.name}: there is no texture called "${o.texture}"`); return tex ? { ...o, tex, color: tex.main, overrideColor: true } : o; });
     this.lamps = objs.map((o, i) => i).filter(i => objs[i].light && (realTime(objs[i]) || promoted.has(i + 1)));
+    const Z = this.zones = zonesOf(this.scene, this.set.camera.far, this.inPool), zoneOf = Z.of.slice(); // of the blocks of big objects too
     const L = this.lists = {}; const add = (k, v) => (L[k] ||= []).push(v);
     for (const k of ['vx', 'vy', 'vz', 'fa', 'fb', 'fc', 'fd', 'fnx', 'fny', 'fnz', 'fnd', 'fmat', 'shade', 'solids', 'qX', 'qY', 'qZ', 'qD']) L[k] = [];
     const tx = new Texturer(L), light32 = c => c.map(v => Math.round(v * 32) / 32); L.tex = []; this.textured = false;
@@ -313,6 +316,7 @@ export class Baker {
     for (const { it, own, view } of chunks) for (const trees of own) {
       const near = flat(trees, 0); if (!near.length) continue;
       const used = [...new Set(near.flatMap(f => f.v))].map(i => it.verts[i]), lo = [0, 1, 2].map(k => Math.min(...used.map(v => v[k]))), hi = [0, 1, 2].map(k => Math.max(...used.map(v => v[k])));
+      zoneOf.push(Z.of[this.scene.objects.indexOf(it.o)] ?? Z.of[objs.indexOf(it.o)] ?? 0);
       const c = lo.map((v, k) => (v + hi[k]) / 2), R = Math.max(...used.map(v => Math.hypot(...v.map((x, k) => x - c[k])))), idx = geo.oT0.length;
       solid.push({ id: idx + 1, o: it.o, verts: it.verts, near, map: it.map }); this.records.push({ id: idx + 1, layer: it.o.layer ?? 1, verts: it.verts, faces: near, twoSided: it.o.doubleSided, sides: it.sides });
       drawAs.set(idx + 1, emit(it.o, false, it.verts, near, (k, v) => geo[k].push(v), view, it.map));
@@ -326,7 +330,7 @@ export class Baker {
     const NDRAW = geo.oT0.length, T = tree(this.records.filter(r => r.faces), layers); Object.assign(L, T); const TN = T.tA.length;
     L.mov = this.records.filter(r => !r.faces).map(r => r.id); L.tHas = new Array(TN).fill(0); L.tHead = new Array(TN).fill(0); L.mNext = new Array(NDRAW).fill(0); L.oFront = new Array(NDRAW).fill(0); L.stack = new Array(TN + 2).fill(0);
     // far away: single objects, and groups of them that touch
-    const alone = distant.filter(f => !f.dyn && f.R > 0), { packs: together, rows } = packs(L, new Map(alone.map(f => [f.id, f])), !this.lamps.length); together.forEach((p, i) => { p.id = 'pack ' + i; p.d = p.R * F0 / STAMP * lod; distant.push(p); });
+    for (const f of distant) f.zone = zoneOf[f.id - 1]; const alone = distant.filter(f => !f.dyn && f.R > 0), { packs: together, rows } = packs(L, new Map(alone.map(f => [f.id, f])), !this.lamps.length); together.forEach((p, i) => { p.id = 'pack ' + i; p.d = p.R * F0 / STAMP * lod; distant.push(p); });
     L.todo = new Array(NDRAW * 3 + 9).fill(0);
     for (const r of this.records) r.near = drawAs.get(r.id);
     this.nearFaces = L.fa.length;
@@ -341,6 +345,11 @@ export class Baker {
       if (!o.glow) for (let f = f0; f < L.fa.length; f++) { const q = [L.fa[f], L.fb[f], L.fc[f], L.fd[f]].filter(Boolean).map(i => [L.vx[i - 1], L.vy[i - 1], L.vz[i - 1]]); lit.push({ id: f + 1, rec: id, c: [0, 1, 2].map(k => R3(q.reduce((a, p) => a + p[k], 0) / q.length)), n: [L.fnx[f], L.fny[f], L.fnz[f]], d: L.fnd[f] }); }
     }
     for (const k of GEO) L[k] = geo[k];
+    // parts of the tree that belong to one zone only: the biggest ones, so few entries have to change
+    const one = new Array(TN).fill(0), top = Z.list.map(() => []); // 0: nothing here, -1: of more zones or of none
+    if (Z.list.length) { for (let i = TN - 1; i >= 0; i--) { const under = T.tA[i] ? [one[T.tA[i] - 1], one[T.tB[i] - 1]] : T.tIds.slice(T.tFrom[i], T.tFrom[i] + T.tCount[i]).map(id => zoneOf[id - 1] || -1), got = [...new Set(under.filter(Boolean))]; one[i] = got.length > 1 ? -1 : got[0] || 0; }
+      const walk = n => { const z = one[n - 1]; if (z > 0) top[z - 1].push(n); else if (z < 0 && T.tA[n - 1]) { walk(T.tA[n - 1]); walk(T.tB[n - 1]); } }; T.root.forEach(walk); }
+    L.tOff = new Array(Z.list.length ? TN : 0).fill(0); const zoned = zoneLists(L, Z.list, zoneOf, top);
     const pvs = this.hidden(statics, light);
     const moving = this.moving(light, lit);
     const DN = this.lamps.length ? L.fa.length : 0; this.lampStride = DN;
@@ -388,7 +397,7 @@ export class Baker {
     this.consts = {
       NOBJ: NDRAW, ...this.solidCells(), NV, NF, VMAX: NV + SV, FMAX: NF + SF, NB, NEAR, SAFE_NEAR,
       DEPTH1, DEPTH3: DEPTH1 / 3, DEPTH4: DEPTH1 / 4, GROUPS: L.pQ0.length ? 1 : 0,
-      LAYERS: layers, GROUPED: L.tR.some(r => r > 0) ? 1 : 0, MOVERS: L.mov.length, FOG: this.fogs > 1 ? 1 : 0, FOGZ,
+      ...zoned, LAYERS: layers, GROUPED: L.tR.some(r => r > 0) ? 1 : 0, MOVERS: L.mov.length, FOG: this.fogs > 1 ? 1 : 0, FOGZ,
       ...probes, ...pvs, ...moving, STAMPS: imp.at.size || round ? 1 : 0, ROUND: round ? 1 : 0, ROUND0, FLATS, PACKS: L.kN.length ? 1 : 0, TOGETHER: this.packs.length ? 1 : 0, ROWS: rows.length ? 1 : 0, SLOPES: L.qX.length ? 1 : 0, LIVE_STAMPS: distant.some(f => f.dyn && imp.at.has(f.id)) ? 1 : 0, VIEWS, TILT1: Math.tan((TILTS[0] + TILTS[1]) * Math.PI / 360) ** 2, TILT2: Math.tan((TILTS[1] + TILTS[2]) * Math.PI / 360) ** 2, TOP: LEVELS + 0.98 - this.mid, HALFL: this.half, FOGK: LEVELS * Math.max(1, this.fogs - 1), LODS: extra.length ? 1 : 0,
       SKY: this.set.sky.enabled ? 1 : 0, SKYC, ADAPT: this.set.render.adapt ? 1 : 0,
       TEX: tx.faces ? 1 : 0, ANIM: L.xN.some(n => n > 1) ? 1 : 0, LEVELS

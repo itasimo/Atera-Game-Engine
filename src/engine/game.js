@@ -55,6 +55,14 @@ function makeApi(scene, baker, S) {
     return { type, fn(cx, obj, args, n, want) { if (opt.moves) move(cx, cx.expr(obj)); return r.fn(cx, [obj, ...args], n, want); } };
   };
   const prop = (list, opt = {}) => ({ list, type: opt.type || 'num', readonly: opt.readonly, set: opt.moves ? (cx, o, v) => { move(cx, o); cx.emit(B.setItem(list, o, v)); } : undefined });
+  // an object of a zone can be away: then what scripts want is kept for when it comes back
+  const Z = baker.zones, zoned = Z.list.length > 0, setVis = (cx, o, v) => {
+    if (!zoned || (typeof o === 'number' && !Z.of[o - 1])) return cx.emit(B.setItem('oVis', o, v));
+    const f = cx.globals.get('setVisible'); f.used = true; cx.emit(B.call(cx.procOf(f), [o, v]));
+  };
+  const loaded = o => B.or(B.eq(at('zOf', o), 0), B.eq(at('zOn', at('zOf', o)), 1));
+  const zone = (cx, a, n, change) => { const name = str(cx, a[0], 'The name of the zone'), i = Z.list.findIndex(z => z.name === name); if (i < 0) cx.fail(`There is no zone called "${name}"`, n); if (change && Z.list[i].auto) cx.fail(`Zone "${name}" is loaded by distance: set its Loading to "By scripts" to use this`, n); return i + 1; };
+  const zoneTo = on => ({ type: null, fn: (cx, a, n) => { const i = zone(cx, a, n, true), f = cx.globals.get('zoneSet'); f.used = true; cx.emit(B.call(cx.procOf(f), [i, on])); return ''; } });
   const op1 = (f, type) => ({ type, fn: (cx, a, n) => { if (a.length !== 1) cx.fail('One value expected', n); return f(cx.expr(a[0])); } });
   const mathFn = name => ({ fn: (cx, a, n) => cx.math(name, a, n) });
   const trig = name => op1(e => B.mathop(name, e));
@@ -120,10 +128,10 @@ function makeApi(scene, baker, S) {
           fn(cx, a, n) {
             const m = str(cx, a[0], 'The message name'); const hs = S.messages.get(m);
             if (!hs) cx.fail(`Nobody listens to "${m}": add on message "${m}" { ... } to a script`, n);
-            for (const h of hs) { const f = h.unit.scope.get(h.fn); f.used = true; const c = [B.call(cx.procOf(f), [])], live = S.mortal.has(h.unit.self) ? B.eq(at('oLive', h.unit.self), 1) : null; if (live) cx.emit(B.ifElse(h.state ? B.and(live, B.eq(B.V(cx.slot(h.unit.scope.get('$state'))), h.state)) : live, c)); else if (h.state) cx.emit(B.ifElse(B.eq(B.V(cx.slot(h.unit.scope.get('$state'))), h.state), c)); else cx.emit(c[0]); }
+            for (const h of hs) { const f = h.unit.scope.get(h.fn); f.used = true; const c = [B.call(cx.procOf(f), [])], away = Z.of[h.unit.self - 1], dies = S.mortal.has(h.unit.self) ? B.eq(at('oLive', h.unit.self), 1) : null, here = away ? B.eq(at('zOn', away), 1) : null, live = dies && here ? B.and(dies, here) : dies || here; if (live) cx.emit(B.ifElse(h.state ? B.and(live, B.eq(B.V(cx.slot(h.unit.scope.get('$state'))), h.state)) : live, c)); else if (h.state) cx.emit(B.ifElse(B.eq(B.V(cx.slot(h.unit.scope.get('$state'))), h.state), c)); else cx.emit(c[0]); }
           }
         },
-        all: { type: 'arr', fn: (cx, a, n) => { const tag = str(cx, a[0], 'The tag'); const ids = idsOf(scene, tag); if (!ids.length) cx.fail(`No object has the tag or name "${tag}"`, n); ids.forEach(i => S.listed.add(i)); if (ids.some(i => S.mortal.has(i))) ids.only = o => B.eq(at('oLive', o), 1); return ids; } },
+        all: { type: 'arr', fn: (cx, a, n) => { const tag = str(cx, a[0], 'The tag'); const ids = idsOf(scene, tag); if (!ids.length) cx.fail(`No object has the tag or name "${tag}"`, n); ids.forEach(i => S.listed.add(i)); const dies = ids.some(i => S.mortal.has(i)), leaves = ids.some(i => Z.of[i - 1]); if (dies || leaves) ids.only = o => { const a = B.eq(at('oLive', o), 1); return dies && leaves ? B.and(a, loaded(o)) : dies ? a : loaded(o); }; return ids; } },
         count: { type: 'num', fn: (cx, a, n) => {
           const tag = str(cx, a[0], 'The tag'), ids = idsOf(scene, tag); if (!ids.length) cx.fail(`No object has the tag or name "${tag}"`, n);
           const t = cx.temp(), k = cx.temp(), l = cx.list(cx.unique('ids.' + tag), ids); cx.emit(B.set(t, 0)); cx.emit(B.forEach(k, ids.length, [B.change(t, at('oVis', at(l, B.V(k))))])); return B.V(t);
@@ -180,6 +188,7 @@ function makeApi(scene, baker, S) {
         stopSounds: { fn: cx => { cx.emit(B.stack('sound_stopallsounds')); } },
         log: { fn: (cx, a) => { cx.list('console'); cx.emit(B.push('console', cx.expr(a[0]))); } },
         restart: { fn: cx => { cx.emit(B.set('restart', 1)); } },
+        loadZone: zoneTo(1), unloadZone: zoneTo(0), zoneLoaded: { type: 'bool', fn: (cx, a, n) => B.eq(at('zOn', zone(cx, a, n)), 1) },
         // the level changes at the end of the frame
         loadLevel: { fn: (cx, a, n) => {
           if (a.length !== 1) cx.fail('loadLevel() needs the name of the level, or its number', n); let v = cx.expr(a[0]);
@@ -198,9 +207,9 @@ function makeApi(scene, baker, S) {
         sx: prop('oSX', { moves: 1 }), sy: prop('oSY', { moves: 1 }), sz: prop('oSZ', { moves: 1 }),
         scale: { type: 'num', list: 'oSX', set(cx, o, v) { move(cx, o); if (!B.isLit(v) && v.op !== 'var') v = cx.spill(v); for (const l of ['oSX', 'oSY', 'oSZ']) cx.emit(B.setItem(l, o, v)); } },
         intensity: prop('oPow', { moves: 1 }),
-        visible: prop('oVis', { type: 'bool', moves: 1 }), grounded: prop('oGround', { type: 'bool', readonly: true }),
+        visible: { list: 'oVis', type: 'bool', set(cx, o, v) { move(cx, o); setVis(cx, o, v); } }, grounded: prop('oGround', { type: 'bool', readonly: true }),
         color: { type: 'str', list: 'oMat', setNode: (cx, o, n) => setColor(cx, o, n) },
-        ...(rooms && { floor: roomProp('sF'), ceiling: roomProp('sC'), light: roomProp('sL'), picture: { type: 'str', list: 'oPic', setNode: setPicture },
+        ...(rooms && { floor: roomProp('sF'), ceiling: zoned ? { ...roomProp('sC'), set(cx, o, v) { S.movingRooms.add(typeof o === 'number' ? o - 1 : 0); if (typeof o !== 'number') rooms.forEach((_, i) => S.movingRooms.add(i)); const f = cx.globals.get('setCeiling'); f.used = true; cx.emit(B.call(cx.procOf(f), [o, v])); } } : roomProp('sC'), light: roomProp('sL'), picture: { type: 'str', list: 'oPic', setNode: setPicture },
           on: { list: 'oOn', type: 'bool', set(cx, o, v) { cx.emit(B.setItem('oOn', o, v)); } }, pressed: { list: 'oPressed', type: 'bool', readonly: true },
           open: { list: 'pOpen', type: 'bool', set(cx, o, v) { cx.emit(B.setItem('pOpen', o, v)); } }, to: { list: 'pTo', type: 'num', set(cx, o, v) { cx.emit(B.setItem('pTo', o, v)); } } })
       },
@@ -208,8 +217,8 @@ function makeApi(scene, baker, S) {
         forward: method('moveForward', null, { moves: 1, label: 'forward' }), right: method('moveRight', null, { moves: 1, label: 'right' }),
         slide: method('moveAndSlide', 'bool', { moves: 1, label: 'slide', hint: 'object.slide(dx, dy, dz)' }),
         lookAt: method('lookAt', null, { moves: 1, label: 'lookAt' }), distanceTo: method('distanceTo', 'num'), touches: method('touches', 'bool'), ...(rooms && { sees: method('sees', 'bool'), use: method('use', 'bool') }),
-        destroy: { fn: (cx, o) => { let i = cx.expr(o); move(cx, i); if (!B.isLit(i) && i.op !== 'var') i = cx.spill(i); cx.emit(B.setItem('oVis', i, 0)); cx.emit(B.setItem('oLive', i, 0)); } },
-        hide: { fn: (cx, o) => { move(cx, cx.expr(o)); cx.emit(B.setItem('oVis', cx.expr(o), 0)); } }, show: { fn: (cx, o) => { move(cx, cx.expr(o)); cx.emit(B.setItem('oVis', cx.expr(o), 1)); } }
+        destroy: { fn: (cx, o) => { let i = cx.expr(o); move(cx, i); if (!B.isLit(i) && i.op !== 'var') i = cx.spill(i); setVis(cx, i, 0); cx.emit(B.setItem('oLive', i, 0)); } },
+        hide: { fn: (cx, o) => { move(cx, cx.expr(o)); setVis(cx, cx.expr(o), 0); } }, show: { fn: (cx, o) => { move(cx, cx.expr(o)); setVis(cx, cx.expr(o), 1); } }
       }
     }
   };
@@ -268,7 +277,7 @@ function compileOnce(list, hide, { titles, first = 1 }) {
   const levels = list.map(({ scene, promoted, pools, mortal }) => {
     const S = { mortal, pools: new Map(), pool: [], promoted, request: new Set(), listed: new Set(), movingRooms: new Set(), keys, messages: new Map(), anyMoved: false, hud, titles };
     for (const [name, ids] of pools) { S.pools.set(name, { first: S.pool.length, ids }); S.pool.push(...ids); }
-    const baker = sector ? new SectorBaker(scene, { shared }).bake() : new Baker(scene, { hide, before }).bake(promoted);
+    const baker = sector ? new SectorBaker(scene, { shared, inPool: new Set(S.pool) }).bake() : new Baker(scene, { hide, before, inPool: new Set(S.pool) }).bake(promoted);
     if (sector) shared = baker.shared; else before += baker.costumes.length;
     const cam = baker.set.camera; baker.lists.pool = S.pool;
     ['sunX', 'sunY', 'sunZ'].forEach((k, i) => { baker.consts[k] = baker.sunHalf[i]; });
@@ -327,7 +336,10 @@ function compileOnce(list, hide, { titles, first = 1 }) {
   // scripts of an object that is not in the game do not run
   const invoke = (name, list = units) => {
     const out = [], by = new Map(); for (const u of list) if (u.has[name.slice(1)]) { if (!by.has(u.self)) by.set(u.self, []); by.get(u.self).push(...cx.invoke(u, name)); }
-    for (const [i, calls] of by) if (mortal.has(i)) out.push(B.ifElse(B.eq(at('oLive', i), 1), calls)); else out.push(...calls); return out;
+    // the scripts of a zone are together, behind one test
+    const groups = new Map(), to = i => { const z = name === '$start' ? 0 : l.baker.zones.of[i - 1]; if (!z) return out; if (!groups.has(z)) { const g = []; groups.set(z, g); out.push({ z, g }); } return groups.get(z); };
+    for (const [i, calls] of by) if (mortal.has(i)) to(i).push(B.ifElse(B.eq(at('oLive', i), 1), calls)); else to(i).push(...calls);
+    return out.map(s => s.g ? B.ifElse(B.eq(at('zOn', s.z), 1), s.g) : s);
   };
   const starts = [...invoke('$start', units.filter(u => !copies.has(u.self))), ...born.filter(([i, c]) => c.length && !scene.objects[i - 1].unborn).flatMap(([, c]) => c)], ticks = invoke('$tick'), guis = invoke('$gui');
   l.starts = starts; l.ticks = ticks; l.guis = guis; l.inits = inits;

@@ -40,3 +40,4 @@ dialog { background: var(--panel); color: var(--text); border: 1px solid #44474d
 .setup { display: flex; gap: 14px; align-items: end; flex-wrap: wrap; } .setup label { display: grid; gap: 5px; color: #b9bdc3; } .setup input, .setup select { padding: 7px 10px; width: 260px; } .setup .btn { padding: 8px 26px; }
 .asset .th img.fit { width: 64px; height: 64px; object-fit: contain; } .asset .th img.pix, .tex, img.sw { image-rendering: pixelated; } .tex { width: 40px; height: 40px; border-radius: 4px; flex: none; } .item img.sw { border: 0; } .item .gap { width: 14px; flex: none; }
 .btnpic { width: 44px; height: 44px; background: #58e078; border: 9px solid #4a4e58; border-radius: 3px; } .scr header input { flex: 1; min-width: 0; } .note p { margin: 6px 0 0; }
+.bar .dim{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}

@@ -72,6 +72,14 @@ A project can have several levels: the menu with the name of the level, in the t
 - Only the current level is in the lists that the engine works with, so a game with many levels is as fast as one with that level alone. They all count for the 5 MB that Scratch accepts.
 - Scripts are checked in every level: `$Door` has to exist wherever the script is used.
 
+## Zones of one big world
+A zone is a part of a level that is loaded when the camera gets near, and put away when it is far. While it is away it is not drawn, it stops nobody and its scripts wait. When it comes back everything is as it was, so an enemy that was destroyed does not return.
+
+- **Polygon 3D**: Add > Zone puts a box in the scene. It has the objects whose centre is in it; *Gameplay > Zone* of an object changes that. The player, objects whose script moves the camera, and the copies made by `spawn` are never put away.
+- **Sector 3D**: write the same zone name in the *Zone* field of some rooms. The things in them go with the rooms. A room that is away is closed, like a door.
+- *Loading* is by distance, or *By scripts*: then `loadZone("Cave")` and `unloadZone("Cave")` decide. `zoneLoaded("Cave")` tells if it is there.
+- Scratch always keeps the whole project in memory. What a zone saves is time in each frame, which is what limits a game, and it is worth it above all where many movable objects and scripts are.
+
 ## Walking and collisions
 `self.slide(dx, dy, dz)` moves an object, stops it against everything *Solid*, and is true if it hit something. Call it with a small downward movement also when standing, as in the examples: that is how `self.grounded` is known.
 

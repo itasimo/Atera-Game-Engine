@@ -8,12 +8,14 @@
 //   2. paint the cells from far to near: floor and ceiling in rows, walls in columns with a pattern, then the things in it.
 //      Both have one depth for each stroke, so light can fade with distance.
 import base from '../engine/runtime.js';
+import { zoneRuntime } from '../engine/zones.js';
 
 /** Functions of the polygon engine that work here as they are. */
 const grab = name => { const L = base.split('\n'), i = L.findIndex(l => l.startsWith(`function ${name}(`)); return L.slice(i, L[i].endsWith('}') ? i + 1 : L.indexOf('}', i) + 1).join('\n'); };
 const hudVars = base.split('\n').find(l => l.startsWith('let hudN'));
 
-export default [String.raw`
+// a room that is put away is closed like a door: nothing looks or walks into it
+export default [zoneRuntime('if (on) $put(sC, p, $at(zC, p)); else { $put(zC, p, $at(sC, p)); $put(sC, p, $at(sF, p)); }'), String.raw`
 let eyeX = 0, eyeZ = 0; // the camera of the current view, never exactly on the border of a cell: from there nobody could tell which side is seen
 let F = 0, DIMF = 0, hor = 0, W = 3, wc = 0, ws = 0, cy = 0, sy_ = 0;
 let RH = 6, HALF = 3, ROWS = 60; // floors and ceilings: height of a row, in pixels
@@ -32,6 +34,7 @@ function reset() {
   for (let i = 1; i <= NCELL; i++) { $put(cLo, i, 999); $put(cHi, i, -999); }
   for (let i = 1; i <= NPORT; i++) { $put(pOpen, i, $at(iOpen, i)); $put(pTo, i, $at(iTo, i)); }
   for (let i = 1; i <= NBUT; i++) { const o = $at(butO, i); $put(oOn, o, $at(iOn, o)); $put(oPressed, o, 0); $put(oPress, o, 0); }
+  if (ZONES) zoneReset();
   born = 0;
 }
 /** The cell at this point, or 0 inside solid rock. */
@@ -549,6 +552,7 @@ function paint(v) {
   things(v, light);
 }
 function render() {
+  if (ZONES) zones();
   F = 240 / $tan(camFov / 2); DIMF = DIM * F;
   // looking up and down moves the picture instead of turning it, so walls stay vertical
   hor = -F * $tan(camPitch);

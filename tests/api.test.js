@@ -24,11 +24,12 @@ for (const [group, list] of API) for (const [name, snippet] of list) test(`${gro
   else if (name === 'game') src = 'on start { game.lives = 3 }';
   else {
     const e = group === 'Object' ? 'self.' + code : code;
-    src = `on update {\n  ${snippet && !/^(key|pressed|touches|distanceTo|random|clamp|lerp|sin|cos|tan|atan2|abs|floor|ceil|round|sqrt|min|max|sign)/.test(name) ? e : /\.pos$|\.rot$|\.size$/.test(e) ? `var p = ${e}` : `log(${e.replace('()', '(1)')})`}\n}`;
+    src = `on update {\n  ${snippet && !/^(key|pressed|touches|distanceTo|random|clamp|lerp|sin|cos|tan|atan2|abs|floor|ceil|round|sqrt|zoneLoaded|min|max|sign)/.test(name) ? e : /\.pos$|\.rot$|\.size$/.test(e) ? `var p = ${e}` : `log(${e.replace('()', '(1)')})`}\n}`;
   }
   src = src.replace(/(atan2|min|max)\((1?)\)/, '$1(1, 2)').replace(/(sin|cos|tan|abs|floor|ceil|round|sqrt|sign)\(\)/, '$1(1)');
   const s = blankGame(); s.objects[1].scripts = [{ asset: 'T.as', props: {} }]; s.objects[1].mobility = 'movable';
   s.objects.push({ ...s.objects[1], id: 'p', name: 'Player', tag: 'Coin', scripts: [] });
+  if (/zone/i.test(name)) s.objects.push({ ...s.objects[1], id: 'z', name: 'Cave', mesh: 'empty', zone: { loading: 'script' }, scripts: [] });
   s.assets.sounds.ding = { data: '', format: 'wav', rate: 22050, samples: 1 }; s.assets.scripts['T.as'] = src;
   try { assert.ok(buildGame(s).stats.blocks > 100); } catch (e) { e.message += '\n' + src; throw e; }
 });

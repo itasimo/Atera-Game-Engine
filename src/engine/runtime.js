@@ -11,7 +11,9 @@
 //   4. visible faces are added to a queue. Only the ones of hollow or touching objects are sorted by distance first,
 //      with logarithmic buckets (linked lists, depth read from a table)
 //   5. the queue is walked backwards, far → near, and faces are filled with concentric pen rings
-export default String.raw`
+import { zoneRuntime } from './zones.js';
+
+export default zoneRuntime('$put(tOff, p, 1 - on);').replace(/function setCeiling[^]*$/, '') + String.raw`
 let F = 0, near = 0;
 let m1 = 0, m3 = 0, m4 = 0, m5 = 0, m6 = 0, m7 = 0, m8 = 0, m9 = 0;
 let a1 = 0, a2 = 0, a3 = 0, a4 = 0, a5 = 0, a6 = 0, a7 = 0, a8 = 0, a9 = 0, b1 = 0, b2 = 0, b3 = 0;
@@ -38,6 +40,7 @@ function reset() {
   }
   for (let i = 1; i <= NB; i++) $put(bucket, i, 0);
   for (let i = 1; i <= tHas.length; i++) $put(tHas, i, 0);
+  if (ZONES) { for (let i = 1; i <= tOff.length; i++) $put(tOff, i, 0); zoneReset(); }
   tick = 0; born = 0;
   lampKey = 'new';
 }
@@ -532,6 +535,7 @@ function arrange(row, kx, ky) {
     sp -= 1;
     let seen = 1;
     if (PVS) seen = $at(visFlag, row + n);
+    if (ZONES) if ($at(tOff, n)) seen = 0;
     const has = $at(tHas, n) == tick;
     if (GROUPED) if ($at(tR, n)) if (seen) if (has == 0) {
       const R = $at(tR, n), x = $at(tLoX, n) - camX, y = $at(tLoY, n) - camY, z = $at(tLoZ, n) - camZ, zc = m7 * x + m8 * y + m9 * z;
@@ -884,6 +888,7 @@ function piece(shape, z3, mid, fine, across, side, flat, Ux, Uy, Uz, Vx, Vy, Vz)
 }
 
 function render() {
+  if (ZONES) zones();
   if (DYN) lamps();
   // camera matrix, rows already multiplied by the focal length
   F = 240 / $tan(camFov / 2);

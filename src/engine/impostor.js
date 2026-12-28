@@ -56,7 +56,7 @@ export function packs(T, items, join = true) {
     if (T.tA[n] || count < 2) return; const from = T.tFrom[n], ids = T.tIds.slice(from, from + count);
     let sets = ids.map(id => items.has(id) ? { ...sphere([id]) } : { ids: [id] }); for (const s of sets) s.most = s.R;
     if (join) for (let i = 0; i < sets.length; i++) for (let j = 0; j < sets.length; j++) {
-      const a = sets[i], b = sets[j]; if (i === j || !a?.R || !b?.R || [0, 1, 2].some(k => a.lo[k] > b.hi[k] + 0.1 || b.lo[k] > a.hi[k] + 0.1)) continue;
+      const a = sets[i], b = sets[j]; if (i === j || !a?.R || !b?.R || items.get(a.ids[0]).zone !== items.get(b.ids[0]).zone || [0, 1, 2].some(k => a.lo[k] > b.hi[k] + 0.1 || b.lo[k] > a.hi[k] + 0.1)) continue;
       const u = sphere([...a.ids, ...b.ids]); u.most = Math.max(a.most, b.most); if (u.R > 1.7 * u.most || Math.hypot(a.c[0] - b.c[0], a.c[2] - b.c[2]) > 0.4 * u.most) continue; // side by side: every pair would need pictures of its own
       sets[i] = u; sets[j] = null; j = -1;
     }

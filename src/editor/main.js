@@ -10,6 +10,7 @@ import { thumbnails, meshThumb } from './thumbs.js';
 import { PRIMITIVES, parseObj } from '../engine/meshes.js';
 import { DEFAULT_SETTINGS, DEFAULT_LIGHT, realTime } from '../engine/bake.js';
 import { coinGame, blankGame, houseGame, arenaGame, lavaGame } from '../engine/templates.js';
+import { NEW_ZONE, zonesOf } from '../engine/zones.js';
 import { usesOf, COPIES, MOST } from '../engine/spawn.js';
 import { scriptProps } from '../lang/aterascript.js';
 import { MapView, selectedRoom, pictureUrl, wallLength, uniqueIn } from './mapview.js';
@@ -146,6 +147,7 @@ function roomDetails(r) {
     sec('Portals', portals.map(p => { const to = M.portals.find(q => q.name === p.to), room = to && M.rooms.find(x => x.id === to.room); return h('div.scr', {}, h('header', {}, icon('portal', 14), h('input', { value: p.name, 'aria-label': 'Portal name', onchange: e => { const v = uniqueIn(M.portals.filter(q => q !== p), e.target.value.trim() || p.name); for (const q of M.portals) if (q.to === p.name) q.to = v; p.name = v; commit(); } }), h('button.mini', { title: 'Remove portal', 'aria-label': 'Remove portal ' + p.name, onclick: () => { M.portals = M.portals.filter(q => q !== p && !(q.name === p.to && q.to === p.name)); commit(); details(); } }, icon('x', 13))),
       (() => { const opts = [['', 'Nowhere (a script decides)'], ...M.portals.filter(q => q !== p && Math.abs(wallLength(M.rooms.find(x => x.id === q.room), q.wall) - wallLength(r, p.wall)) < 0.01).map(q => [q.name, `${q.name} (${M.rooms.find(x => x.id === q.room)?.name})`])]; return choose('Leads to', p.to || '', opts, v => { p.to = v || undefined; commit(); }); })(), check('Open', p.open !== false, v => { p.open = v; commit(); }), room ? h('div.note', {}, h('button.btn', { onclick: () => { select(room.id); ed.view.focus(); } }, `Go to ${room.name}`)) : null); }),
       h('div.note', {}, h('button.btn', { onclick: () => { setTool('portal'); if (at >= 0) { ed.view.link = { r, i: at }; ed.view.draw(); } } }, icon('portal', 14), at >= 0 ? `Portal from this wall (${wallLength(r, at).toFixed(2)} long)` : 'Make a portal'), h('p', {}, 'A portal joins two walls of the same length, wherever they are: what is beyond is seen and walked into without a jump.'))),
+    sec('Zone', field('Zone', h('input', { value: r.zone || '', placeholder: 'e.g. Cave', 'aria-label': 'Zone', list: null, onchange: e => { const v = e.target.value.trim(); if (v) r.zone = v; else delete r.zone; commit(); details(); } })), ...(r.zone ? zoneFields(r.zone, (M.zones ||= {})[r.zone] ||= { ...NEW_ZONE }, S.scene.settings.light?.distance ?? SECTOR_SETTINGS.light.distance) : [h('div.note', {}, 'Rooms with the same zone name are loaded and put away together, with the things in them. While it is away a room looks like a closed door.')])),
     sec('Order', h('div.note', {}, h('div.row', {}, h('button.btn', { disabled: i === M.rooms.length - 1, onclick: () => { M.rooms.splice(i, 1); M.rooms.push(r); commit(); details(); } }, 'Bring to front'), h('button.btn', { disabled: i === 0, onclick: () => { M.rooms.splice(i, 1); M.rooms.unshift(r); commit(); details(); } }, 'Send to back')), h('p', {}, 'Where rooms overlap, the one in front counts: draw a small room over a big one for a platform, a pit or a pillar (floor as high as the ceiling).')))
   ].filter(Boolean));
 }
@@ -156,7 +158,7 @@ function thingDetails(o) {
     h('div.dhead', {}, icon('cube'), h('input', { value: o.name, 'aria-label': 'Name', onchange: e => { const v = e.target.value.trim(); if (!v) return void (e.target.value = o.name); o.name = v === o.name ? v : uniqueName(v); commit(); } })),
     sec('Transform', n3('Location', ['x', 'y', 'z'], 0.25), field('Direction', dir), n3('Width, height', ['sx', 'sy'], 0.1, 0.05), h('div.note', {}, h('button.btn', { onclick: () => { put('y', ed.view.floorAt(o.x, o.z) + (button ? 1.1 : 0)); details(); } }, 'Put on the floor'))),
     sec('Look', choose('Picture', o.picture || 'none', pics, v => { o.picture = v; if (v === 'button') ed.view.stick(o, [o.x, o.z]); commit(); details(); }), button ? check('On at the start', !!o.on, v => put('on', v)) : check('Glow (not darkened)', !!o.glow, v => put('glow', v)), check('Visible', o.visible !== false, v => put('visible', v)), button ? h('div.note', {}, 'The player presses it with self.use() when it is in front. In the script of the button: on press { ... }, self.on, self.pressed.') : null),
-    sec('Gameplay', button ? null : check('Solid', !!o.solid, v => put('solid', v)), field('Tag', h('input', { value: o.tag || '', placeholder: 'e.g. Enemy', 'aria-label': 'Tag', onchange: e => put('tag', e.target.value.trim()) })),
+    sec('Gameplay', S.scene.map.rooms.some(r => r.zone) ? check('Always loaded', o.area === 'always', v => { if (v) o.area = 'always'; else delete o.area; commit(); }) : null, button ? null : check('Solid', !!o.solid, v => put('solid', v)), field('Tag', h('input', { value: o.tag || '', placeholder: 'e.g. Enemy', 'aria-label': 'Tag', onchange: e => put('tag', e.target.value.trim()) })),
       ...(!spawned(o.name) ? [] : [field('Copies', num(o.copies ?? COPIES, v => put('copies', Math.round(v)), { step: 1, min: 1, max: MOST, label: 'Copies' })), check('There at the start', !!o.atStart, v => put('atStart', v))])),
     scriptSection(o)].filter(Boolean));
 }
@@ -175,6 +177,15 @@ function addLight(type) {
   const [x, , z] = ed.view.dropPoint(); const o = { id: newId(), name: uniqueName(type === 'spot' ? 'Spotlight' : 'Lamp'), tag: '', mesh: 'empty', x, y: 3, z, rx: type === 'spot' ? -90 : 0, ry: 0, rz: 0, sx: 1, sy: 1, sz: 1, color: '#ffffff', mobility: 'static', solid: false, visible: true, layer: 1, scripts: [], light: { ...DEFAULT_LIGHT, type, ...(type === 'spot' ? { range: 12, intensity: 1.3 } : {}) } };
   S.scene.objects.push(o); S.sel = o.id; commit(); emit('select');
 }
+function addZone() {
+  const [x, y, z] = ed.view.dropPoint(), o = { id: newId(), name: uniqueName('Zone'), tag: '', mesh: 'empty', x, y: y + 5, z, rx: 0, ry: 0, rz: 0, sx: 20, sy: 10, sz: 20, color: '#46d9ff', mobility: 'static', solid: false, visible: true, layer: 1, scripts: [], zone: { ...NEW_ZONE } };
+  S.scene.objects.push(o); S.sel = o.id; commit(); emit('select');
+}
+/** How a zone is loaded: the same for a box in Polygon 3D and for a group of rooms. */
+const zoneFields = (name, z, far, done) => { const put = (k, v) => { z[k] = v; commit('zone' + name + k); done?.(); }; return [choose('Loading', z.loading || 'near', [['near', 'When the camera is near'], ['script', 'By scripts']], v => { put('loading', v); details(); }),
+  z.loading === 'script' ? check('Loaded at the start', z.on !== false, v => put('on', v)) : field('Closer than', num(z.near ?? far, v => put('near', v), { step: 1, min: 0, label: 'Closer than' })),
+  h('div.note', {}, z.loading === 'script' ? `loadZone("${name}") and unloadZone("${name}") in a script.` : 'Distance of the camera from its border. Not below what can be seen, or things will appear out of nowhere.'), h('div.note', {}, 'What is not loaded is not drawn, stops nobody, and its scripts wait. When it comes back it is as it was.')]; };
+const automatic = o => { const k = S.scene.objects.indexOf(o), Z = zonesOf({ ...S.scene, objects: S.scene.objects.map(x => x === o ? { ...x, area: undefined } : x) }, 50); return Z.list[Z.of[k] - 1]?.name ?? 'always loaded'; };
 function add(mesh, at) {
   const [x, y, z] = at || ed.view.dropPoint(); const label = PRIMITIVES[mesh]?.label.replace(/ \(.*/, '') || (mesh === 'empty' ? 'Empty' : mesh.replace(/\W+/g, ' ').trim());
   const o = { id: newId(), name: uniqueName(label), tag: '', mesh, x, y: y + (mesh === 'plane' || mesh === 'empty' ? 0 : 0.5), z, rx: 0, ry: 0, rz: 0, sx: 1, sy: 1, sz: 1, color: '#c8ccd2', mobility: 'static', solid: false, visible: true, layer: 1, scripts: [] };
@@ -188,7 +199,7 @@ function remove() { const q = sector() && selectedRoom(); if (q) { const M = S.s
 let clip = null;
 const paste = () => { if (!clip) return; const c = { ...structuredClone(clip), id: newId(), name: uniqueName(clip.name), x: clip.x + 1 }; S.scene.objects.push(c); S.sel = c.id; commit(); emit('select'); };
 const objectMenu = e => { e.preventDefault(); menu(e.clientX, e.clientY, objectMenuItems()); };
-const addItems = () => sector() ? thingItems() : [{ title: 'Shapes' }, ...Object.entries(PRIMITIVES).map(([k, p]) => ({ label: p.label, icon: 'cube', run: () => add(k) })), '-', { title: 'Lights' }, { label: 'Point light', icon: 'bulb', run: () => addLight('point') }, { label: 'Spotlight', icon: 'spot', run: () => addLight('spot') }, '-', { label: 'Empty (for scripts)', icon: 'empty', run: () => add('empty') }, ...(Object.keys(S.scene.assets.meshes).length ? ['-', { title: 'Imported meshes' }, ...Object.keys(S.scene.assets.meshes).map(k => ({ label: k, icon: 'cube', run: () => add(k) }))] : [])];
+const addItems = () => sector() ? thingItems() : [{ title: 'Shapes' }, ...Object.entries(PRIMITIVES).map(([k, p]) => ({ label: p.label, icon: 'cube', run: () => add(k) })), '-', { title: 'Lights' }, { label: 'Point light', icon: 'bulb', run: () => addLight('point') }, { label: 'Spotlight', icon: 'spot', run: () => addLight('spot') }, '-', { label: 'Empty (for scripts)', icon: 'empty', run: () => add('empty') }, { label: 'Zone (loaded when near)', icon: 'zone', run: addZone }, ...(Object.keys(S.scene.assets.meshes).length ? ['-', { title: 'Imported meshes' }, ...Object.keys(S.scene.assets.meshes).map(k => ({ label: k, icon: 'cube', run: () => add(k) }))] : [])];
 
 // ---------------------------------------------------------------- assets
 async function importFiles() {
@@ -251,6 +262,7 @@ const choose = (label, v, opts, set) => { const s = h('select', { 'aria-label': 
 const sec = (title, ...kids) => { const d = h('details.sec', { open: !closed.has(title) }, h('summary', {}, title), ...kids); d.addEventListener('toggle', () => d.open ? closed.delete(title) : closed.add(title)); return d; }; const closed = new Set();
 
 let live = [];
+const zones = () => S.scene.objects.filter(o => o.zone);
 function details() {
   if (!ed) return; live = []; const o = selected(); if (sector()) { const q = selectedRoom(); return q ? roomDetails(q) : o ? thingDetails(o) : mapSettings(); } if (!o) return worldSettings();
   const put = (k, v, key = k) => { o[k] = v; commit(o.id + key); };
@@ -258,21 +270,23 @@ function details() {
   const meshes = [...Object.entries(PRIMITIVES).map(([k, p]) => [k, p.label]), ['empty', 'None (empty)'], ...Object.keys(S.scene.assets.meshes).map(k => [k, k])];
   const imported = S.scene.assets.meshes[o.mesh]?.faces.some(f => f.color);
   ed.details.replaceChildren(...[
-    h('div.dhead', {}, icon(o.light ? (o.light.type === 'spot' ? 'spot' : 'bulb') : o.mesh === 'empty' ? 'empty' : 'cube'), h('input', { value: o.name, 'aria-label': 'Name', onchange: e => { const v = e.target.value.trim(); if (!v) return void (e.target.value = o.name); o.name = v === o.name ? v : uniqueName(v); commit(); } })),
+    h('div.dhead', {}, icon(o.zone ? 'zone' : o.light ? (o.light.type === 'spot' ? 'spot' : 'bulb') : o.mesh === 'empty' ? 'empty' : 'cube'), h('input', { value: o.name, 'aria-label': 'Name', onchange: e => { const v = e.target.value.trim(); if (!v) return void (e.target.value = o.name); const was = o.name; o.name = v === was ? v : uniqueName(v); if (o.zone) for (const x of S.scene.objects) if (x.area === was) x.area = o.name; commit(); } })),
     sec('Transform', n3('Location', ['x', 'y', 'z'], 0.25), n3('Rotation', ['rx', 'ry', 'rz'], 5), n3('Scale', ['sx', 'sy', 'sz'], 0.25, 0)),
+    o.zone ? sec('Zone', ...zoneFields(o.name, o.zone, S.scene.settings.camera?.far ?? DEFAULT_SETTINGS.camera.far), h('div.note', {}, 'It has the objects whose centre is in the box. The player, and any object with a script that moves the camera, is never put away.')) : null,
     o.light ? lightSection(o) : null,
-    o.light ? null : sec('Mesh', choose('Mesh', o.mesh, meshes, v => { o.mesh = v; commit(); }),
+    o.light || o.zone ? null : sec('Mesh', choose('Mesh', o.mesh, meshes, v => { o.mesh = v; commit(); }),
       ...(o.mesh === 'empty' ? [] : textureFields('Texture', o.texture, o.color || '#c8c8c8', v => { if (v) o.texture = v; else delete o.texture; commit(); }, true)), o.texture ? field('Texture scale', num(o.textureSize ?? 1, v => put('textureSize', v), { step: 0.25, min: 0.1, label: 'Texture scale' })) : null,
       imported && !o.texture ? check('Single color', !!o.overrideColor, v => { o.overrideColor = v; commit(); }) : null,
       S.scene.assets.textures[o.texture] ? null : !imported || o.overrideColor || o.texture ? pickColor('Color', o.color, v => put('color', v)) : null,
       check('Glow (no shading)', !!o.glow, v => put('glow', v)), check('Double-sided', !!o.doubleSided, v => put('doubleSided', v)), !realTime(o) || o.mobility === 'movable' ? check(realTime(o) ? 'Round shadow' : 'Casts shadows', o.castShadow !== false, v => put('castShadow', v)) : null, check('Visible', o.visible !== false, v => put('visible', v))),
-    o.light ? null : sec('Lighting', check('Bake light', !realTime(o), v => { put('bake', v); details(); }, o.mobility === 'movable'), h('div.note', {}, o.mobility === 'movable' ? 'Movable objects are always lit in real time.' : realTime(o) ? 'Lit in real time by where it is and by the lamps near it. It costs more, and casts no baked shadow.' : 'Light and shadows are computed at export and cost nothing in the game. Turn it off to light this object in real time.')),
-    o.light ? null : sec('Gameplay', choose('Mobility', o.mobility, [['static', 'Static (fastest)'], ['movable', 'Movable']], v => { put('mobility', v); details(); }), check('Solid', !!o.solid, v => put('solid', v)),
+    o.light || o.zone ? null : sec('Lighting', check('Bake light', !realTime(o), v => { put('bake', v); details(); }, o.mobility === 'movable'), h('div.note', {}, o.mobility === 'movable' ? 'Movable objects are always lit in real time.' : realTime(o) ? 'Lit in real time by where it is and by the lamps near it. It costs more, and casts no baked shadow.' : 'Light and shadows are computed at export and cost nothing in the game. Turn it off to light this object in real time.')),
+    o.zone ? null : o.light ? null : sec('Gameplay', choose('Mobility', o.mobility, [['static', 'Static (fastest)'], ['movable', 'Movable']], v => { put('mobility', v); details(); }), check('Solid', !!o.solid, v => put('solid', v)),
       field('Tag', h('input', { value: o.tag || '', placeholder: 'e.g. Coin', 'aria-label': 'Tag', onchange: e => put('tag', e.target.value.trim()) })),
       ...(!spawned(o.name) ? [] : [field('Copies', num(o.copies ?? COPIES, v => put('copies', Math.round(v)), { step: 1, min: 1, max: MOST, label: 'Copies' })), check('There at the start', !!o.atStart, v => put('atStart', v)),
         h('div.note', {}, 'A script makes this object with spawn(). Copies: how many can be in the game together. Each one makes the project bigger, but costs almost nothing while it is not in the game.')]),
+      zones().length ? choose('Zone', o.area ?? '', [['', `Automatic (${automatic(o)})`], ['always', 'Always loaded'], ...zones().map(z => [z.name, z.name])], v => { if (v) o.area = v; else delete o.area; commit(); }) : null,
       choose('Draw order', String(o.layer ?? 1), [['0', 'Background (floors)'], ['1', 'Normal'], ['2', 'Foreground']], v => put('layer', +v))),
-    scriptSection(o)].filter(Boolean));
+    o.zone ? null : scriptSection(o)].filter(Boolean));
 }
 const scriptSection = o => sec('Scripts', (o.scripts || []).map((s, i) => {
       const src = S.scene.assets.scripts[s.asset], ps = src != null ? scriptProps(src) : [];

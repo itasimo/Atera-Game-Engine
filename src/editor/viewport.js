@@ -77,7 +77,7 @@ export class Viewport {
       seen.add(o.id); let it = this.items.get(o.id);
       if (!it) { it = new THREE.Mesh(undefined, this.material()); it.userData.id = o.id; it.rotation.order = 'YXZ'; this.items.set(o.id, it); this.scene.add(it); }
       const g = this.geometry(o);
-      if (it.geometry !== g || it.userData.empty !== !!g.empty) { it.geometry = g; it.userData.empty = !!g.empty; it.getObjectByName('mark')?.removeFromParent(); if (g.empty) { const s = this.emptyMark(); it.add(s); } this.outline(it); }
+      if (it.geometry !== g || it.userData.empty !== !!g.empty || it.userData.zone !== !!o.zone) { it.geometry = g; it.userData.empty = !!g.empty; it.userData.zone = !!o.zone; it.getObjectByName('mark')?.removeFromParent(); if (g.empty) { it.add(o.zone ? this.zoneMark() : this.emptyMark()); } this.outline(it); }
       if (!this.dragging || this.gizmo.object !== it) { it.position.set(o.x, o.y, -o.z); it.rotation.set(o.rx * D, -o.ry * D, o.rz * D); it.scale.set(o.sx || 0.001, o.sy || 0.001, o.sz || 0.001); }
       const look = [o.texture && strip(o.texture, o.color || '#c8c8c8', true).key, o.textureSize].join(); if (it.userData.look !== look) { it.userData.look = look; it.material.dispose(); it.material = this.material(this.texture(o)); }
       const u = it.material.uniforms; u.color.value.set(o.color || '#c8c8c8'); u.over.value = o.overrideColor ? 1 : 0; u.glow.value = o.glow ? 1 : 0;
@@ -121,6 +121,7 @@ export class Viewport {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); const e = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: l.color, transparent: true, opacity: 0.7 })); e.name = 'sel'; e.visible = o.id === S.sel; e.scale.set(1 / (o.sx || 1), 1 / (o.sy || 1), 1 / (o.sz || 1)); it.add(e);
   }
   emptyMark() { const g = new THREE.BufferGeometry(); const a = 0.35; g.setAttribute('position', new THREE.Float32BufferAttribute([-a, 0, 0, a, 0, 0, 0, -a, 0, 0, a, 0, 0, 0, -a, 0, 0, a], 3)); const l = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xffd23f })); l.name = 'mark'; return l; }
+  zoneMark() { const l = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), new THREE.LineBasicMaterial({ color: 0x46d9ff })); l.name = 'mark'; return l; }
   outline(it) { it.getObjectByName('sel')?.removeFromParent(); if (it.userData.empty) return; const e = new THREE.LineSegments(new THREE.EdgesGeometry(it.geometry, 10), new THREE.LineBasicMaterial({ color: 0xffa31a })); e.name = 'sel'; e.visible = false; it.add(e); }
   skyTexture(s) { const k = s.enabled + s.top + s.horizon; if (this.skyKey === k) return this.scene.background; this.skyKey = k; const c = document.createElement('canvas'); c.width = 2; c.height = 256; const x = c.getContext('2d'), g = x.createLinearGradient(0, 0, 0, 256); g.addColorStop(0, s.enabled ? s.top : s.horizon); g.addColorStop(0.6, s.horizon); x.fillStyle = g; x.fillRect(0, 0, 2, 256); return new THREE.CanvasTexture(c); }
   pick() { for (const [id, it] of this.items) { const l = it.getObjectByName('sel'); if (l) l.visible = id === S.sel; } const it = this.items.get(S.sel); if (it) this.gizmo.attach(it); else this.gizmo.detach(); }
