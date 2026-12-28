@@ -133,7 +133,9 @@ On scratch.mit.edu, in Chrome on the same PC, two of these games with the camera
 
 *Villages*, walking through all three villages for 18 seconds with the controls on the screen: 29.6 FPS, median 19 ms, 90% under 26, 1.7% over 33 ms.
 
-In the first one the camera sees mostly sky for half of the turn. Towards the objects it stays at 26 to 28 ms by taking almost all the textures away.
+*Story*, the example with a menu, a guide on a path, message boxes, day and night and state machines, walking for 18 seconds, twice: 29.6 and 30.1 FPS, median 21 and 20 ms, 90% under 27.5, 2.3% and 0.6% over 33 ms. In each run one or two frames took from 77 to 178 ms; the cause is not known.
+
+In the first one of the table the camera sees mostly sky for half of the turn. Towards the objects it stays at 26 to 28 ms by taking almost all the textures away.
 
 **How *Keep 30 FPS* works.** It draws less: textures lose lines and then disappear, far things get simpler, and in Sector 3D columns and rows get wider. What looks smallest on the screen goes first.
 - It looks at the last two frames and goes at once to about the right level. The faster of the two decides, so one hiccup of the browser changes nothing. Details come back a little at a time, so it is not seen as a jump.
