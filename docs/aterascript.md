@@ -226,6 +226,21 @@ In Polygon 3D, *Add > Sprites* or a picture dragged into the scene makes a flat 
 - It stands on its lower edge. Seen from high above it still looks upright, like a card.
 - It works with movements, triggers, state machines (they choose the picture), `spawn()` and zones.
 
+## Particles
+*Add > Particles*, or a card of the Content Browser dragged into the scene, makes an emitter. Details has all its values, and they are seen at once: in the 3D view, or in a small preview in Sector 3D.
+- **Particles**: shape (dot, streak, soft puff, star, square, ring or a picture), color, opacity and size at the start and at the end. Dots and streaks cost less than the others.
+- **Emission**: all the time, so many per second, or all at once, once or again every some seconds; lifetime; at most 300 in the air for each emitter. *Goes away when finished* is for explosions made with `spawn()`. *Stay behind when it moves* leaves a trail; without it they go with the emitter.
+- **Motion**: from a point, a disc, a ring, a flat square or a ball; speed and its variation, spread, gravity, air drag, wander, swirl. They go up from the emitter: turn it to aim them. In Sector 3D they always go up, or down with a negative speed.
+- `$Fire.emitting = false` stops it, and what is in the air goes on until its end; `$Fire.emitting = true` starts it again. `$Boom.emit()` is another burst. `$Fire.color = #40ff80` gives one color to dots and streaks. The actions of triggers and buttons can start, stop and emit too.
+- They do not hit anything, and no light falls on them. The other values are fixed at export: a script cannot change them during the game.
+
+```
+on touch "Bullet" {
+  spawn("Explosion", self.pos)
+  self.destroy()
+}
+```
+
 ## Sounds from a place
 `play("Bell")` is always as loud. `self.play("Bell")` comes from the object: louder when the camera is near, on the left or on the right. `self.play("Bell", 30, 80)` is heard up to 30 units away, at 80% of the volume (20 and 100 if you do not say).
 - The *Sound* section of Details gives an object its own sound, like the crackle of a fire. It starts with the game or with `$Fire.startSound()`, and ends with `$Fire.stopSound()`. While the object is too far, hidden or in a zone that is away, it does not play; a sound that repeats begins again from its start when you come back.

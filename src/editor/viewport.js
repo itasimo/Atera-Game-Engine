@@ -11,6 +11,7 @@ import { pictureUrl } from './mapview.js';
 import { skyOf } from '../engine/sky.js';
 import { paintSky } from './sky.js';
 import { prefs } from './prefs.js';
+import { Cloud } from './emitter.js';
 import { S, on, select, commit, emit, selected, chosenRoots, links } from './state.js';
 
 const D = Math.PI / 180;
@@ -26,7 +27,7 @@ export class Viewport {
     const g = this.grid = new THREE.GridHelper(200, 200, 0x5a5a5a, 0x3c3c3c); g.material.transparent = true; g.material.opacity = 0.28; g.position.y = 0.002; this.scene.add(g);
     this.uniforms = { sun: { value: new THREE.Vector3() }, amb: { value: 0.35 }, sunColor: { value: new THREE.Color(1, 1, 1) }, nd: { value: 0 }, nl: { value: 0 }, lp: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) }, ld: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) }, lc: { value: Array.from({ length: 8 }, () => new THREE.Vector3()) } };
     this.baked = new Map(); this.maps = new Map();
-    this.items = new Map(); this.geo = new Map();
+    this.clouds = new Map(); this.items = new Map(); this.geo = new Map();
     this.camIcon = this.makeCamIcon(); this.scene.add(this.camIcon); this.guides = new THREE.Group(); this.scene.add(this.guides); this.point = null;
     const t = this.gizmo = new TransformControls(this.cam, r.domElement); t.setSize(0.85); this.scene.add(t.getHelper());
     t.addEventListener('dragging-changed', e => { this.dragging = e.value; if (!e.value) this.applyGizmo(true); });
@@ -90,7 +91,7 @@ export class Viewport {
       seen.add(o.id); let it = this.items.get(o.id);
       if (!it) { it = new THREE.Mesh(undefined, this.material()); it.userData.id = o.id; it.rotation.order = 'YXZ'; this.items.set(o.id, it); this.scene.add(it); }
       const g = this.geometry(o);
-      if (it.geometry !== g || it.userData.empty !== !!g.empty || it.userData.zone !== this.boxKind(o)) { it.geometry = g; it.userData.empty = !!g.empty; it.userData.zone = this.boxKind(o); it.getObjectByName('mark')?.removeFromParent(); if (g.empty) { it.add(this.boxKind(o) ? this.zoneMark(this.boxKind(o)) : this.emptyMark()); } this.outline(it); }
+      if (it.geometry !== g || it.userData.emits !== !!o.particles || it.userData.empty !== !!g.empty || it.userData.zone !== this.boxKind(o)) { it.geometry = g; it.userData.emits = !!o.particles; it.userData.empty = !!g.empty; it.userData.zone = this.boxKind(o); it.getObjectByName('mark')?.removeFromParent(); if (g.empty) { it.add(this.boxKind(o) ? this.zoneMark(this.boxKind(o)) : this.emptyMark(o.particles ? 0xff8a3a : 0xffd23f)); } this.outline(it); }
       this.put(it, o);
       const look = o.mesh === 'sprite' ? 'sprite ' + pictureUrl(S.scene, o.picture) : [o.texture && strip(o.texture, o.color || '#c8c8c8', true).key, o.textureSize].join(); if (it.userData.look !== look) { it.userData.look = look; it.material.dispose(); it.material = o.mesh === 'sprite' ? this.spriteMaterial(o) : this.material(this.texture(o)); }
       const u = it.material.uniforms; u.color.value.set(o.color || '#c8c8c8'); u.over.value = o.overrideColor ? 1 : 0; u.glow.value = o.glow ? 1 : 0;
@@ -139,7 +140,7 @@ export class Viewport {
     else { arc(t => [R * Math.cos(t), R * Math.sin(t), 0]); arc(t => [R * Math.cos(t), 0, R * Math.sin(t)]); arc(t => [0, R * Math.cos(t), R * Math.sin(t)]); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); const e = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: l.color, transparent: true, opacity: 0.7 })); e.name = 'sel'; e.visible = o.id === S.sel; e.scale.set(1 / (o.sx || 1), 1 / (o.sy || 1), 1 / (o.sz || 1)); it.add(e);
   }
-  emptyMark() { const g = new THREE.BufferGeometry(); const a = 0.35; g.setAttribute('position', new THREE.Float32BufferAttribute([-a, 0, 0, a, 0, 0, 0, -a, 0, 0, a, 0, 0, 0, -a, 0, 0, a], 3)); const l = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xffd23f })); l.name = 'mark'; return l; }
+  emptyMark(color = 0xffd23f) { const g = new THREE.BufferGeometry(); const a = 0.35; g.setAttribute('position', new THREE.Float32BufferAttribute([-a, 0, 0, a, 0, 0, 0, -a, 0, 0, a, 0, 0, 0, -a, 0, 0, a], 3)); const l = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color })); l.name = 'mark'; return l; }
   boxKind(o) { return o.zone ? 0x46d9ff : o.trigger && o.mesh === 'empty' ? 0x7dff6a : 0; }
   zoneMark(color) { const l = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), new THREE.LineBasicMaterial({ color })); l.name = 'mark'; return l; }
   outline(it) { it.getObjectByName('sel')?.removeFromParent(); if (it.userData.empty) return; const e = new THREE.LineSegments(new THREE.EdgesGeometry(it.geometry, 10), new THREE.LineBasicMaterial({ color: 0xffa31a })); e.name = 'sel'; e.visible = false; it.add(e); }
@@ -231,8 +232,13 @@ export class Viewport {
     let t0 = performance.now();
     const step = t => { requestAnimationFrame(step); const dt = Math.min(0.1, (t - t0) / 1000); t0 = t; if (this.paused || !this.host.offsetParent) return;
       if (this.mode === 'fly') { const k = this.keys, v = new THREE.Vector3((k.has('KeyD') - k.has('KeyA')), (k.has('KeyE') - k.has('KeyQ')), (k.has('KeyS') - k.has('KeyW'))); v.applyQuaternion(this.cam.quaternion); this.pos.addScaledVector(v, dt * prefs.flySpeed * (k.has('ShiftLeft') ? 2.7 : 1)); }
-      this.orient(); for (const it of this.items.values()) if (it.geometry === this.quad) it.quaternion.copy(this.cam.quaternion); for (const m of [...this.items.values(), ...this.baked.values()]) { const s = m.material.uniforms?.strip?.value; if (s && s.y > 1) s.z = Math.floor(t / 1000 * s.w) % s.y; } this.cam.position.copy(this.pos); this.renderer.render(this.scene, this.cam); };
+      this.emitters(t / 1000); this.orient(); for (const it of this.items.values()) if (it.geometry === this.quad) it.quaternion.copy(this.cam.quaternion); for (const m of [...this.items.values(), ...this.baked.values()]) { const s = m.material.uniforms?.strip?.value; if (s && s.y > 1) s.z = Math.floor(t / 1000 * s.w) % s.y; } this.cam.position.copy(this.pos); this.renderer.render(this.scene, this.cam); };
     requestAnimationFrame(step);
+  }
+  /** Every emitter with its particles, always moving. */
+  emitters(t) {
+    const live = new Set(); if (S.scene) for (const o of S.scene.objects) { const it = o.particles && this.items.get(o.id); if (!it) continue; live.add(o.id); let c = this.clouds.get(o.id); if (!c) this.clouds.set(o.id, c = new Cloud(this.scene)); c.update(o, it, t, this.renderer.domElement.height); }
+    for (const [id, c] of this.clouds) if (!live.has(id)) { c.remove(); this.clouds.delete(id); }
   }
   view() { return { x: +this.pos.x.toFixed(2), y: +this.pos.y.toFixed(2), z: +(-this.pos.z).toFixed(2), yaw: +this.yaw.toFixed(1), pitch: +this.pitch.toFixed(1) }; }
   refreshMesh(name) { for (const k of [...this.geo.keys()]) if (k === name || k.startsWith(name + '|')) this.geo.delete(k); this.sync(); }

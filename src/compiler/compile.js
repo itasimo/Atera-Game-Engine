@@ -557,7 +557,7 @@ export class Compiler {
     if (n.property.name === 'length') return B.strlen(this.expr(n.object));
     const p = n._field || this.api.props[n.property.name];
     if (!p) this.fail(`Unknown property ".${n.property.name}"`, n);
-    return p.get ? p.get(this, this.expr(n.object)) : B.item(p.list, this.expr(n.object));
+    return p.get ? p.get(this, this.expr(n.object), n) : B.item(p.list, this.expr(n.object));
   }
   rootBinding(n) { while (n.type === 'MemberExpression') n = n.object; return n._b; }
 

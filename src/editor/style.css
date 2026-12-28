@@ -77,3 +77,4 @@ dialog { background: var(--panel); color: var(--text); border: 1px solid #44474d
 .before { box-shadow: inset 0 2px 0 var(--blue) !important; } .after { box-shadow: inset 0 -2px 0 var(--blue) !important; } .f.drop, select.drop, input.drop { box-shadow: 0 0 0 2px var(--blue); }
 .dragsay { position: fixed; z-index: 99; pointer-events: none; background: var(--blue); color: #fff; padding: 4px 9px; border-radius: 5px; font-size: 12px; max-width: 300px; box-shadow: 0 4px 14px #0009; } .dragsay.bad { background: #6b2f33; }
 .grip { cursor: grab; color: var(--dim); display: inline-grid; place-items: center; width: 14px; height: 20px; flex: none; } .grip:hover { color: var(--text); } .grip svg { stroke-width: 3; } .f:has(> .grip) { grid-template-columns: 14px 86px minmax(0, 1fr); gap: 4px; }
+.asset .th canvas { width: 86px; height: 64px; } .emitview { display: block; width: calc(100% - 24px); margin: 6px 12px; height: 130px; border-radius: 6px; background: #15171b; }

@@ -13,11 +13,11 @@ export const skyNames = () => [...new Set([...Object.keys(S.scene.assets.skies |
 const names = list => [['', 'Choose…'], ...list.map(n => [n, n])];
 
 // ---------------------------------------------------------------- actions
-const able = { motion: o => o.motion, colors: o => o.colors, animate: o => o.clips?.length, hum: o => o.sound }, need = { motion: 'No object has a movement yet: add one in its Details', colors: 'Nothing has changing colors yet', animate: 'No object has animations', hum: 'No object has a sound yet: add one in its Details' };
+const able = { motion: o => o.motion, colors: o => o.colors, animate: o => o.clips?.length, hum: o => o.sound, emit: o => o.particles, burst: o => o.particles }, need = { emit: 'No particle emitter in the scene yet', burst: 'No particle emitter in the scene yet', motion: 'No object has a movement yet: add one in its Details', colors: 'Nothing has changing colors yet', animate: 'No object has animations', hum: 'No object has a sound yet: add one in its Details' };
 /** `byName`: for what belongs to all the levels, where the objects are others but may have the same name. */
 export function actionList(list, { byName = false, done = save, empty = 'Nothing happens yet.' } = {}) {
   const targets = a => { const ok = S.scene.objects.filter(able[a.do] || (() => true)), rooms = a.do === 'colors' && sector() ? S.scene.map.rooms.filter(r => r.colors).map(r => ['room:' + r.id, 'Room ' + r.name]) : []; return [['', ok.length + rooms.length ? 'Choose…' : 'Nothing to choose'], ...ok.map(o => [byName ? o.name : o.id, o.name]), ...rooms]; };
-  const words = { motion: ['Start', 'Stop'], colors: ['Start', 'Stop'], hum: ['Start', 'Stop'], show: ['Show', 'Hide'], texture: ['Start', 'Stop'], zone: ['Load', 'Put away'], screen: ['Show', 'Hide'] };
+  const words = { motion: ['Start', 'Stop'], colors: ['Start', 'Stop'], hum: ['Start', 'Stop'], emit: ['Start', 'Stop'], show: ['Show', 'Hide'], texture: ['Start', 'Stop'], zone: ['Load', 'Put away'], screen: ['Show', 'Hide'] };
   const rows = list.map((a, i) => {
     const put = (k, v) => { a[k] = v; done(); }, of = S.scene.objects.find(o => o.id === a.target || o.name === a.target);
     const part = { target: () => choose('Object', a.target, targets(a), v => put('target', v)), on: () => choose('Do', a.on === false ? '0' : '1', words[a.do].map((l, k) => [k ? '0' : '1', l]), v => put('on', v === '1')), name: () => text('Message', a.name, v => put('name', v), 'e.g. open'), clip: () => choose('Animation', a.clip, names((of?.clips || []).map(c => c.name)), v => put('clip', v)),

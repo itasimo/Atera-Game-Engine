@@ -12,6 +12,7 @@ import { SkySet } from './sky.js';
 import { reach, FALL, INV } from './moving.js';
 import { solidColor } from '../sector/textures.js';
 import { hueOf, fewer } from './hues.js';
+import { isEmitter, planOf, emitterBox, particleLists } from './particles.js';
 import { isSprite, spriteBox, aspectOf, Pictures } from './sprites.js';
 import { Texturer, prepare, mapper, unplace } from './texture.js';
 
@@ -276,10 +277,10 @@ export class Baker {
       if (own.length) { emit(o, dyn, verts, [], (k, v) => geo[k].push(v)); chunks.push({ it, own, view }); }
       else drawAs.set(idx + 1, emit(o, dyn, verts, near, (k, v) => geo[k].push(v), view, it.map));
       const ref = dyn ? [0, 0, 0] : pos, R = Math.max(0.01, ...verts.map(v => Math.hypot(v[0] - ref[0], v[1] - ref[1], v[2] - ref[2])));
-      const flat2 = isSprite(o), wide = flat2 && aspectOf(this.scene.assets, o.picture); if (flat2) this.records.push(dyn ? { id: idx + 1 } : { id: idx + 1, layer: o.layer ?? 1, ...spriteBox(o, wide), sprite: true });
+      const flat2 = isSprite(o), wide = flat2 && aspectOf(this.scene.assets, o.picture); const cloud = isEmitter(o); if (cloud) this.records.push(dyn ? { id: idx + 1 } : { id: idx + 1, layer: o.layer ?? 1, ...emitterBox(o, false), sprite: true }); if (flat2) this.records.push(dyn ? { id: idx + 1 } : { id: idx + 1, layer: o.layer ?? 1, ...spriteBox(o, wide), sprite: true });
       if (dyn ? near.length : near.length && !own.length) this.records.push(dyn ? { id: idx + 1 } : { id: idx + 1, layer: o.layer ?? 1, verts, faces: near, twoSided: o.doubleSided });
       if (!dyn && near.length && !own.length) solid.push({ id: idx + 1, o, verts, near, map: it.map });
-      add('oR', own.length ? 0 : R3(flat2 ? Math.hypot(wide, 1) / 2 * (dyn ? 1 : Math.abs(scale[1])) : R));
+      add('oR', own.length ? 0 : R3(cloud ? planOf(o, dyn).R * (dyn ? 1 : Math.abs(scale[1])) : flat2 ? Math.hypot(wide, 1) / 2 * (dyn ? 1 : Math.abs(scale[1])) : R));
       // simpler versions, used when the object gets small on screen
       const size = R * (dyn ? Math.max(...scale.map(Math.abs)) : 1); let count = near.length, chain = [];
       if (!own.length) it.far.forEach((m, k) => {
@@ -373,8 +374,9 @@ export class Baker {
     for (const r of rows) { ['X', 'Y', 'Z'].forEach((a, k) => L['k' + a].push(R3(r.pos[k]))); L.kR.push(R3(r.R)); L.kD.push(1e9); L.kImp.push(0); L.kN.push(r.count); L.tRow[r.first] = L.kN.length; } // never a picture, only a test
     this.packs = together.filter(f => imp.at.has(f.id));
     for (const [k, i] of [['oPO', 0], ['oPX', 1], ['oPY', 2], ['oPZ', 3]]) L[k] = L.iX.map(() => i ? sun[i - 1] * this.half : 0);
-    const NV = L.vx.length, NF = L.fa.length, round = L.oRound.filter(Boolean).length, flats = objs.filter(isSprite).length, SV = 400 + imp.at.size + round + flats, SF = 250 + imp.at.size + round + flats;
+    const NV = L.vx.length, NF = L.fa.length, round = L.oRound.filter(Boolean).length, flats = objs.filter(isSprite).length, clouds = objs.filter(isEmitter).length, SV = 400 + imp.at.size + round + flats, SF = 250 + imp.at.size + round + flats + clouds;
     this.spriteLists(objs, promoted, light);
+    const parts = particleLists(L, objs, i => realTime(objs[i]) || promoted.has(i + 1), (name, own) => own ? { n: this.sprites.own(own) } : (n => ({ n, frames: this.sprites.lists.picN[n - 1], high: this.sprites.lists.picH[n - 1] }))(this.picture(name)));
     const ROUND0 = 1 + this.before + this.costumes.length; if (round) this.costumes.push(...roundShadows()); L.oUnder = new Array(round ? NDRAW : 0).fill(0); for (const k of ['oUX', 'oUY', 'oUZ', 'oUA', 'oUB', 'oUC']) L[k] = L.oUnder.slice();
     const zeros = n => new Array(n).fill(0);
     L.sx = zeros(NV + SV); L.sy = zeros(NV + SV); L.cz = zeros(NV + SV);
@@ -406,7 +408,7 @@ export class Baker {
       NOBJ: NDRAW, ...this.solidCells(), NV, NF, VMAX: NV + SV, FMAX: NF + SF, NB, NEAR, SAFE_NEAR,
       DEPTH1, DEPTH3: DEPTH1 / 3, DEPTH4: DEPTH1 / 4, GROUPS: L.pQ0.length ? 1 : 0,
       ...zoned, ...A_.consts, LAYERS: layers, GROUPED: L.tR.some(r => r > 0) ? 1 : 0, MOVERS: L.mov.length, FOG: this.fogs > 1 ? 1 : 0, FOGZ,
-      ...probes, ...pvs, ...moving, STAMPS: imp.at.size || round || flats ? 1 : 0, SPRITES: flats ? 1 : 0, MID: this.mid, BRIGHTS: flats || distant.some(f => f.dyn && imp.at.has(f.id)) ? 1 : 0, ROUND: round ? 1 : 0, ROUND0, FLATS, PACKS: L.kN.length ? 1 : 0, TOGETHER: this.packs.length ? 1 : 0, ROWS: rows.length ? 1 : 0, SLOPES: L.qX.length ? 1 : 0, LIVE_STAMPS: distant.some(f => f.dyn && imp.at.has(f.id)) ? 1 : 0, VIEWS, TILT1: Math.tan((TILTS[0] + TILTS[1]) * Math.PI / 360) ** 2, TILT2: Math.tan((TILTS[1] + TILTS[2]) * Math.PI / 360) ** 2, TOP: LEVELS + 0.98 - this.mid, HALFL: this.half, FOGK: LEVELS * Math.max(1, this.fogs - 1), LODS: extra.length ? 1 : 0,
+      ...probes, ...pvs, ...moving, ...parts, STAMPS: imp.at.size || round || flats || clouds ? 1 : 0, SPRITES: flats ? 1 : 0, MID: this.mid, BRIGHTS: flats || distant.some(f => f.dyn && imp.at.has(f.id)) ? 1 : 0, ROUND: round ? 1 : 0, ROUND0, FLATS, PACKS: L.kN.length ? 1 : 0, TOGETHER: this.packs.length ? 1 : 0, ROWS: rows.length ? 1 : 0, SLOPES: L.qX.length ? 1 : 0, LIVE_STAMPS: distant.some(f => f.dyn && imp.at.has(f.id)) ? 1 : 0, VIEWS, TILT1: Math.tan((TILTS[0] + TILTS[1]) * Math.PI / 360) ** 2, TILT2: Math.tan((TILTS[1] + TILTS[2]) * Math.PI / 360) ** 2, TOP: LEVELS + 0.98 - this.mid, HALFL: this.half, FOGK: LEVELS * Math.max(1, this.fogs - 1), LODS: extra.length ? 1 : 0,
       ...this.skies.consts(this.at, L), ADAPT: this.set.render.adapt ? 1 : 0,
       TEX: tx.faces ? 1 : 0, ANIM: L.xN.some(n => n > 1) ? 1 : 0, LEVELS
     };

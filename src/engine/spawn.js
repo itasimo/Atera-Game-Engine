@@ -34,7 +34,7 @@ export function withCopies(scene) {
     pools.set(name, ids);
   }
   objects.forEach((o, i) => { if (any || (o.scripts || []).some(s => uses[s.asset]?.destroys)) mortal.add(i + 1); });
-  for (const ids of pools.values()) for (const i of ids) mortal.add(i);
+  for (const ids of pools.values()) for (const i of ids) mortal.add(i); objects.forEach((o, i) => { if (o.particles?.vanish) mortal.add(i + 1); });
   for (const i of [...mortal]) for (const q of below(objects, objects[i - 1].id)) mortal.add(objects.indexOf(q) + 1);
   return { scene: { ...scene, objects }, pools, mortal, trees };
 }

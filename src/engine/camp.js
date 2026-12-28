@@ -1,4 +1,5 @@
 // "The Camp": a wood at night made of sprites, where things are found by ear. An example of flat pictures and of sounds that come from a place.
+import { preset } from './particles.js';
 import { blankGame } from './templates.js';
 
 const RATE = 11025;
@@ -64,6 +65,8 @@ export function campGame() {
     obj('Ground', 'cube', [0, -0.5, 0], [50, 1, 50], '#5b8a4a', { solid: true, layer: 0 }),
     obj('Hearth', 'cylinder', [0, 0.12, 0], [2, 0.24, 2], '#6a6460', { solid: true }),
     flat('Fire', 'torch', [0, 0], 2.6, 0.8, { glow: true, castShadow: false, sound: { name: 'Fire', loop: true, range: 16, volume: 100, start: 'auto' } }),
+    obj('Smoke', 'empty', [0, 2.1, 0], [1, 1, 1], '#ffffff', { particles: { ...preset('smoke'), rate: 6, opacity: 35 } }),
+    obj('Sparks', 'empty', [0, 0.8, 0], [1, 1, 1], '#ffffff', { particles: { ...preset('sparks'), rate: 14, life: 1.2, speed: 2.6, spread: 22, gravity: 1, wander: 0.8 } }),
     obj('Fire light', 'empty', [0, 2.2, 0], [1, 1, 1], '#ffffff', { light: { type: 'point', color: '#ff9a40', intensity: 1.6, range: 11 } }),
     obj('Log 1', 'cube', [2.6, 0.25, 1], [0.5, 0.5, 2.2], '#7a5230', { solid: true, ry: 20 }), obj('Log 2', 'cube', [-2.4, 0.25, 1.4], [0.5, 0.5, 2.2], '#7a5230', { solid: true, ry: -30 }),
     ...[[3.6, -2.6], [4.4, -2], [-4, -2.4]].map((p, i) => flat(`Barrel ${i + 1}`, 'barrel', p, 1.1, 0.8, { solid: true })),

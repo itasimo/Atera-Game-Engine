@@ -135,6 +135,7 @@ export class MapView {
       if (o.picture === 'button') { const tx = Math.cos(a) * R * 0.8, ty = Math.sin(a) * R * 0.8; g.strokeStyle = on ? '#f0a83c' : o.on ? '#58e078' : '#ff6a5a'; g.lineWidth = 5; g.beginPath(); g.moveTo(x - tx, y - ty); g.lineTo(x + tx, y + ty); g.stroke(); g.lineWidth = 2; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.sin(a) * 9, y - Math.cos(a) * 9); g.stroke(); continue; }
       g.beginPath(); g.arc(x, y, R, 0, 7); g.fillStyle = on ? 'rgba(240,168,60,.28)' : 'rgba(20,22,26,.55)'; g.fill(); g.strokeStyle = on ? '#f0a83c' : o.picture && o.picture !== 'none' ? 'rgba(255,255,255,.5)' : '#6db3ff'; g.lineWidth = on ? 2 : 1; g.stroke();
       g.beginPath(); g.moveTo(x + Math.sin(a) * R, y - Math.cos(a) * R); g.lineTo(x + Math.sin(a) * (R + 7), y - Math.cos(a) * (R + 7)); g.stroke();
+      if (o.particles) { g.fillStyle = o.particles.color || '#ffd34a'; for (const [u, v, r] of [[0, 0.25, 0.3], [-0.35, -0.2, 0.17], [0.32, -0.3, 0.2], [0, -0.55, 0.12]]) { g.beginPath(); g.arc(x + u * R, y + v * R, r * R, 0, 7); g.fill(); } }
       const i = imageFor(o.picture, () => this.draw()); if (i) { const q = R * 1.7, f = Math.min(q / i.naturalWidth, q / i.naturalHeight); g.drawImage(i, x - i.naturalWidth * f / 2, y - i.naturalHeight * f / 2, i.naturalWidth * f, i.naturalHeight * f); }
       if (on || k > 34) { g.font = '10.5px system-ui,sans-serif'; g.fillStyle = on ? '#ffd08a' : 'rgba(255,255,255,.6)'; g.fillText(o.name, x, y + R + 9); }
     }

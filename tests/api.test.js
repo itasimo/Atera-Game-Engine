@@ -36,6 +36,7 @@ for (const [group, list] of API) for (const [name, snippet] of list) test(`${gro
   if (group === 'Screens and videos') { s.screens = [{ name: 'Menu', items: [{ id: 'b', type: 'button', name: 'Play', x: 0, y: 0, w: 60, h: 20, text: 'Play', size: 12, fill: '#ff0000' }] }]; s.assets.videos = { Intro: { frames: ['', ''], format: 'jpg', w: 4, h: 3, fps: 10 } }; }
   if (/Sound$/.test(name)) s.objects[1].sound = { name: 'ding' };
   if (/Motion|Colors/.test(name)) Object.assign(s.objects[1], { motion: { type: 'spin', speed: 10 }, colors: { list: ['#ff0000', '#00ff00'], every: 5 } });
+  if (/^emit/.test(name)) Object.assign(s.objects[1], { mesh: 'empty', particles: {} });
   if (/zone/i.test(name)) s.objects.push({ ...s.objects[1], id: 'z', name: 'Cave', mesh: 'empty', zone: { loading: 'script' }, scripts: [] });
   if (/^(animate|animating|stopAnimation|localPos|localRot|part|attach|detach)$/.test(name)) { const me = s.objects[1]; s.objects.push({ ...me, id: 'arm', name: 'Arm', scripts: [], parent: me.id }); me.clips = [{ name: 'Walk', length: 1, keys: [{ t: 0, pose: {} }, { t: 0.5, pose: { arm: [30, 0, 0, 0, 0, 0] } }] }]; if (name.startsWith('local')) me.parent = 'p'; }
   s.assets.sounds.ding = { data: '', format: 'wav', rate: 22050, samples: 1 }; s.assets.scripts['T.as'] = src;

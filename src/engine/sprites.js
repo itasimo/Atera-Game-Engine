@@ -30,6 +30,8 @@ export class Pictures {
     const n = this.costumes.length + 1; this.known.set(name, n);
     for (const c of all) { this.costumes.push(c); L.picC.push(0); L.picH.push(h); L.picR.push(Math.hypot(w / h, 1) / 2); L.picN.push(all.length); L.picFps.push((own || P).fps || 0); } return n;
   }
+  /** A picture made by the engine, the same for all who ask for it. */
+  own(c) { const k = '@' + c.name; if (!this.known.has(k)) { const L = this.lists; this.known.set(k, this.costumes.push(c)); L.picC.push(0); L.picH.push(c.cy * 2); L.picR.push(1); L.picN.push(1); L.picFps.push(0); } return this.known.get(k); }
   /** Now that all the costumes before these ones are known. */
   place(before) { this.costumes.forEach((_, i) => { this.lists.picC[i] = before + i + 1; }); }
 }

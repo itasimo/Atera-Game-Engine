@@ -13,13 +13,14 @@ import { skyRuntime } from '../engine/sky.js';
 import { uiRuntime } from '../engine/screens.js';
 import { soundRuntime } from '../engine/sound.js';
 import { hueRuntime } from '../engine/hues.js';
+import { particleRuntime } from '../engine/particles.js';
 
 /** Functions of the polygon engine that work here as they are. */
 const grab = name => { const L = base.split('\n'), i = L.findIndex(l => l.startsWith(`function ${name}(`)); return L.slice(i, L[i].endsWith('}') ? i + 1 : L.indexOf('}', i) + 1).join('\n'); };
 const hudVars = base.split('\n').find(l => l.startsWith('let hudN'));
 
 // a room that is put away is closed like a door: nothing looks or walks into it
-export default [zoneRuntime('if (on) $put(sC, p, $at(zC, p)); else { $put(zC, p, $at(sC, p)); $put(sC, p, $at(sF, p)); }', 'zDirty = 1;'), skyRuntime, uiRuntime, soundRuntime, hueRuntime('if (w == 1) $put(sFM, f, c); else if (w == 2) $put(sCM, f, c); else $put(sWM, f, c);'), String.raw`
+export default [zoneRuntime('if (on) $put(sC, p, $at(zC, p)); else { $put(zC, p, $at(sC, p)); $put(sC, p, $at(sF, p)); }', 'zDirty = 1;'), skyRuntime, uiRuntime, soundRuntime, hueRuntime('if (w == 1) $put(sFM, f, c); else if (w == 2) $put(sCM, f, c); else $put(sWM, f, c);'), particleRuntime(true), String.raw`
 let eyeX = 0, eyeZ = 0; // the camera of the current view, never exactly on the border of a cell: from there nobody could tell which side is seen
 let F = 0, DIMF = 0, hor = 0, W = 3, wc = 0, ws = 0, cy = 0, sy_ = 0;
 let RH = 6, HALF = 3, ROWS = 60; // floors and ceilings: height of a row, in pixels
@@ -51,6 +52,7 @@ function reset() {
   if (SKY) skyReset();
   if (VOICES) soundReset();
   if (HUES) hueReset();
+  if (PARTS) partsReset();
   born = 0;
 }
 /** The cell at this point, or 0 inside solid rock. */
@@ -482,10 +484,12 @@ function sortThings(k0) {
   at_ += 1;
   const o = ZONES ? $at(hereO, at_) : at_;
   if ($at(oVis, o)) if ($at(oPic, o)) {
+    let wide = $at(oSX, o) * 0.5;
+    if (PARTS) if ($at(oPt, o) > 0) wide = $at(ptR, $at(oPt, o)) * $at(oSY, o) + $at(oPtE, o);
     const px = $at(oX, o) - eyeX, pz = $at(oZ, o) - eyeZ, z = sy_ * px + cy * pz;
     if (z > 0.2) {
-      const s = F / z, w = $at(oSX, o) * 0.5, x = (cy * px - sy_ * pz) * s;
-      if (x - w * s < hi) if (x + w * s > lo) {
+      const s = F / z, w = Math.min(wide, 0.6), x = (cy * px - sy_ * pz) * s;
+      if (x - wide * s < hi) if (x + wide * s > lo) {
         whereIs(o);
         const c = $at(oCell, o);
         let k = 0;
@@ -526,7 +530,8 @@ function things(v, light) {
     let l = light + z * DIM;
     if (l > SHADES) l = SHADES;
     if ($at(oGlow, o)) l = 1;
-    if ($at(oFlat, o)) flat(o, l);
+    if (PARTS && $at(oPt, o) > 0) particles(o, z, 0);
+    else if ($at(oFlat, o)) flat(o, l);
     else {
       $goto((cy * ($at(oX, o) - eyeX) - sy_ * ($at(oZ, o) - eyeZ)) * s, hor + ($at(oY, o) - eyeY) * s);
       $costume(p); $scale(100 * $at(oSY, o) * s / $at(picH, p)); $bright((1 - l) * (92 / SHADES)); $stamp();
@@ -592,6 +597,7 @@ function paint(v) {
 let worked = 1e9;
 function render() {
   if (ZONES) { zones(); if (zDirty) gather(); }
+  if (PARTS) partsTick();
   F = 240 / $tan(camFov / 2); DIMF = DIM * F;
   // looking up and down moves the picture instead of turning it, so walls stay vertical
   hor = -F * $tan(camPitch);

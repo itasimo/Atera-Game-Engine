@@ -102,7 +102,13 @@ function makeApi(scene, baker, S) {
   const keyOf = (cx, a) => { const k = cx.expr(a[0]); return typeof k === 'string' ? KEYS[k.toLowerCase()] || k.toLowerCase() : k; };
   const soundOf = (cx, a) => { const s = str(cx, a[0], 'The sound name'); if (!scene.assets?.sounds?.[s]) cx.fail(`Sound "${s}" does not exist: import it in the Content Browser`, a[0]); return s; };
   const ref = (cx, a, n) => { const name = str(cx, a[0], 'The object name'); const i = scene.objects.findIndex(o => o.name === name); if (i < 0) cx.fail(`There is no object called "${name}" in the scene`, n); return i + 1; };
+  const emitters = scene.objects.map(o => !!o.particles), isPart = o => typeof o === 'number' ? emitters[o - 1] : emitters.some(Boolean), needPart = (cx, o, n) => { if (!isPart(o)) cx.fail(`${typeof o === 'number' ? `"${nameOf(o)}" is not` : 'Nothing in the scene is'} a particle emitter`, n); };
   const setColor = (cx, o, n) => {
+    if (isPart(o) && n.type !== 'ConditionalExpression') { // all its particles, from the first moment to the last
+      const h = hexOf(n) || (v => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : null)(cx.expr(n)); if (!h) cx.fail('Colors must be written directly, like #ff8800', n);
+      if (typeof o === 'number' && !['dot', 'streak'].includes(scene.objects[o - 1].particles.shape || 'dot')) cx.fail(`The particles of "${nameOf(o)}" are pictures: only dots and streaks change color during the game`, n);
+      cx.emit(B.setItem('oPtC', o, parseInt(h.slice(1), 16))); if (rooms || typeof o === 'number') return;
+    }
     if (rooms) cx.fail('Things in a map are pictures: change object.picture instead of the color', n);
     if (n.type === 'ConditionalExpression') {
       const c = cx.test(n.test);
@@ -258,6 +264,7 @@ function makeApi(scene, baker, S) {
         scale: { type: 'num', list: 'oSX', set(cx, o, v) { move(cx, o); if (!B.isLit(v) && v.op !== 'var') v = cx.spill(v); for (const l of ['oSX', 'oSY', 'oSZ']) cx.emit(B.setItem(l, o, v)); } },
         intensity: prop('oPow', { moves: 1 }), moving: prop('oMove', {}), coloring: prop('oTint', {}),
         visible: { list: 'oVis', type: 'bool', set(cx, o, v) { move(cx, o); setVis(cx, o, v); } }, grounded: prop('oGround', { type: 'bool', readonly: true }),
+        emitting: { type: 'bool', list: 'oPtB', get: (cx, o, n) => { needPart(cx, o, n); return B.eq(at('oPtB', o), 1e9); }, set(cx, o, v, n) { needPart(cx, o, n); call(cx, 'emitTo', [o, v]); } },
         color: { type: 'str', list: 'oMat', setNode: (cx, o, n) => setColor(cx, o, n) },
         picture: { type: 'str', list: 'oPic', setNode: setPicture },
         ...(rooms && { floorColor: roomColor('sFM', flatOf), ceilingColor: roomColor('sCM', flatOf), wallColor: roomColor('sWM', wallOf), floor: roomProp('sF'), ceiling: zoned ? { ...roomProp('sC'), set(cx, o, v) { S.movingRooms.add(typeof o === 'number' ? o - 1 : 0); if (typeof o !== 'number') rooms.forEach((_, i) => S.movingRooms.add(i)); const f = cx.globals.get('setCeiling'); f.used = true; cx.emit(B.call(cx.procOf(f), [o, v])); } } : roomProp('sC'), light: roomProp('sL'), 
@@ -272,6 +279,7 @@ function makeApi(scene, baker, S) {
           if (!a.length || a.length > 3) cx.fail('play() needs a sound and, if you want, from how far it is heard and how loud: self.play("Bell", 20, 100)', n);
           const s = S.uses.voice(soundOf(cx, a)), v = [1, 2].map(k => a[k] ? cx.expr(a[k]) : [NEW_SOUND.range, NEW_SOUND.volume][k - 1]); call(cx, 'soundFrom', [one(cx, o), s, ...v, 0]);
         } },
+        emit: { fn: (cx, o, a, n) => { const i = one(cx, o); needPart(cx, i, n); if (a.length) cx.fail('emit() has no values: how many particles is in the Details of the emitter', n); call(cx, 'emitNow', [i]); } },
         startSound: singers(1), stopSound: singers(0),
         startMotion: motions(1), stopMotion: motions(0), startColors: colorings(1), stopColors: colorings(0),
         ...(rooms ? { tintFloor: tintRoom('sFM', flatOf), tintCeiling: tintRoom('sCM', flatOf), tintWall: tintRoom('sWM', wallOf) } : { tint: { fn: (cx, o, a, n) => { const i = cx.expr(o); move(cx, i); const glow = typeof i === 'number' && !!scene.objects[i - 1].glow; cx.emit(B.setItem('oMat', i, shades(cx, a, n, c => baker.material(c, glow) + baker.mid))); } } }),

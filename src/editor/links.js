@@ -4,7 +4,7 @@ import { below, localOf, parentsOf, worldOf } from '../engine/attach.js';
 
 const T = ['x', 'y', 'z', 'rx', 'ry', 'rz', 'sx', 'sy', 'sz'], keyOf = o => T.map(k => o[k] ?? 0).join(), R4 = v => Math.round(v * 1e4) / 1e4 || 0;
 /** An empty object that only holds others: they grow with it. A drawn one can be stretched without changing what hangs from it. */
-export const isGroup = o => o.mesh === 'empty' && !o.zone && !o.light;
+export const isGroup = o => o.mesh === 'empty' && !o.zone && !o.light && !o.particles;
 const size = o => ['sx', 'sy', 'sz'].map(k => o[k] || 1);
 /** Of these objects, the ones that are not attached to another one of them. */
 export function topmost(objects, list) { const p = parentsOf(objects), ids = new Set(list); return list.filter(o => { for (let k = p[objects.indexOf(o)]; k >= 0; k = p[k]) if (ids.has(objects[k])) return false; return true; }); }

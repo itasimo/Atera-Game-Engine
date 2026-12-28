@@ -10,6 +10,7 @@ A desktop 3D game editor that exports to **vanilla Scratch** (not TurboWarp). Bu
 - **Textures**, still or animated, in both types of project: bricks, wood, tiles, grass, water, lava, monitors and more, in any color, or your own PNG, JPG and GIF.
 - **Changing textures**: a single color that goes through a list, every so many frames, at once or blended, on any object, wall, floor or ceiling. They run by themselves, or any trigger, button, movement or script starts them, stops them or chooses the color.
 - **Sprites in the 3D scene**: flat pictures that always face the camera, for trees, coins, flames and enemies. They keep their place among the solid objects, get darker in the shade, can be animated, and have a round shadow.
+- **Particles** in both types of project: fire, smoke, sparks, explosions, fountains, rain, snow, magic and dust, or your own, with color, transparency and size from start to end, how many, lifetime, speed, spread, gravity, wander and more. They move in the editor as in the game.
 - **3D sound** in both types of project: a sound comes from an object, louder when the camera is near, on the left or on the right.
 
 - **Characters and animations**: objects attached to others, animations made of poses on a timeline, and a ready-made character that walks, runs and jumps.
@@ -79,6 +80,28 @@ A moving lamp that changes every frame adds roughly 2 to 5 ms, depending on how 
 `spawn()` does not create anything: the export prepares the copies, and the game switches them on and off. Compared with the same games before, spawn and ramps added less than 1% of blocks per frame to games that do not use them (71,144 → 71,264 in Coin Island). A test game with 6 enemies, 20 bullets and 120 trees runs 139,000 blocks per frame, against 133,500 for the one with the 6 enemies alone.
 
 Movable objects have a round shadow on the ground below them: one stamp, faded with the height, from 12 pictures of a circle that go from flat to round. The ground is found with the lists of solid objects by area made for collisions, and only when the object has moved. Same PC, scratch-vm 5.0.300, *Keep 30 FPS* off: 7 shadows in Coin Island 16.6 → 16.8 ms, 6 in the test game with 120 trees 26.3 → 27.4 ms.
+
+### Particles
+![Nine emitters together in the game](docs/particles.png)
+
+Nothing is simulated during the game. The export follows up to 128 particles or so from birth to death, with gravity, air and wander, and writes where they are at every thirtieth of a second. The game only looks up the place that goes with the age.
+- Particles come out at a steady pace, so they are already in order of age. About ten groups of the same age take color, size and transparency once each; every single dot is a move, a pen down and a pen up.
+- An emitter is one item in the drawing order, like a sprite. Outside the view, behind a wall or lost in the fog, its particles are not calculated.
+- When its depth changes nothing by more than 8 pixels, all its particles share one distance, which saves the division for each. Small on the screen, it draws half or a quarter of them, bigger.
+- A game without emitters has none of this in it.
+
+Counted in the Scratch VM with `node bench/particles.mjs`, at the block and pen prices measured on the same PC (Polygon 3D, 12 units away; Sector 3D is about the same). They are estimates, not times taken on scratch.mit.edu:
+
+| Emitter | Drawn | Blocks per frame | ms |
+|---|---|---|---|
+| Dust, soft pictures | 6 | 1,314 | 0.3 |
+| Fire, dots | 29 | 2,593 | 0.5 |
+| Smoke, soft pictures | 23 | 3,186 | 0.9 |
+| Sparks, streaks | 32 | 5,716 | 1.1 |
+| Fountain, dots | 84 | 6,873 | 1.4 |
+| Snow, dots | 110 | 8,480 | 1.7 |
+| Rain, streaks | 88 | 13,366 | 2.7 |
+| Any, not seen because of fog | 0 | 342 | 0.05 |
 
 ### Sprites and 3D sound
 ![The Camp in the editor](docs/camp.png)

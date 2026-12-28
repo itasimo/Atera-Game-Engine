@@ -18,9 +18,10 @@ import { uiRuntime } from './screens.js';
 import { soundRuntime } from './sound.js';
 import { hueRuntime } from './hues.js';
 import { spriteRuntime } from './sprites.js';
+import { particleRuntime } from './particles.js';
 
 // movable objects of zones that are away are not even looked at
-export default zoneRuntime('$put(tOff, p, 1 - on);', 'zDirty = 1;').replace(/function setCeiling[^]*$/, '') + attachRuntime + skyRuntime + uiRuntime + soundRuntime + hueRuntime('if (w == 0) $put(shade, f, c); else if (w == 1) $put(fmat, f, c); else if (w == 2) $put(kImp, f, c); else $put(oImp, f, c);') + spriteRuntime + String.raw`
+export default zoneRuntime('$put(tOff, p, 1 - on);', 'zDirty = 1;').replace(/function setCeiling[^]*$/, '') + attachRuntime + skyRuntime + uiRuntime + soundRuntime + hueRuntime('if (w == 0) $put(shade, f, c); else if (w == 1) $put(fmat, f, c); else if (w == 2) $put(kImp, f, c); else $put(oImp, f, c);') + spriteRuntime + particleRuntime(false) + String.raw`
 let F = 0, near = 0;
 let m1 = 0, m3 = 0, m4 = 0, m5 = 0, m6 = 0, m7 = 0, m8 = 0, m9 = 0;
 let a1 = 0, a2 = 0, a3 = 0, a4 = 0, a5 = 0, a6 = 0, a7 = 0, a8 = 0, a9 = 0, b1 = 0, b2 = 0, b3 = 0;
@@ -53,6 +54,7 @@ function reset() {
   if (ATT) attachReset();
   if (VOICES) soundReset();
   if (HUES) hueReset();
+  if (PARTS) partsReset();
   tick = 0; born = 0;
   lampKey = 'new';
 }
@@ -911,6 +913,7 @@ function render() {
   if (ZONES) zones();
   if (ATT) attached();
   if (DYN) lamps();
+  if (PARTS) partsTick();
   // camera matrix, rows already multiplied by the focal length
   F = 240 / $tan(camFov / 2);
   const cp = $cos(camPitch), sp = $sin(camPitch), cy = $cos(camYaw), sy_ = $sin(camYaw);
@@ -947,6 +950,7 @@ function render() {
         R *= s;
       }
       if (SPRITES) if ($at(oPic, o) > 0) R = $at(picR, $at(oPic, o)) * Math.abs($at(oSY, o));
+      if (TRAILS) if ($at(oPt, o) > 0) R += $at(oPtE, o);
       if (zc > NEAR - R) if (zc - R < camFar) if (R * F > 0.8 * zc) { // in front, near enough, bigger than a pixel
         const xc = Math.abs(m1 * px + m3 * pz);
         if (xc - R * kx < 240 * zc) {
@@ -962,7 +966,8 @@ function render() {
               if ($at(oRX, o) == $at(iRX, o) && $at(oRZ, o) == $at(iRZ, o)) flat = 1;
               else if (ATT) if ($at(oPar, o) > 0) if (zq > $at(oImpD, o) * R * 1.5) flat = 1; // an arm this far away: nobody sees how it swings
             }
-            if (SPRITES && $at(oPic, o) > 0) sprite(o, px, py, pz, zc);
+            if (PARTS && $at(oPt, o) > 0) { nf += 1; $put(fa, nf, o); $put(fd, nf, -3); if (FOG) $put(fb, nf, zc); where(Math.max(zc, NEAR) * DEPTH1 + 1); enqueue(nf); }
+            else if (SPRITES && $at(oPic, o) > 0) sprite(o, px, py, pz, zc);
             else if (LIVE_STAMPS && flat == 1) {
               glo = 0; lx = 0; ly = 0; lz = 0;
               if (PROBES) { probe(o); glo = $at(oPO, o); }
@@ -1044,7 +1049,8 @@ function render() {
   $repeat(nq, () => {
       const f = $at(queue, i);
       if (FOG) fog = $at(haze, i);
-      if (STAMPS && $at(fd, f) < 0) {
+      if (PARTS && $at(fd, f) == -3) { const o = $at(fa, f); particles(o, m7 * ($at(oX, o) - camX) + m8 * ($at(oY, o) - camY) + m9 * ($at(oZ, o) - camZ), fog / FOGK); }
+      else if (STAMPS && $at(fd, f) < 0) {
         $goto($at(sx, $at(fa, f)), $at(sy, $at(fa, f))); // moved first: a sprite of infinite size is never stopped at the border
         // what is bigger than its picture: the size first, while the costume is the empty one, which Scratch lets grow without limits
         if (SPRITES && $at(fc, f) > 100) { $scale($at(fc, f)); $costume($at(fb, f)); } else { $costume($at(fb, f)); $scale($at(fc, f)); }
@@ -1111,6 +1117,7 @@ function spawnCopy(first, n, x, y, z, yaw) {
   $put(oMat, o, 0); $put(oGround, o, 0); $put(oVis, o, 1); $put(oLive, o, 2);
   if (NCLIP) $put(aClip, o, 0);
   if (SPRITES) $put(oPic, o, $at(iPic, o));
+  if (PARTS) if ($at(oPt, o) > 0) { $put(oPtV, o, 1); $put(oPtC, o, -1); partsBegin(o, time * 30); }
   born = 1;
   return o;
 }

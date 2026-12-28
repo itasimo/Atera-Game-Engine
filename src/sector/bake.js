@@ -4,6 +4,7 @@ import { zonesOf, zoneLists } from '../engine/zones.js';
 import { SkySet, NEW_SKY } from '../engine/sky.js';
 import { buildCells, roomAt } from './map.js';
 import { hueOf } from '../engine/hues.js';
+import { particleLists } from '../engine/particles.js';
 import { TEXELS, pictureOf, PICTURES, textureOf, solidColor } from './textures.js';
 
 export const SECTOR_SETTINGS = {
@@ -123,7 +124,7 @@ export class SectorBaker {
     };
     scene.objects.forEach((o, i) => {
       for (const [l, k, d] of [['iX', 'x', 0], ['iY', 'y', 0], ['iZ', 'z', 0], ['iRX', 'rx', 0], ['iRY', 'ry', 0], ['iRZ', 'rz', 0], ['iSX', 'sx', 1], ['iSY', 'sy', 1]]) L[l].push(+(o[k] ?? d)); L.iSZ.push(+(o.sx ?? 1));
-      const button = o.picture === 'button', p = button ? 1 : this.picture(o.picture); if (button) L.butO.push(i + 1); L.oFlat.push(button ? 1 : 0); L.iOn.push(o.on ? 1 : 0); if (p < 0) wrong(`"${o.name}" uses the picture "${o.picture}", which does not exist`);
+      const button = o.picture === 'button', p = button || o.particles ? 1 : this.picture(o.picture); if (button) L.butO.push(i + 1); L.oFlat.push(button ? 1 : 0); L.iOn.push(o.on ? 1 : 0); if (p < 0) wrong(`"${o.name}" uses the picture "${o.picture}", which does not exist`);
       L.iPic.push(p); L.iVis.push(o.visible === false ? 0 : 1); L.iLive.push(o.unborn ? 0 : 1); L.oGlow.push(o.glow ? 1 : 0); if (o.solid) L.solidO.push(i + 1);
       for (const k of ['hX', 'hY', 'hZ', 'cY']) L[k].push(0.5); L.cX.push(0); L.cZ.push(0); // touches() of the other engine: a box around the thing, which stands on its feet
     });
@@ -131,8 +132,9 @@ export class SectorBaker {
     L.oOn = L.iOn.slice(); for (const k of ['oGround', 'oCell', 'oCX', 'oCZ', 'oPress', 'oPressed']) L[k] = new Array(scene.objects.length).fill(0);
     const some = Z.list.length > 0, n = scene.objects.length; L.allStop = L.solidO.slice(); L.allBut = L.butO.slice(); L.hereO = new Array(some ? n : 0).fill(0); L.isHere = new Array(some ? n : 0).fill(0); L.skyD = [];
     const DIM = SHADES / Math.max(1, this.set.light.distance), fov = Math.max(30, Math.min(120, this.set.camera.fov)); this.set.camera.fov = fov;
+    const clouds = particleLists(L, scene.objects, () => true, (name, own) => { if (!own) return (n => ({ n, frames: picN[n - 1], high: picH[n - 1] }))(this.picture(name)); const k = '@' + own.name; if (!pics.has(k)) { pics.set(k, this.costumes.push(own) + 1); picH.push(64); picN.push(1); picFps.push(0); } return { n: pics.get(k) }; });
     this.nearFaces = edges.filter(e => !e.to).length;
-    this.consts = { ...zoned, ...this.skies.consts(this.at, L), FOG: 0, OPEN: R.some(r => r.sky) ? 1 : 0, LEVELS: 1, FOGK: 1, NCLIP: 0, SPRITES: 0, NOBJ: scene.objects.length, NSEC: R.length, NCELL: cells.length, ROOT: root, NSOLID: L.solidO.length, NPORT: portals.length, NBUT: L.butO.length, VIEWS: views, PLATE: this.color('#4a4e58'), OFF: this.color('#e0483a'), ON: this.color('#58e078'), SHADES, DIM, ROWH, NEAR, STEP: 0.5, COLW: Math.max(2, Math.min(12, Math.round(this.set.render.column))), ADAPT: this.set.render.adapt ? 1 : 0, MOVING: L.mFr.some(n => n > 1) ? 1 : 0, MOVES: 1, NF: this.nearFaces, NV: edges.length };
+    this.consts = { ...zoned, ...this.skies.consts(this.at, L), ...clouds, FOG: 0, OPEN: R.some(r => r.sky) ? 1 : 0, LEVELS: 1, FOGK: 1, NCLIP: 0, SPRITES: 0, NOBJ: scene.objects.length, NSEC: R.length, NCELL: cells.length, ROOT: root, NSOLID: L.solidO.length, NPORT: portals.length, NBUT: L.butO.length, VIEWS: views, PLATE: this.color('#4a4e58'), OFF: this.color('#e0483a'), ON: this.color('#58e078'), SHADES, DIM, ROWH, NEAR, STEP: 0.5, COLW: Math.max(2, Math.min(12, Math.round(this.set.render.column))), ADAPT: this.set.render.adapt ? 1 : 0, MOVING: L.mFr.some(n => n > 1) ? 1 : 0, MOVES: 1, NF: this.nearFaces, NV: edges.length };
     return this;
   }
   finish() {
