@@ -1,5 +1,5 @@
 import { h, icon, menu, dialog, ask, toast, num } from './dom.js';
-import { S, on, emit, commit, undo, redo, openScene, select, selected, chosen, chosenRoots, selectAll, links, newId, uniqueName, eachAction, renamed, levels, levelAt, openLevel, addLevel, levelData, renameLevel, moveLevel, removeLevel, everywhere } from './state.js';
+import { S, on, emit, commit, undo, redo, openScene, select, selected, chosen, chosenRoots, selectAll, links, newId, uniqueName, history, eachAction, renamed, levels, levelAt, openLevel, addLevel, levelData, renameLevel, moveLevel, removeLevel, everywhere } from './state.js';
 import { field, check, pickColor, choose, sec, note, button, number, pick, remove as dropButton } from './fields.js';
 import { movement, sound, trigger, colors, machine, areaBox, actionList, hueFields } from './parts.js';
 import { skySection } from './sky.js';
@@ -18,6 +18,9 @@ import { CodeEditor } from './code.js';
 import { API } from '../lang/api.js';
 import { Player } from './player.js';
 import * as files from './files.js';
+import { prefs, setPrefs, onPrefs } from './prefs.js';
+import { openSettings, PAGES, STEPS } from './settings.js';
+import { palette } from './palette.js';
 import { thumbnails, meshThumb } from './thumbs.js';
 import { PRIMITIVES, parseObj } from '../engine/meshes.js';
 import { DEFAULT_SETTINGS, DEFAULT_LIGHT, realTime } from '../engine/bake.js';
@@ -57,7 +60,7 @@ function home() {
   app.replaceChildren(h('div.home', {},
     h('aside', {}, h('div.brand', {}, h('img', { src: '/icon.svg', alt: '' }), 'Atera'),
       h('button.btn', { onclick: openFile }, icon('folder'), 'Open project…'),
-      rec.length ? h('h4', {}, 'Recent') : null, rec.map(r => h('button.recent', { title: r.path, onclick: () => openPath(r.path) }, r.name)), lost),
+      rec.length ? h('h4', {}, 'Recent') : null, rec.map(r => h('button.recent', { title: r.path, onclick: () => openPath(r.path) }, r.name)), lost, h('span.grow'), h('button.btn', { onclick: () => openSettings() }, icon('tune'), 'Editor Settings')),
     h('main', {}, h('h1', {}, 'New project'),
       h('div.types', {}, Object.entries(TYPES).map(([k, t]) => h('button.type' + (k === homeType ? '.on' : ''), { 'aria-pressed': String(k === homeType), onclick: () => { homeType = k; home(); } }, h('img', { src: t.img, alt: t.alt }), h('div', {}, h('b', {}, t.label), h('span', {}, t.text))))),
       h('div.setup', {}, h('label', { htmlFor: 'pn' }, 'Project name', name), h('label', { htmlFor: 'pt' }, 'Start from', tpl), h('button.btn.primary', { onclick: create }, 'Create')))));
@@ -71,10 +74,10 @@ function open(scene, path) {
 async function openFile() { if (!await leave()) return; const [f] = await files.pick(['atera'], 'Atera project'); if (f) load(new TextDecoder().decode(f.bytes), f.path); }
 async function openPath(p) { try { load(await files.readProject(p), p); } catch (e) { toast('Cannot open ' + p + ': ' + (e.message || e), true); files.forget(p); home(); } }
 function load(text, path) { let s; try { s = JSON.parse(text); } catch { return toast('This project file is damaged', true); } open(s, path); if (path) files.remember(path, s.name); }
-async function saveProject(as) {
+async function saveProject(as, quiet) {
   try {
     const p = await files.save(JSON.stringify(S.scene), S.scene.name, 'atera', 'Atera project', as === true ? null : S.path); if (!p) return false;
-    if (files.desktop) { S.path = p; files.remember(p, S.scene.name); } S.dirty = false; forgetCopy(); emit('dirty'); toast('Project saved'); return true;
+    if (files.desktop) { S.path = p; files.remember(p, S.scene.name); } S.dirty = false; forgetCopy(); emit('dirty'); if (!quiet) toast('Project saved'); return true;
   } catch (e) { toast('Could not save: ' + (e.message || e), true); return false; }
 }
 async function leave() {
@@ -82,14 +85,14 @@ async function leave() {
   const r = await dialog('Save changes first?', h('p', {}, `"${S.scene.name}" has changes that are not saved.`), ['Cancel', "Don't save", 'Save']);
   if (r === "Don't save") await forgetCopy(); return r === 'Save' ? saveProject() : r === "Don't save";
 }
-// a few seconds after a change, and at most every 20 if the changes go on
+// a few seconds after a change, and at most every 20 (or what Editor Settings says) if the changes go on
 let copyTimer = 0, copyAt = 0;
 const forgetCopy = () => { clearTimeout(copyTimer); copyTimer = 0; return autosave.drop().catch(() => {}); };
-const keepCopy = () => { if (!S.dirty || !ed) return; clearTimeout(copyTimer); copyTimer = setTimeout(() => { copyTimer = 0; copyAt = Date.now(); if (S.dirty && ed) autosave.keep(S.scene, S.path).catch(e => console.warn('No automatic copy', e)); }, Math.max(0, Math.min(4000, copyAt + 20000 - Date.now()))); };
+const keepCopy = () => { if (!S.dirty || !ed) return; clearTimeout(copyTimer); copyTimer = setTimeout(() => { copyTimer = 0; copyAt = Date.now(); if (S.dirty && ed) autosave.keep(S.scene, S.path).catch(e => console.warn('No automatic copy', e)); }, Math.max(0, Math.min(4000, copyAt + prefs.copyEvery * 1000 - Date.now()))); };
 const goHome = async () => { if (await leave()) { S.dirty = false; home(); } };
 async function exportGame() {
   const r = await compile(); if (!r) { showLog(); return toast('Fix the errors in the Output Log first', true); }
-  try { const p = await files.save(r.data, S.scene.name, 'sb3', 'Scratch project'); if (p) { log('info', `Exported ${p}: ${r.stats.blocks} blocks, ${r.stats.faces} faces, ${kb(r.data.length)}`); toast('Exported. On scratch.mit.edu: Create, then File > Load from your computer.'); } } catch (e) { toast('Could not export: ' + (e.message || e), true); }
+  try { const p = await files.save(r.data, S.scene.name, 'sb3', 'Scratch project'); if (p) { log('info', `Exported ${p}: ${r.stats.blocks} blocks, ${r.stats.faces} faces, ${kb(r.data.length)}`); did('export'); toast('Exported. On scratch.mit.edu: Create, then File > Load from your computer.'); } } catch (e) { toast('Could not export: ' + (e.message || e), true); }
 }
 const kb = n => n > 1e6 ? (n / 1e6).toFixed(2) + ' MB' : Math.ceil(n / 1000) + ' KB';
 
@@ -111,7 +114,7 @@ let compileTimer; const later = () => { clearTimeout(compileTimer); compileTimer
 async function play() {
   if (player || starting) return stop();
   starting = true; toolbar(); const r = await compile(false, levelAt() + 1); if (!starting) return; if (!r) { stop(); showLog(); return toast('Fix the errors in the Output Log first', true); }
-  const canvas = h('canvas', { width: 480, height: 360 }); const meter = h('div.meter', {}, 'Loading…');
+  const canvas = h('canvas', { width: 480, height: 360 }); const meter = h('div.meter', { hidden: !prefs.meter }, 'Loading…'); did('play');
   const watches = h('div.watches'); ed.playbox.replaceChildren(h('div.screen', {}, canvas, watches), meter); ed.playbox.hidden = false; ed.view.paused = true; setTab('viewport'); toolbar();
   const p = new Player(canvas, watches);
   try { await p.load(r.data); } catch (e) { starting = false; p.stop(); stop(); console.error(e); return toast('The Scratch player could not start: ' + (e.message || e), true); }
@@ -135,7 +138,8 @@ function drawLog() {
   ed.bottom.replaceChildren(h('div.log', {}, problems.map(p => h('div', {}, h('button.error', { onclick: () => { if (S.scene.assets.scripts[p.unit] != null) { openScript(p.unit); ed.code.goto(p.line, p.column); } } }, `${p.unit && p.line ? `${p.unit}:${p.line}: ` : ''}${p.message}`))), logs.map(l => h('div', { class: l.kind }, l.text)), !problems.length && !logs.length ? h('div.dim', {}, 'No errors. Messages from log(...) appear here while playing.') : null));
   ed.bottom.firstChild.scrollTop = 1e9;
 }
-const showLog = () => { ed.bottomTab = 'log'; bottom(); };
+const openBottom = k => { ed.bottomTab = k; if (!prefs.bottom) setPrefs({ bottom: true }); bottom(); };
+const showLog = () => openBottom('log');
 
 // ---------------------------------------------------------------- rooms and things
 function addThing(picture, at) {
@@ -410,7 +414,7 @@ function details() {
     h('div.dhead', {}, icon(o.zone ? 'zone' : o.light ? (o.light.type === 'spot' ? 'spot' : 'bulb') : o.mesh === 'empty' ? 'empty' : 'cube'), h('input', { value: o.name, 'aria-label': 'Name', onchange: e => { const v = e.target.value.trim(); if (!v) return void (e.target.value = o.name); const was = o.name; o.name = v === was ? v : uniqueName(v); if (o.zone) for (const x of S.scene.objects) if (x.area === was) x.area = o.name; commit(); } })),
     sec('Transform', n3('Location', ['x', 'y', 'z'], 0.25), ...(flat ? [field('Height', high)] : [n3('Rotation', ['rx', 'ry', 'rz'], 5), n3('Scale', ['sx', 'sy', 'sz'], 0.25, 0)]), o.zone ? null : choose('Attached to', o.parent && S.scene.objects.some(q => q.id === o.parent) ? o.parent : '', [['', 'Nothing'], ...(() => { const no = new Set(all.flatMap(q => [q, ...below(S.scene.objects, q.id)])); return S.scene.objects.filter(q => !no.has(q) && !q.zone).map(q => [q.id, q.name]); })()], v => attachTo(all, v || null)), others.length ? h('div.note', {}, `${others.length + 1} objects are selected: what you change here changes in all of them.`) : null),
     prefabNote(o),
-    !o.clips?.length && !S.scene.objects.some(q => q.parent === o.id) && !animated(o)?.clips ? null : isGroup(o) && !o.clips?.length && !o.scripts?.length ? null : sec('Animations', h('div.note', {}, (animated(o)?.clips || []).map(c => c.name).join(', ') || 'None yet. The parts attached to this object can move from pose to pose.'), h('div.note', {}, h('button.btn', { onclick: () => { ed.bottomTab = 'anim'; bottom(); } }, icon('person', 14), 'Edit animations'))),
+    !o.clips?.length && !S.scene.objects.some(q => q.parent === o.id) && !animated(o)?.clips ? null : isGroup(o) && !o.clips?.length && !o.scripts?.length ? null : sec('Animations', h('div.note', {}, (animated(o)?.clips || []).map(c => c.name).join(', ') || 'None yet. The parts attached to this object can move from pose to pose.'), h('div.note', {}, h('button.btn', { onclick: () => openBottom('anim') }, icon('person', 14), 'Edit animations'))),
     o.zone ? sec('Zone', ...zoneFields(o.name, o.zone, S.scene.settings.camera?.far ?? DEFAULT_SETTINGS.camera.far, () => ed.view.editArea(o.id), () => ({ x: o.x, y: o.y, z: o.z, sx: o.sx + 20, sy: null, sz: o.sz + 20 })), h('div.note', {}, 'It has the objects whose centre is in the box. The player, and any object with a script that moves the camera, is never put away.')) : null,
     o.light ? lightSection(o) : null,
     flat ? sec('Sprite', choose('Picture', o.picture, spriteItems(), v => put('picture', v)), check('Glow (no shading)', !!o.glow, v => put('glow', v)), check('Round shadow', o.castShadow !== false, v => put('castShadow', v)), check('Visible', o.visible !== false, v => put('visible', v)), n3('Body', ['sx', 'sz'], 0.1, 0.05),
@@ -494,24 +498,40 @@ function outliner() {
     h('button', { title: 'Hide in editor', 'aria-label': 'Hide in editor', onclick: e => { e.stopPropagation(); o.hiddenInEditor = !o.hiddenInEditor; commit(); } }, icon(o.hiddenInEditor ? 'eyeoff' : 'eye', 14)), h('span.sw', { style: `background:${o.light ? o.light.color : o.mesh === 'empty' ? 'transparent' : o.color || '#6db3ff'}` }), h('span.nm', {}, o.name), h('span.ty', {}, o.prefab ? 'prefab' : o.tag || (o.scripts?.length ? o.scripts[0].asset : ''))), (d, e) => onRow(o, d, e))));
   ed.count.textContent = sector() ? `${rooms.length} rooms, ${S.scene.objects.length} things` : `${S.scene.objects.length} objects`; ed.outliner.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
 }
-let cat = 'all';
+let cat = 'all', assetFilter = ''; const folded = new Set();
 function bottom() {
   if (!ed) return; ed.contentTab.classList.toggle('on', ed.bottomTab === 'content'); ed.logTab.classList.toggle('on', ed.bottomTab === 'log'); ed.animTab.classList.toggle('on', ed.bottomTab === 'anim'); if (ed.bottomTab === 'anim') { const box = h('div.anim'); ed.bottom.replaceChildren(box); return animator(box, ed.view); } closeAnimator(); if (ed.bottomTab === 'log') return drawLog();
   const A = S.scene.assets, show = k => cat === 'all' || cat === k;
   const card = (k, n, label, ty, th, opts = {}) => h('button.asset', { 'data-k': k, title: opts.tip || label, ...lift(k, n, { label }), ondblclick: opts.open, onkeydown: e => { if (e.key === 'Enter') opts.open?.(); }, oncontextmenu: e => { e.preventDefault(); if (opts.kind) menu(e.clientX, e.clientY, [{ label: 'Rename…', run: () => renameAsset(opts.kind, n) }, { label: 'Delete', run: () => deleteAsset(opts.kind, n) }]); } }, h('span.th', {}, th), h('span.nm', {}, label), h('span.ty', {}, ty));
   const img = (k) => h('img', { src: k in PRIMITIVES ? thumbnails()[k] : meshThumb(S.scene, k), alt: '', draggable: false });
-  ed.bottom.replaceChildren(h('div.bar', {}, h('button.btn.primary', { onclick: importFiles }, 'Import…'), h('button.btn', { onclick: () => newScript() }, icon('plus', 14), 'Script'), h('button.btn', { onclick: addHue, title: 'A texture that is a color that changes' }, icon('plus', 14), 'Changing texture'), h('span.sep'), (sector() ? [['all', 'All'], ['picture', 'Things'], ['texture', 'Wall textures'], ['prefab', 'Prefabs'], ['script', 'Scripts'], ['picture2', 'Pictures'], ['video', 'Videos'], ['sound', 'Sounds']] : [['all', 'All'], ['shape', 'Shapes'], ['mesh', 'Meshes'], ['picture', 'Sprites'], ['texture', 'Textures'], ['prefab', 'Prefabs'], ['script', 'Scripts'], ['picture2', 'Pictures'], ['video', 'Videos'], ['sound', 'Sounds']]).map(([k, l]) => h('button.cat' + (cat === k ? '.on' : ''), { onclick: () => { cat = k; bottom(); } }, l)), h('span.grow'), h('span.dim', {}, sector() ? 'Drag things onto the map, textures onto a room, anything onto the field that uses it' : 'Drag onto the scene, onto an object, or onto the field that uses it')),
-    h('div.assets', {},
+  const picture = (n, p) => card('picture', n, p?.label || n, p ? sector() ? 'thing' : 'sprite' : 'imported', n === 'button' ? h('span.btnpic') : h('img.fit', { src: pictureUrl(S.scene, n), alt: '', draggable: false }), { open: () => (sector() ? addThing : addSprite)(n), kind: p ? null : 'images' });
+  const texture = ([n, l]) => card('texture', n, l.replace(' (animated)', ''), moving(n) ? 'animated' : A.textures[n]?.colors ? 'one color' : A.textures[n] ? 'imported' : 'any color', h('img.pix', { src: texUrl(n, (sector() ? selectedRoom()?.wallColor : selected()?.color) || '#a08470'), alt: '', draggable: false }), { open: () => { const q = sector() ? selectedRoom() : selected(); if (!q || q.mesh === 'empty') return toast(sector() ? 'Select a room first' : 'Select an object first', true); q[sector() ? 'wall' : 'texture'] = n; commit(); details(); }, kind: A.textures[n] ? 'textures' : null });
+  const box = h('div.assets'), find = h('input', { type: 'search', placeholder: 'Search', 'aria-label': 'Search content', value: assetFilter, oninput: () => { assetFilter = find.value; fill(); }, onkeydown: e => { if (e.key === 'Escape') { e.stopPropagation(); find.value = assetFilter = ''; fill(); } } });
+  ed.bottom.replaceChildren(h('div.bar', {}, h('button.btn.primary', { onclick: importFiles }, 'Import…'), h('button.btn', { onclick: () => newScript() }, icon('plus', 14), 'Script'), h('button.btn', { onclick: addHue, title: 'A texture that is a color that changes' }, icon('plus', 14), 'Changing texture'), h('span.sep'), (sector() ? [['all', 'All'], ['picture', 'Things'], ['texture', 'Wall textures'], ['prefab', 'Prefabs'], ['script', 'Scripts'], ['picture2', 'Pictures'], ['video', 'Videos'], ['sound', 'Sounds']] : [['all', 'All'], ['shape', 'Shapes'], ['mesh', 'Meshes'], ['picture', 'Sprites'], ['texture', 'Textures'], ['prefab', 'Prefabs'], ['script', 'Scripts'], ['picture2', 'Pictures'], ['video', 'Videos'], ['sound', 'Sounds']]).map(([k, l]) => h('button.cat' + (cat === k ? '.on' : ''), { onclick: () => { cat = k; bottom(); } }, l)), h('span.grow'), h('div.search', {}, icon('search', 14), find)), box);
+  const mine = [
       show('script') && Object.entries(A.scripts).map(([n, s]) => card('script', n, n, `${s.split('\n').length} lines`, icon('code', 34), { open: () => openScript(n), kind: 'scripts', tip: n + ': drag onto an object to attach' })),
       !sector() && show('mesh') && Object.entries(A.meshes).map(([n, m]) => card('mesh', n, n, `${m.faces.length} faces`, img(n), { open: () => add(n), kind: 'meshes' })),
       show('prefab') && Object.entries(A.prefabs).map(([n, p]) => card('prefab', n, n, `prefab, ${p.form.length} part${p.form.length > 1 ? 's' : ''}`, icon('prefab', 34), { open: () => addPrefab(n), kind: 'prefabs' })),
       show('sound') && Object.entries(A.sounds).map(([n, s]) => card('sound', n, n, `${(s.samples / s.rate).toFixed(1)} s`, icon('sound', 34), { open: () => new Audio(`data:audio/${s.format === 'mp3' ? 'mpeg' : 'wav'};base64,${s.data}`).play(), kind: 'sounds', tip: `play("${n}")` })),
       cat === 'picture2' && Object.entries(A.images).map(([n, a]) => card('picture2', n, n, `${a.w} x ${a.h}${a.frames ? ', moves' : ''}`, h('img.fit', { src: `data:image/${a.format};base64,${a.data}`, alt: '', draggable: false }), { kind: 'images', tip: n + ': drag onto a screen of the UI page, or onto the sky' })),
       show('video') && Object.entries(A.videos).map(([n, v]) => card('video', n, n, `${(v.frames.length / v.fps).toFixed(1)} s`, h('img.fit', { src: `data:image/${v.format === 'jpg' ? 'jpeg' : v.format};base64,${v.frames[v.frames.length >> 2]}`, alt: '', draggable: false }), { open: () => videoDialog(n), kind: 'videos', tip: n + ': double-click to see it, drag onto a screen or a field' })),
-      show('picture') && [...(sector() ? [['button', { label: 'Button' }]] : []), ...Object.entries(PICTURES), ...Object.keys(A.images).map(k => [k, null])].map(([n, p]) => card('picture', n, p?.label || n, p ? sector() ? 'thing' : 'sprite' : 'imported', n === 'button' ? h('span.btnpic') : h('img.fit', { src: pictureUrl(S.scene, n), alt: '', draggable: false }), { open: () => (sector() ? addThing : addSprite)(n), kind: p ? null : 'images' })),
-      show('texture') && textures().map(([n, l]) => card('texture', n, l.replace(' (animated)', ''), moving(n) ? 'animated' : A.textures[n]?.colors ? 'one color' : A.textures[n] ? 'imported' : 'any color', h('img.pix', { src: texUrl(n, (sector() ? selectedRoom()?.wallColor : selected()?.color) || '#a08470'), alt: '', draggable: false }), { open: () => { const q = sector() ? selectedRoom() : selected(); if (!q || q.mesh === 'empty') return toast(sector() ? 'Select a room first' : 'Select an object first', true); q[sector() ? 'wall' : 'texture'] = n; commit(); details(); }, kind: A.textures[n] ? 'textures' : null })),
+      show('picture') && Object.keys(A.images).map(n => picture(n)), show('texture') && textures().filter(([n]) => A.textures[n]).map(texture)].flat().filter(Boolean);
+  const engine = [
+      show('picture') && [...(sector() ? [['button', { label: 'Button' }]] : []), ...Object.entries(PICTURES)].map(([n, p]) => picture(n, p)), show('texture') && textures().filter(([n]) => !A.textures[n]).map(texture),
       !sector() && show('shape') && Object.entries(PRIMITIVES).map(([n, p]) => card('shape', n, p.label, `${p.make().faces.length} faces`, img(n), { open: () => add(n) })),
-      (cat === 'video' && !Object.keys(A.videos).length) ? h('div.note', {}, 'Import an MP4 or WebM video, an animated GIF, or many numbered pictures: Scratch plays it as the costumes of a sprite, 10 a second.') : (cat === 'picture2' && !Object.keys(A.images).length) ? h('div.note', {}, 'Import a PNG or JPG for the screens and the sky.') : (cat === 'mesh' && !Object.keys(A.meshes).length) ? h('div.note', {}, 'Import an .obj file, together with its .mtl for colors.') : cat === 'prefab' && !Object.keys(A.prefabs).length ? h('div.note', {}, 'Right-click an object and choose Make a prefab. Change one copy, and all the others change.') : cat === 'sound' && !Object.keys(A.sounds).length ? h('div.note', {}, 'Import .wav or .mp3 files, then drag them onto the object that makes them, or use play("name") in a script.') : null));
+    ].flat().filter(Boolean);
+  const empty = (cat === 'video' && !Object.keys(A.videos).length) ? h('div.note', {}, 'Import an MP4 or WebM video, an animated GIF, or many numbered pictures: Scratch plays it as the costumes of a sprite, 10 a second.') : (cat === 'picture2' && !Object.keys(A.images).length) ? h('div.note', {}, 'Import a PNG or JPG for the screens and the sky.') : (cat === 'mesh' && !Object.keys(A.meshes).length) ? h('div.note', {}, 'Import an .obj file, together with its .mtl for colors.') : cat === 'prefab' && !Object.keys(A.prefabs).length ? h('div.note', {}, 'Right-click an object and choose Make a prefab. Change one copy, and all the others change.') : cat === 'sound' && !Object.keys(A.sounds).length ? h('div.note', {}, 'Import .wav or .mp3 files, then drag them onto the object that makes them, or use play("name") in a script.') : cat === 'all' && !mine.length ? h('div.note', {}, 'Nothing yet. Import files, make a script, or drop files here.') : null;
+  const hint = sector() ? 'Drag things onto the map, textures onto a room, anything onto the field that uses it' : 'Drag onto the scene, onto an object, or onto the field that uses it';
+  function fill() {
+    const words = assetFilter.toLowerCase().split(' ').filter(Boolean), hit = c => words.every(w => c.textContent.toLowerCase().includes(w));
+    const group = (id, label, cards, note) => {
+      const l = cards.filter(hit), open = words.length > 0 || !folded.has(id); if (!l.length && !note) return null;
+      return [h('div.ghead', {}, h('button', { 'aria-expanded': open, onclick: () => { if (!folded.delete(id)) folded.add(id); fill(); } }, icon(open ? 'down' : 'right', 10), label, h('span.dim', {}, String(l.length)))), open ? l : null, open ? note : null];
+    };
+    const list = [group('mine', 'In this project', mine, words.length ? null : empty), group('engine', 'Included with Atera', engine)].flat(2).filter(Boolean);
+    box.replaceChildren(...(list.length ? list : [h('div.note', {}, `Nothing found for "${assetFilter}"${cat === 'all' ? '' : ' in this category'}.`)])); box.querySelector('.ghead')?.append(h('span.dim', {}, hint));
+  }
+  fill();
 }
 function tabs() {
   if (!ed) return;
@@ -519,18 +539,56 @@ function tabs() {
 }
 function setTab(n) {
   S.tab = n; const page = n[0] === '#', code = n !== 'viewport' && !page; if (n !== 'viewport' && player) stop(); ed.page.hidden = !page; if (page) { ed.codeBox.hidden = ed.viewBox.hidden = true; ed.page.replaceChildren(); (n === '#ui' ? uiPage : statesPage)(ed.page); return tabs(); }
-  ed.codeBox.hidden = !code; ed.viewBox.hidden = code; if (code) { ed.code.open(n, S.scene.assets.scripts[n]); ed.code.diagnose(problems.find(p => p.unit === n)); } tabs();
+  ed.codeBox.hidden = !code; ed.viewBox.hidden = code; if (code) { did('script'); ed.code.open(n, S.scene.assets.scripts[n]); ed.code.diagnose(problems.find(p => p.unit === n)); } tabs();
 }
 function toolbar() {
   if (!ed) return; const busy = player || starting;
   const tool = (k, i, l, key) => h('button.tb' + (S.tool === k ? '.on' : ''), { title: `${l} (${key})`, 'aria-label': l, onclick: () => setTool(k) }, icon(i));
-  ed.toolbar.replaceChildren(h('button.tb', { title: 'Save (Ctrl+S)', 'aria-label': 'Save', onclick: () => saveProject() }, icon('save')), h('span.sep'),
-    h('button.tb', { onclick: e => { const r = e.currentTarget.getBoundingClientRect(); menu(r.left, r.bottom + 4, addItems()); } }, icon('plus'), 'Add'), h('button.tb', { title: 'Levels of the game', onclick: e => { const r = e.currentTarget.getBoundingClientRect(); menu(r.left, r.bottom + 4, levelItems()); } }, icon('levels'), h('span.lvl', {}, levels()[levelAt()].name), icon('down', 12)), h('span.sep'),
+  ed.toolbar.replaceChildren(h('button.tb', { title: 'Save (Ctrl+S)', 'aria-label': 'Save', onclick: () => saveProject() }, icon('save')), ed.undo = h('button.tb', { title: 'Undo (Ctrl+Z)', 'aria-label': 'Undo', onclick: undo }, icon('undo')), ed.redo = h('button.tb', { title: 'Redo (Ctrl+Y)', 'aria-label': 'Redo', onclick: redo }, icon('redo')), h('span.sep'),
+    h('button.tb.add', { title: 'Add an object', onclick: e => { const r = e.currentTarget.getBoundingClientRect(); menu(r.left, r.bottom + 4, addItems()); } }, icon('plus'), 'Add'), h('button.tb', { title: 'Levels of the game', onclick: e => { const r = e.currentTarget.getBoundingClientRect(); menu(r.left, r.bottom + 4, levelItems()); } }, icon('levels'), h('span.lvl', {}, levels()[levelAt()].name), icon('down', 12)), h('span.sep'),
     sector() ? h('div.seg', {}, tool('translate', 'move', 'Select and move', 'W'), tool('room', 'rect', 'Draw a room', 'R'), tool('poly', 'poly', 'Draw a room corner by corner', 'C'), tool('portal', 'portal', 'Join two walls with a portal', 'P')) : h('div.seg', {}, tool('translate', 'move', 'Move', 'W'), tool('rotate', 'rotate', 'Rotate', 'E'), tool('scale', 'scale', 'Scale', 'R')),
-    h('button.tb' + (S.snap ? '.on' : ''), { title: 'Snap to grid', 'aria-label': 'Snap to grid', 'aria-pressed': S.snap, onclick: () => { S.snap = !S.snap; emit('tool'); toolbar(); } }, icon('magnet')), h('span.sep'),
+    h('button.tb' + (S.snap ? '.on' : ''), { title: 'Snap to grid', 'aria-label': 'Snap to grid', 'aria-pressed': S.snap, onclick: () => { S.snap = !S.snap; emit('tool'); toolbar(); } }, icon('magnet')), snapStep(), h('span.sep'),
     h('button.tb.play' + (busy ? '.on' : ''), { title: busy ? 'Stop (Esc)' : 'Play (Alt+P)', onclick: play }, icon(busy ? 'stop' : 'play'), busy ? 'Stop' : 'Play'), h('span.grow'),
-    h('button.tb', { title: 'Sky, light and camera of this level', onclick: () => { S.world = false; select(null); details(); } }, icon('gear'), 'Level Settings'), h('button.tb', { title: 'What counts for the whole game', onclick: () => { select(null); S.world = true; details(); } }, icon('world'), 'World Settings'), h('button.btn.primary', { onclick: exportGame }, icon('export'), 'Export to Scratch'));
+    h('button.tb', { title: 'Sky, light and camera of this level', onclick: () => { S.world = false; select(null); details(); } }, icon('gear'), h('span.wide', {}, 'Level Settings')), h('button.tb', { title: 'What counts for the whole game', onclick: () => { select(null); S.world = true; details(); } }, icon('world'), h('span.wide', {}, 'World Settings')), h('button.btn.primary', { title: 'Export to Scratch (Ctrl+E)', onclick: exportGame }, icon('export'), 'Export to Scratch')); undoState();
 }
+/** The step of the magnet, for the tool in use. */
+const snapOf = () => sector() ? ['snapMap', ''] : { rotate: ['snapTurn', '°'], scale: ['snapSize', ''] }[S.tool] || ['snapMove', ''];
+function snapStep() {
+  const [k, unit] = snapOf();
+  return h('button.tb.step', { title: 'How big the steps of the magnet are', onclick: e => { const r = e.currentTarget.getBoundingClientRect(); menu(r.left, r.bottom + 4, [{ title: 'Snap to steps of' }, ...STEPS[k].map(v => ({ label: v + unit, icon: v === prefs[k] ? 'check' : null, run: () => { S.snap = true; setPrefs({ [k]: v }); } })), '-', { label: 'Other…', run: () => openSettings('Viewport', sector()) }]); } }, prefs[k] + unit, icon('down', 10));
+}
+function undoState() { if (!ed?.undo) return; const [a, b] = history(); ed.undo.disabled = !a; ed.redo.disabled = !b; }
+/** What Ctrl+P finds. */
+function findAll() {
+  if (!ed) return; const go = f => () => { if (player) stop(); f(); }, l = [];
+  for (const [m, f] of Object.entries(MENUS)) for (const i of f()) if (i.run && !i.off) l.push({ ...i, icon: i.icon || (m === 'Add' ? 'plus' : 'right'), kind: m, run: go(i.run) });
+  l.push({ label: player ? 'Stop' : 'Play', kind: 'Game', key: 'Alt+P', icon: player ? 'stop' : 'play', run: play }, { label: 'Level Settings', kind: 'Settings', icon: 'gear', run: go(() => { S.world = false; select(null); details(); }) }, { label: 'World Settings', kind: 'Settings', icon: 'world', run: go(() => { select(null); S.world = true; details(); }) });
+  for (const p of PAGES) l.push({ label: 'Editor Settings: ' + p, kind: 'Settings', icon: 'tune', run: () => openSettings(p, sector()) });
+  for (const [t, n, i] of [['viewport', sector() ? 'Map' : 'Viewport', 'cube'], ['#ui', 'UI', 'ui'], ['#states', 'States', 'states']]) l.push({ label: 'Go to ' + n, kind: 'Page', icon: i, run: go(() => setTab(t)) });
+  for (const n of Object.keys(S.scene.assets.scripts)) l.push({ label: n, kind: 'Script', icon: 'code', run: go(() => openScript(n)) });
+  levels().forEach((v, i) => l.push({ label: v.name, kind: 'Level', icon: 'levels', run: go(() => openLevel(i)) }));
+  for (const o of [...(sector() ? S.scene.map.rooms.map(r => ({ id: r.id, name: r.name, room: true })) : []), ...S.scene.objects]) l.push({ label: o.name, kind: o.room ? 'Room' : 'Object', icon: 'cube', run: go(() => { setTab('viewport'); select(o.id); ed.view.focus(); }) });
+  palette(l);
+}
+// ---------------------------------------------------------------- first steps
+const DONE = 'atera.done', doneSteps = new Set((localStorage[DONE] || '').split(',').filter(Boolean));
+function did(k) { if (doneSteps.has(k)) return; doneSteps.add(k); localStorage[DONE] = [...doneSteps].join(); firstSteps(); }
+function firstSteps() {
+  if (!ed) return; const box = ed.steps; box.hidden = !prefs.steps; if (box.hidden) return;
+  const l = [['add', 'Add something to the scene', () => { const r = ed.toolbar.querySelector('.add').getBoundingClientRect(); menu(r.left, r.bottom + 4, addItems()); }], ['script', 'Open or write a script', () => { const n = Object.keys(S.scene.assets.scripts)[0]; n ? openScript(n) : newScript(); }], ['play', 'Press Play to try the game', play], ['export', 'Export it for scratch.mit.edu', exportGame]], all = l.every(([k]) => doneSteps.has(k));
+  box.replaceChildren(h('header', {}, h('b', {}, all ? 'You know the basics' : 'First steps'), h('button.mini', { title: 'Close. It comes back from the Help menu.', 'aria-label': 'Close first steps', onclick: () => setPrefs({ steps: false }) }, icon('x', 13))),
+    ...l.map(([k, t, f]) => h('button' + (doneSteps.has(k) ? '.done' : ''), { onclick: f }, icon(doneSteps.has(k) ? 'check' : 'right', 13), t)), h('div.dim', {}, 'Ctrl+P finds any command.'));
+}
+/** After a change in Editor Settings, and when a project opens. */
+function applyPrefs(p, change) {
+  document.documentElement.style.setProperty('--code', prefs.font + 'px');
+  if (files.desktop && (!change || 'zoom' in change)) import('@tauri-apps/api/webview').then(m => m.getCurrentWebview().setZoom(prefs.zoom / 100)).catch(e => console.warn('Size of the interface', e));
+  if (!ed) return; ed.root.classList.toggle('noside', !prefs.side); ed.root.classList.toggle('nobottom', !prefs.bottom); ed.lay(); ed.reference.hidden = !prefs.reference;
+  if (ed.view.grid) ed.view.grid.visible = prefs.grid; ed.code.settings(); player?.volume(); const m = ed.playbox.querySelector('.meter'); if (m) m.hidden = !prefs.meter; emit('tool'); toolbar(); firstSteps();
+}
+onPrefs(applyPrefs);
+let savedAt = Date.now();
+setInterval(() => { if (!prefs.saveEvery || !files.desktop || !ed || !S.dirty || !S.path || Date.now() - savedAt < prefs.saveEvery * 60000) return; savedAt = Date.now(); saveProject(false, true); }, 5000);
 function levelItems() {
   const all = levels(), at = levelAt(), free = n => { let i = all.length + 1; while (all.some(l => l.name === n)) n = 'Level ' + i++; return n; };
   const name = async (title, v) => { const n = (await ask(title, v))?.trim(); if (!n) return null; if (all.some((l, i) => l.name === n && !(title === 'Rename level' && i === at))) { toast('That name is already used', true); return null; } return n; };
@@ -547,54 +605,69 @@ function levelItems() {
 const setTool = k => { S.tool = k; if (sector()) ed.view.cancel(); emit('tool'); toolbar(); };
 function status() {
   if (!ed) return; const s = ed.stats;
-  ed.status.replaceChildren(...(s ? [...(sector() ? [`${S.scene.map.rooms.length} rooms`, `${s.faces} walls`] : [`${s.faces} faces`, `${s.lodFaces} LOD faces`]), `${s.blocks} blocks`, `.sb3 ${kb(ed.size)}`].map(x => h('span', {}, x)) : [h('span.badc', {}, `${problems.length} error${problems.length === 1 ? '' : 's'}`)]), h('span.grow'), !sector() && s?.promoted.length ? h('span', { title: 'These objects are marked Static but a script moves them, so they are compiled as Movable' }, `Moved by scripts: ${s.promoted.join(', ')}`) : '');
+  ed.status.replaceChildren(...(s ? [...(sector() ? [`${S.scene.map.rooms.length} rooms`, `${s.faces} walls`] : [`${s.faces} faces`, `${s.lodFaces} LOD faces`]), `${s.blocks} blocks`, `.sb3 ${kb(ed.size)}`].map(x => h('span', {}, x)) : [h('button.badc', { title: 'Show them', onclick: showLog }, `${problems.length} error${problems.length === 1 ? '' : 's'}`)]), h('span.grow'), !sector() && s?.promoted.length ? h('span', { title: 'These objects are marked Static but a script moves them, so they are compiled as Movable' }, `Moved by scripts: ${s.promoted.join(', ')}`) : '', h('span', {}, S.dirty ? 'Not saved' : S.path ? 'Saved' : ''));
 }
 function title() { if (!ed) return; ed.pname.textContent = S.scene.name + (S.dirty ? ' •' : ''); document.title = `${S.scene.name}${S.dirty ? ' •' : ''} - Atera`; }
 
 const MENUS = {
   File: () => [{ label: 'New project…', run: goHome }, { label: 'Open project…', key: 'Ctrl+O', run: openFile }, '-', { label: 'Save', key: 'Ctrl+S', run: () => saveProject() }, { label: 'Save as…', run: () => saveProject(true) }, { label: 'Rename project…', run: async () => { const n = await ask('Project name', S.scene.name); if (n) { S.scene.name = n; commit(); } } }, '-', { label: 'Import…', run: importFiles }, { label: 'Export to Scratch…', key: 'Ctrl+E', run: exportGame }],
-  Edit: () => [{ label: 'Undo', key: 'Ctrl+Z', run: undo }, { label: 'Redo', key: 'Ctrl+Y', run: redo }, '-', { label: 'Copy', key: 'Ctrl+C', off: !selected(), run: copy }, { label: 'Paste', key: 'Ctrl+V', off: !clip, run: paste }, { label: 'Duplicate', key: 'Ctrl+D', off: !selected(), run: duplicate }, { label: 'Delete', key: 'Del', off: !selected(), run: remove }, { label: 'Select all', key: 'Ctrl+A', run: () => selectAll(S.scene.objects.filter(o => !o.parent).map(o => o.id)) }, ...(sector() ? [] : ['-', { label: 'Group', key: 'Ctrl+G', off: chosen().length < 2, run: group }, { label: 'Ungroup', key: 'Ctrl+Shift+G', off: !canUngroup(), run: ungroup }])],
+  Edit: () => [{ label: 'Undo', key: 'Ctrl+Z', run: undo }, { label: 'Redo', key: 'Ctrl+Y', run: redo }, '-', { label: 'Copy', key: 'Ctrl+C', off: !selected(), run: copy }, { label: 'Paste', key: 'Ctrl+V', off: !clip, run: paste }, { label: 'Duplicate', key: 'Ctrl+D', off: !selected(), run: duplicate }, { label: 'Delete', key: 'Del', off: !selected(), run: remove }, { label: 'Select all', key: 'Ctrl+A', run: () => selectAll(S.scene.objects.filter(o => !o.parent).map(o => o.id)) }, ...(sector() ? [] : ['-', { label: 'Group', key: 'Ctrl+G', off: chosen().length < 2, run: group }, { label: 'Ungroup', key: 'Ctrl+Shift+G', off: !canUngroup(), run: ungroup }]), '-', { label: 'Editor Settings…', key: 'Ctrl+,', icon: 'tune', run: () => openSettings('General', sector()) }],
+  View: () => [['bottom', 'Panel below', 'Ctrl+B'], ['side', 'Panel on the right', 'Ctrl+Shift+B'], ['reference', 'Language beside the code'], ['grid', 'Grid']].map(([k, label, key]) => ({ label, key, icon: prefs[k] ? 'check' : null, run: () => setPrefs({ [k]: !prefs[k] }) })).concat('-', { label: 'Find a command or an object…', key: 'Ctrl+P', icon: 'search', run: findAll }, { label: 'Panels back to normal', run: () => { ed.lay(330, 220); setPrefs({ side: true, bottom: true, reference: true }); } }),
   Add: addItems,
-  Help: () => sector() ? [{ label: 'Map controls', run: () => dialog('Map controls', h('div', {}, ['Drag a room to move it, with the things in it. Drag its orange corners, or a wall of the selected room.', 'Double-click a wall of the selected room to add a corner; right-click a corner to remove it.', 'R: draw a room. C: draw it corner by corner. P: portal, click two walls. W: back to select. F: show the selection, or everything.', 'Right or middle mouse button pans, the wheel zooms.', 'A room drawn over another takes its place there: use it for platforms, pits and pillars.'].map(x => h('p', {}, x))), ['Close']) }] : [{ label: 'Viewport controls', run: () => dialog('Viewport controls', h('div', {}, ['Hold right mouse and use W A S D, Q and E to fly. Shift is faster.', 'Middle mouse pans, the wheel moves forward, Alt + left mouse orbits the selection.', 'W, E, R: move, rotate, scale. F: focus the selection.', 'Drag sideways on any number to change it.'].map(x => h('p', {}, x))), ['Close']) }]
+  Help: () => [{ label: 'Keyboard shortcuts', key: 'F1', run: () => openSettings('Shortcuts', sector()) }, { label: 'First steps', run: () => { setPrefs({ steps: true }); setTab('viewport'); } }, '-', ...(sector() ? [{ label: 'Map controls', run: () => dialog('Map controls', h('div', {}, ['Drag a room to move it, with the things in it. Drag its orange corners, or a wall of the selected room.', 'Double-click a wall of the selected room to add a corner; right-click a corner to remove it.', 'R: draw a room. C: draw it corner by corner. P: portal, click two walls. W: back to select. F: show the selection, or everything.', 'Right or middle mouse button pans, the wheel zooms.', 'A room drawn over another takes its place there: use it for platforms, pits and pillars.'].map(x => h('p', {}, x))), ['Close']) }] : [{ label: 'Viewport controls', run: () => dialog('Viewport controls', h('div', {}, ['Hold right mouse and use W A S D, Q and E to fly. Shift is faster.', 'Middle mouse pans, the wheel moves forward, Alt + left mouse orbits the selection.', 'W, E, R: move, rotate, scale. F: focus the selection.', 'Drag sideways on any number to change it.'].map(x => h('p', {}, x))), ['Close']) }])]
 };
+/** The list of what the language has, beside the code: a search, and a click writes it in the script. */
+function reference(e) {
+  const groups = API.filter(([g]) => sector() || !g.startsWith('Rooms')).map(([g, list]) => h('div', {}, h('h4', {}, g), list.map(a => h('button', { title: 'Write it in the script', onclick: () => { const v = e.code.view, x = (a[1] || a[0]).replace(/\$\{([^{}]*)\}/g, '$1').replace(/\t/g, '  '); v.dispatch(v.state.replaceSelection(x)); v.focus(); } }, h('code', {}, a[0]), a[2] ? h('small', {}, a[2]) : null))));
+  const none = h('div.note', { hidden: true }, 'Nothing found'), list = h('div.alist', {}, groups, none);
+  const find = h('input', { type: 'search', placeholder: 'Search the language', 'aria-label': 'Search the language', oninput: () => look(), onkeydown: k => { if (k.key === 'Escape') { k.stopPropagation(); find.value = ''; look(); } } });
+  const look = () => {
+    const words = find.value.toLowerCase().split(' ').filter(Boolean), has = s => words.every(w => s.toLowerCase().includes(w));
+    for (const g of groups) { const title = g.firstChild.textContent, all = words.length > 0 && has(title); let n = 0; for (const b of g.querySelectorAll('button')) { b.hidden = !(all || has(title + ' ' + b.textContent)); if (!b.hidden) n++; } g.hidden = !n; }
+    none.hidden = groups.some(g => !g.hidden); list.scrollTop = 0;
+  };
+  return h('div.api', {}, h('div.search', {}, icon('search', 14), find), list);
+}
 function build() {
   const e = ed = { bottomTab: 'content' };
   e.pname = h('span.pname'); e.toolbar = h('div.toolbar', { role: 'toolbar' }); e.tabs = h('div.tabs'); e.viewBox = h('div.view'); e.playbox = h('div.playbox', { hidden: true }); const cm = h('div.cm');
-  e.codeBox = h('div.code', { hidden: true }, cm, h('div.api', {}, API.filter(([g]) => sector() || !g.startsWith('Rooms')).map(([g, list]) => h('div', {}, h('h4', {}, g), list.map(a => h('button', { title: 'Copy', onclick: () => { const v = e.code.view, x = (a[1] || a[0]).replace(/\$\{([^{}]*)\}/g, '$1').replace(/\t/g, '  '); v.dispatch(v.state.replaceSelection(x)); v.focus(); } }, h('code', {}, a[0]), a[2] ? h('small', {}, a[2]) : null))))));
+  e.codeBox = h('div.code', { hidden: true }, cm, e.reference = reference(e));
   e.outliner = h('div.list', { role: 'listbox', 'aria-label': 'Outliner' }); e.count = h('span.dim'); e.details = h('div.details'); e.bottom = h('div.panel.grow', { style: 'min-height:0' }); e.status = h('div.status');
   e.contentTab = h('button.tab', { onclick: () => { e.bottomTab = 'content'; bottom(); } }, 'Content Browser'); e.logTab = h('button.tab', { onclick: showLog }, 'Output Log'); e.animTab = h('button.tab', { hidden: sector(), onclick: () => { e.bottomTab = 'anim'; bottom(); } }, 'Animation');
   e.page = h('div.page', { hidden: true }); const stage = h('div.stage', {}, e.viewBox, e.playbox, e.codeBox, e.page);
-  const root = h('div.ed', {}, h('div.menubar', { role: 'menubar' }, h('img', { src: '/icon.svg', alt: '' }), Object.entries(MENUS).map(([n, f]) => h('button', { onclick: x => { const r = x.currentTarget.getBoundingClientRect(); menu(r.left, r.bottom + 2, f()); } }, n)), e.pname), e.toolbar,
+  const root = h('div.ed', {}, h('div.menubar', { role: 'menubar' }, h('img', { src: '/icon.svg', alt: '' }), Object.entries(MENUS).map(([n, f]) => { const show = x => { const r = x.currentTarget.getBoundingClientRect(); menu(r.left, r.bottom + 2, f()).classList.add('frombar'); }; return h('button', { onclick: show, onpointerenter: x => { if (document.querySelector('.menu.frombar')) show(x); } }, n); }), e.pname, h('span.grow'), h('button.findbox', { onclick: findAll }, icon('search', 13), h('span', {}, 'Find a command or an object'), h('kbd', {}, 'Ctrl+P')), h('span.grow'), h('button', { title: 'Editor Settings (Ctrl+,)', 'aria-label': 'Editor Settings', onclick: () => openSettings('General', sector()) }, icon('tune', 16))), e.toolbar,
     h('div.center', {}, e.tabs, stage),
     h('div.side', {}, h('div.panel', {}, h('div.tabs', {}, h('span.tab.on', {}, 'Outliner')), h('div.search', {}, icon('search', 14), h('input', { placeholder: 'Search', 'aria-label': 'Search objects', oninput: x => { filter = x.target.value; outliner(); } }), e.count), e.outliner), h('div.panel', {}, h('div.tabs', {}, h('span.tab.on', {}, 'Details')), e.details)),
     h('div.panel.bottom', {}, h('div.tabs', {}, e.contentTab, e.logTab, e.animTab), e.bottom), e.status);
-  app.replaceChildren(root); splitters(root);
+  e.root = root; app.replaceChildren(root); splitters(root); let objects = 0; e.count0 = () => objects = S.scene.objects.length; e.grown = () => { if (S.scene.objects.length > objects) did('add'); objects = S.scene.objects.length; };
   if (sector()) { e.view = shared.map ||= new MapView(); e.view.actions = objectMenuItems; e.view.wall = -1; e.view.cancel(); e.viewBox.append(e.view.host, e.view.hint = h('div.overlay')); }
   else { e.view = shared.view ||= new Viewport(h('div', { style: 'position:absolute;inset:0' })); e.viewBox.append(e.view.host); e.view.onPose = posed; e.view.host.oncontextmenu = null; e.viewBox.append(h('div.overlay', {}, 'Right mouse + WASD to fly')); }
   e.code = new CodeEditor(cm, (n, src) => { S.scene.assets.scripts[n] = src; commit('code' + n, 'code'); });
   land(e.viewBox, onStage); land(e.details, onDetails); land(e.outliner, onOutliner); land(e.bottom, onContent); land(e.codeBox, onCode); give.import = async (list, as) => importList(await bytesOf(list), as);
-  toolbar();
+  e.viewBox.append(e.steps = h('div.steps')); applyPrefs();
 }
 const shared = {};
 function splitters(root) {
   const v = h('div.split.v'), z = h('div.split.h'); root.append(v, z); let R = +localStorage['atera.right'] || 330, B = +localStorage['atera.bottom'] || 220;
-  const lay = () => { R = Math.max(240, Math.min(innerWidth - 420, R)); B = Math.max(90, Math.min(innerHeight - 280, B)); root.style.setProperty('--right', R + 'px'); root.style.setProperty('--bottom', B + 'px'); v.style.cssText = `right:${R - 2}px;top:75px;bottom:26px`; z.style.cssText = `left:0;right:${R + 4}px;bottom:${B + 25}px`; localStorage['atera.right'] = R; localStorage['atera.bottom'] = B; };
+  const lay = () => { R = Math.max(240, Math.min(innerWidth - 420, R)); B = Math.max(90, Math.min(innerHeight - 280, B)); root.style.setProperty('--right', R + 'px'); root.style.setProperty('--bottom', B + 'px'); v.style.cssText = `right:${R - 2}px;top:75px;bottom:26px`; z.style.cssText = `left:0;right:${R + 4}px;bottom:${B + 25}px`; localStorage['atera.right'] = R; localStorage['atera.bottom'] = B; v.hidden = !prefs.side; z.hidden = !prefs.bottom; if (!prefs.side) z.style.right = '0'; if (!prefs.bottom) v.style.bottom = '26px'; };
+  ed.lay = (r, b) => { R = r ?? R; B = b ?? B; lay(); }; v.title = z.title = 'Drag to resize, double-click for the normal size'; v.ondblclick = () => ed.lay(330); z.ondblclick = () => ed.lay(undefined, 220);
   const drag = (el, f) => el.addEventListener('pointerdown', e => { el.setPointerCapture(e.pointerId); el.onpointermove = m => { f(m); lay(); }; el.onpointerup = () => { el.onpointermove = null; }; }); drag(v, m => { R = innerWidth - m.clientX; }); drag(z, m => { B = innerHeight - m.clientY - 26; }); lay();
 }
 
 // ---------------------------------------------------------------- wiring
-on('open', () => { problems = []; ed.code.reset(); setTab('viewport'); title(); toolbar(); });
+on('open', () => { ed.count0(); problems = []; ed.code.reset(); setTab('viewport'); title(); toolbar(); });
 on('details', () => details());
 const pages = () => { if (S.tab === '#ui') refreshUi(); else if (S.tab === '#states') refreshStates(); };
-on('scene', () => { if (!ed) return; pages(); if (ed.bottomTab === 'anim') redrawPose(); outliner(); if (!ed.details.contains(document.activeElement) || !document.activeElement.matches('input')) details(); later(); });
+on('level', () => ed?.count0()); on('scene', () => { if (!ed) return; ed.grown(); pages(); if (ed.bottomTab === 'anim') redrawPose(); outliner(); if (!ed.details.contains(document.activeElement) || !document.activeElement.matches('input')) details(); later(); });
 on('select', () => { if (ed) { if (S.sel) S.world = false; if (S.tab === '#states') refreshStates(); if (ed.bottomTab === 'anim') redrawPose(); outliner(); details(); if (sector() && ed.bottomTab === 'content') bottom(); } });
 on('transform', () => { const o = selected(); if (o) for (const [f, k] of live) f.refresh(o[k]); });
 on('assets', () => { if (!ed) return; if (S.tab[0] === '#') pages(); else if (S.tab !== 'viewport') { if (S.scene.assets.scripts[S.tab] == null) setTab('viewport'); else ed.code.open(S.tab, S.scene.assets.scripts[S.tab]); } tabs(); bottom(); details(); later(); });
-on('code', later); on('dirty', () => { title(); keepCopy(); });
+on('code', later); on('dirty', () => { title(); keepCopy(); undoState(); status(); });
 on('level', () => { if (!ed) return; stop(); toolbar(); if (sector()) { ed.view.cancel(); ed.view.wall = -1; } requestAnimationFrame(() => ed?.view.opened?.()); });
 addEventListener('keydown', e => {
   if (!ed || document.querySelector('dialog')) return; const typing = e.target.closest?.('input,textarea,select,.cm-editor'); const k = e.key.toLowerCase(), c = e.ctrlKey || e.metaKey;
   const go = f => { e.preventDefault(); f(); };
+  if (c && k === 'p') return go(findAll); if (c && k === ',') return go(() => openSettings('General', sector())); if (k === 'f1') return go(() => openSettings('Shortcuts', sector())); if (c && k === 'b') return go(() => { const p = e.shiftKey ? 'side' : 'bottom'; setPrefs({ [p]: !prefs[p] }); });
   if (c && k === 's') return go(() => saveProject(e.shiftKey)); if (c && k === 'e') return go(exportGame); if (c && k === 'o') return go(openFile); if (e.altKey && k === 'p') return go(play);
   if (player) { if (k === 'escape') go(stop); return; }
   if (typing) return; if (S.tab === '#ui' && uiKey(e)) return e.preventDefault();
@@ -606,4 +679,5 @@ addEventListener('keydown', e => {
 if (files.desktop) import('@tauri-apps/api/window').then(({ getCurrentWindow }) => { const w = getCurrentWindow(); w.onCloseRequested(async e => { if (S.dirty && ed) { e.preventDefault(); if (await leave()) w.destroy(); } }); });
 else addEventListener('beforeunload', e => { if (S.dirty && ed) e.preventDefault(); });
 window.atera = { S, commit, get ed() { return ed; }, get player() { return player; }, get problems() { return problems; } };
-home();
+home(); applyPrefs();
+if (files.desktop && prefs.reopen) autosave.kept().then(k => { const r = files.recents()[0]; if (!k && r && !ed) openPath(r.path); });

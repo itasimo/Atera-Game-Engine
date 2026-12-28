@@ -1,4 +1,5 @@
 // Runs an .sb3 inside the official Scratch VM and renderer: what you see here is what Scratch will do.
+import { prefs } from './prefs.js';
 let loading;
 const script = src => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('Cannot load ' + src)); document.head.append(s); });
 const libs = () => loading ||= (async () => { for (const f of ['scratch-storage', 'scratch-render', 'scratch-vm']) await script(`${window.SCRATCH_LIBS || import.meta.env.BASE_URL + 'vendor/'}${f}.js`);
@@ -22,11 +23,13 @@ export class Player {
       convertDataURIToBinary: uri => Uint8Array.from(atob(uri.split(',')[1]), x => x.charCodeAt(0)),
       convertResolution1Bitmap: (uri, done) => done(null, uri)
     });
-    try { const A = pick(await import('scratch-audio')); vm.attachAudioEngine(this.audio = new (A.AudioEngine || A)()); } catch (e) { console.warn('No sound:', e); }
+    try { const A = pick(await import('scratch-audio')); vm.attachAudioEngine(this.audio = new (A.AudioEngine || A)()); this.volume(); } catch (e) { console.warn('No sound:', e); }
     vm.setCompatibilityMode?.(true); // Scratch runs at 30 frames per second
     await vm.loadProject(sb3);
     return this;
   }
+  /** How loud it is here: the game does not know. */
+  volume() { const g = this.audio?.inputNode?.gain; if (g) g.value = prefs.volume / 100; }
   start() {
     const { vm, canvas } = this;
     const post = (e, isDown) => { const r = canvas.getBoundingClientRect(); vm.postIOData('mouse', { x: e.clientX - r.left, y: e.clientY - r.top, canvasWidth: r.width, canvasHeight: r.height, isDown }); };

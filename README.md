@@ -2,7 +2,7 @@
 
 A desktop 3D game editor that exports to **vanilla Scratch** (not TurboWarp). Build a scene, script it in AteraScript, press Play, export an `.sb3` and upload it to scratch.mit.edu.
 
-- **Editor**: viewport with gizmos, outliner, details, content browser, code editor with completion and live errors.
+- **Editor**: viewport with gizmos, outliner, details, content browser, code editor with completion and live errors. Ctrl+P finds any command, object, script or level; F1 lists the shortcuts; Editor Settings (Ctrl+,) has the size of the interface, camera speed, snapping steps, code size, automatic saving and volume. They stay on the computer, not in the project.
 - **Play** runs the exported project in Scratch's own VM and renderer, so what you see is what the exported game does. A meter shows the time per frame against Scratch's 33 ms limit.
 - **[AteraScript](docs/aterascript.md)**: a small text language for games, compiled to Scratch blocks. Objects can be made and removed during the game with `spawn()` and `destroy()`. Scripts read and change the variables of other objects (`other.hp -= 1`), send messages with values (`send "hit", 5, self`), stop in the middle (`wait 0.5`) while the game goes on, and have functions that take and give vectors, `match`, `++` and `--`. All of this was tried on scratch.mit.edu too: the same results as in the tests, and The Camp with a script that uses them runs at 30 FPS, median 12.2 to 13.9 ms.
 - **Renderer**: pen based; fog, sky, collisions, HUD text, walkable ramps and steps, automatic LODs, rooms and objects behind walls skipped, near things drawn over far ones in the right order. OBJ/MTL import.

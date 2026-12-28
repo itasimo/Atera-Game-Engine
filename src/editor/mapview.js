@@ -1,6 +1,7 @@
 // The map of a game made of rooms, seen from above: draw rooms, move corners and walls, place things, join walls with portals.
 import { h, menu, toast } from './dom.js';
 import { samples } from '../engine/components.js';
+import { prefs } from './prefs.js';
 import { S, on, emit, commit, select, selected, chosen, newId } from './state.js';
 import { roomAt, inside } from '../sector/map.js';
 import { NEW_ROOM } from '../sector/bake.js';
@@ -37,7 +38,7 @@ export class MapView {
   opened() { this.focus(); }
   focus() { const o = selected(), r = selectedRoom(), pts = o ? [[o.x - 3, o.z - 3], [o.x + 3, o.z + 3]] : r ? r.points : S.scene.map.rooms.flatMap(r => r.points); if (!pts.length) { this.cx = this.cz = 0; this.k = 26; return this.draw(); }
     const X = pts.map(p => p[0]), Z = pts.map(p => p[1]), w = this.host.clientWidth || 800, H = this.host.clientHeight || 500; this.cx = (Math.min(...X) + Math.max(...X)) / 2; this.cz = (Math.min(...Z) + Math.max(...Z)) / 2; this.k = Math.max(3, Math.min(60, Math.min((w - 90) / (Math.max(...X) - Math.min(...X) + 0.1), (H - 90) / (Math.max(...Z) - Math.min(...Z) + 0.1)))); this.draw(); }
-  snap(v) { const s = S.snap ? 0.5 : 0.05; return Math.round(v / s) * s; }
+  snap(v) { const s = S.snap ? prefs.snapMap : 0.05; return +(Math.round(v / s) * s).toFixed(4); }
   at(e) { const r = this.canvas.getBoundingClientRect(); return [(e.clientX - r.left - r.width / 2) / this.k + this.cx, -(e.clientY - r.top - r.height / 2) / this.k + this.cz]; }
   px([x, z]) { return [(x - this.cx) * this.k + this.w / 2, -(z - this.cz) * this.k + this.h / 2]; }
   thingAt(p) { return S.scene.objects.findLast(o => !o.hiddenInEditor && Math.hypot(o.x - p[0], o.z - p[1]) < Math.max(o.trigger ? 0 : o.sx / 2, 9 / this.k)); }
@@ -116,7 +117,7 @@ export class MapView {
     const path = pts => { g.beginPath(); pts.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](...this.px(p))); g.closePath(); }, line = (a, b) => { g.beginPath(); g.moveTo(...this.px(a)); g.lineTo(...this.px(b)); g.stroke(); };
     const sel = selectedRoom();
     for (const r of M.rooms) { path(r.points); const solid = +r.ceiling <= +r.floor; g.globalAlpha = 1; g.fillStyle = solid ? '#2c2e33' : r.floorColor || NEW_ROOM.floorColor; g.fill(); if (!solid) { g.fillStyle = `rgba(8,9,12,${0.25 + (1 - (r.light ?? 0.9)) * 0.55})`; g.fill(); } }
-    const step = k > 14 ? 1 : k > 5 ? 5 : 20; g.lineWidth = 1; for (let i = Math.floor((this.cx - w / 2 / k) / step); i * step < this.cx + w / 2 / k; i++) { g.strokeStyle = i ? 'rgba(255,255,255,.055)' : 'rgba(255,255,255,.2)'; const x = Math.round(this.px([i * step, 0])[0]) + 0.5; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); } for (let i = Math.floor((this.cz - H / 2 / k) / step); i * step < this.cz + H / 2 / k; i++) { g.strokeStyle = i ? 'rgba(255,255,255,.055)' : 'rgba(255,255,255,.2)'; const y = Math.round(this.px([0, i * step])[1]) + 0.5; g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
+    const step = !prefs.grid ? 1e9 : k > 14 ? 1 : k > 5 ? 5 : 20; g.lineWidth = 1; for (let i = Math.floor((this.cx - w / 2 / k) / step); i * step < this.cx + w / 2 / k; i++) { g.strokeStyle = i ? 'rgba(255,255,255,.055)' : 'rgba(255,255,255,.2)'; const x = Math.round(this.px([i * step, 0])[0]) + 0.5; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); } for (let i = Math.floor((this.cz - H / 2 / k) / step); i * step < this.cz + H / 2 / k; i++) { g.strokeStyle = i ? 'rgba(255,255,255,.055)' : 'rgba(255,255,255,.2)'; const y = Math.round(this.px([0, i * step])[1]) + 0.5; g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
     for (const r of M.rooms) { path(r.points); g.strokeStyle = r === sel ? '#f0a83c' : '#b9bec8'; g.lineWidth = r === sel ? 2.5 : 1.4; g.stroke(); }
     // portals: the two walls have the same color, and a curve joins them
     const hue = p => { const i = M.portals.indexOf(p), j = M.portals.findIndex(q => q.name === p.to); return `hsl(${(Math.min(i, j < 0 ? i : j) * 67 + 285) % 360} 85% 66%)`; };

@@ -10,6 +10,7 @@ import { aspectOf } from '../engine/sprites.js';
 import { pictureUrl } from './mapview.js';
 import { skyOf } from '../engine/sky.js';
 import { paintSky } from './sky.js';
+import { prefs } from './prefs.js';
 import { S, on, select, commit, emit, selected, chosenRoots, links } from './state.js';
 
 const D = Math.PI / 180;
@@ -156,7 +157,7 @@ export class Viewport {
   handle() { const p = this.point; return p && p.id === S.sel ? this.guides.children.find(g => g.userData.guide && (p.area ? g.userData.guide.area && g.userData.guide.id === p.id : g.userData.guide.i === p.i)) : null; }
   editArea(id) { this.point = { id, area: true }; this.pick(); }
   pick() { if (this.point && this.point.id !== S.sel) this.point = null; if (this.drawnFor !== S.sel) { this.drawnFor = S.sel; if (S.scene) this.guide(); } for (const [id, it] of this.items) { const l = it.getObjectByName('sel'); if (l) { const on = id === S.sel || S.more.includes(id); l.visible = on; } } const it = this.handle() || this.items.get(S.sel); if (it) this.gizmo.attach(it); else this.gizmo.detach(); }
-  tool() { const g = this.gizmo; g.enabled = S.tool !== 'select'; g.getHelper().visible = S.tool !== 'select'; if (S.tool !== 'select') g.setMode(S.tool); g.setSpace(S.tool === 'translate' ? 'world' : 'local'); g.setTranslationSnap(S.snap ? 0.25 : null); g.setRotationSnap(S.snap ? 15 * D : null); g.setScaleSnap(S.snap ? 0.25 : null); }
+  tool() { const g = this.gizmo; g.enabled = S.tool !== 'select'; g.getHelper().visible = S.tool !== 'select'; if (S.tool !== 'select') g.setMode(S.tool); g.setSpace(S.tool === 'translate' ? 'world' : 'local'); g.setTranslationSnap(S.snap ? prefs.snapMove : null); g.setRotationSnap(S.snap ? prefs.snapTurn * D : null); g.setScaleSnap(S.snap ? prefs.snapSize : null); }
   applyGizmo(done) {
     const guide = this.gizmo.object?.userData.guide; if (guide) { const g = this.gizmo.object, o = S.scene.objects.find(x => x.id === guide.id), r = v => +v.toFixed(3); if (!o) return; if (guide.area) { const b = o.zone.box, v = { x: g.position.x, y: g.position.y, z: -g.position.z }; for (const k of ['x', 'y', 'z']) if (b['s' + k] != null) { b[k] = r(v[k]); b['s' + k] = r(Math.max(0.5, Math.abs(g.scale[k]))); } } else { const v = g.position.clone().applyMatrix4(this.pathBase(o).invert()); o.motion.points[guide.i] = [r(v.x), r(v.y), r(-v.z)]; const l = this.guides.children.find(q => q.userData.line === o.id), s = samples(o.motion); if (l && s) { l.geometry.dispose(); const base = this.pathBase(o); l.geometry = new THREE.BufferGeometry().setFromPoints(s.x.map((x, i) => new THREE.Vector3(x, s.y[i], -s.z[i]).applyMatrix4(base))); } } if (done) { this.dragging = false; commit(); emit('details'); } return; }
     const it = this.gizmo.object, o = it && S.scene.objects.find(x => x.id === it.userData.id); if (!o) return; const r = v => +v.toFixed(4), e = new THREE.Euler().setFromQuaternion(it.quaternion, 'YXZ'), was = { ...o };
@@ -189,13 +190,13 @@ export class Viewport {
       if (!mode || mode === 'click') return; const dx = e.movementX, dy = e.movementY;
       if (mode === 'pan') { const r = new THREE.Vector3(1, 0, 0).applyQuaternion(this.cam.quaternion), u = new THREE.Vector3(0, 1, 0).applyQuaternion(this.cam.quaternion); this.pos.addScaledVector(r, -dx * 0.02).addScaledVector(u, dy * 0.02); return; }
       const it = this.items.get(S.sel); const c = mode === 'orbit' ? (it ? it.position.clone() : new THREE.Vector3()) : null; const dist = c && this.pos.distanceTo(c);
-      this.yaw += dx * 0.2; this.pitch = Math.max(-89, Math.min(89, this.pitch - dy * 0.2)); this.orient();
+      this.yaw += dx * 0.2 * prefs.look; this.pitch = Math.max(-89, Math.min(89, this.pitch - dy * 0.2 * prefs.look * (prefs.invert ? -1 : 1))); this.orient();
       if (c) { const f = new THREE.Vector3(); this.cam.getWorldDirection(f); this.pos.copy(c).addScaledVector(f, -dist); }
     });
     el.addEventListener('pointerup', e => {
       if (mode === 'click' && down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 4) this.click(e); mode = this.mode = null;
     });
-    el.addEventListener('wheel', e => { e.preventDefault(); const f = new THREE.Vector3(); this.cam.getWorldDirection(f); this.pos.addScaledVector(f, -Math.sign(e.deltaY) * 1.2); }, { passive: false });
+    el.addEventListener('wheel', e => { e.preventDefault(); const f = new THREE.Vector3(); this.cam.getWorldDirection(f); this.pos.addScaledVector(f, -Math.sign(e.deltaY) * 1.2 * prefs.wheel); }, { passive: false });
     el.addEventListener('keydown', e => { keys.add(e.code); }); addEventListener('keyup', e => keys.delete(e.code)); addEventListener('blur', () => keys.clear());
   }
   /** What is under the mouse: { id, point } with the point in Atera space. */
@@ -203,7 +204,7 @@ export class Viewport {
     const r = this.renderer.domElement.getBoundingClientRect(); const ray = new THREE.Raycaster(); ray.params.Line.threshold = 0.15;
     ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), this.cam);
     const x = ray.intersectObjects([...this.items.values()].filter(i => i.visible), true).find(x => x.object.name !== 'sel');
-    const q = v => S.snap ? Math.round(v * 4) / 4 : +v.toFixed(3);
+    const q = v => S.snap ? +(Math.round(v / prefs.snapMove) * prefs.snapMove).toFixed(4) : +v.toFixed(3);
     if (x) return { id: x.object.userData.id || x.object.parent.userData.id, point: [q(x.point.x), q(x.point.y), q(-x.point.z)] };
     const p = ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
     return p && p.distanceTo(this.pos) < 200 ? { id: null, point: [q(p.x), 0, q(-p.z)] } : null;
@@ -227,7 +228,7 @@ export class Viewport {
   loop() {
     let t0 = performance.now();
     const step = t => { requestAnimationFrame(step); const dt = Math.min(0.1, (t - t0) / 1000); t0 = t; if (this.paused || !this.host.offsetParent) return;
-      if (this.mode === 'fly') { const k = this.keys, v = new THREE.Vector3((k.has('KeyD') - k.has('KeyA')), (k.has('KeyE') - k.has('KeyQ')), (k.has('KeyS') - k.has('KeyW'))); v.applyQuaternion(this.cam.quaternion); this.pos.addScaledVector(v, dt * (k.has('ShiftLeft') ? 30 : 11)); }
+      if (this.mode === 'fly') { const k = this.keys, v = new THREE.Vector3((k.has('KeyD') - k.has('KeyA')), (k.has('KeyE') - k.has('KeyQ')), (k.has('KeyS') - k.has('KeyW'))); v.applyQuaternion(this.cam.quaternion); this.pos.addScaledVector(v, dt * prefs.flySpeed * (k.has('ShiftLeft') ? 2.7 : 1)); }
       this.orient(); for (const it of this.items.values()) if (it.geometry === this.quad) it.quaternion.copy(this.cam.quaternion); for (const m of [...this.items.values(), ...this.baked.values()]) { const s = m.material.uniforms?.strip?.value; if (s && s.y > 1) s.z = Math.floor(t / 1000 * s.w) % s.y; } this.cam.position.copy(this.pos); this.renderer.render(this.scene, this.cam); };
     requestAnimationFrame(step);
   }

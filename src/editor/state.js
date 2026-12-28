@@ -35,6 +35,8 @@ export function commit(key = null, what = 'scene') {
   now = s; future = []; lastKey = key; lastAt = t; S.dirty = true;
   emit(what); emit('dirty');
 }
+/** How many steps can be undone, and done again. */
+export const history = () => [past.length, future.length];
 export const undo = () => { if (past.length) { future.push(now); lastKey = null; restore(past.pop()); } };
 export const redo = () => { if (future.length) { past.push(now); lastKey = null; restore(future.pop()); } };
 export function openScene(scene, path = null) {

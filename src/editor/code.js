@@ -1,6 +1,6 @@
 // AteraScript editor: highlighting, completion that knows the scene, and live compile errors.
 import { basicSetup, EditorView } from 'codemirror';
-import { EditorState } from '@codemirror/state';
+import { EditorState, Compartment } from '@codemirror/state';
 import { keymap } from '@codemirror/view';
 import { indentWithTab } from '@codemirror/commands';
 import { StreamLanguage, HighlightStyle, syntaxHighlighting, indentUnit, indentService } from '@codemirror/language';
@@ -10,6 +10,7 @@ import { tags as T } from '@lezer/highlight';
 import { KEYWORDS as ALL, WORDS, EVENTS, scriptVars } from '../lang/aterascript.js';
 import { API } from '../lang/api.js';
 import { S } from './state.js';
+import { prefs } from './prefs.js';
 
 const KEYWORDS = [...ALL, ...WORDS], ROOMS = API.find(g => g[0].startsWith('Rooms'))[1], TOP = new Set(['room', 'portal', 'on press']);
 const FN = new Set(API.flatMap(g => g[1].map(a => a[0].split('.')[0])));
@@ -33,7 +34,7 @@ const lang = StreamLanguage.define({
 });
 const style = HighlightStyle.define([{ tag: T.keyword, color: '#ff8f6b' }, { tag: T.typeName, color: '#ffc66d' }, { tag: T.string, color: '#9ecb7a' }, { tag: T.number, color: '#7cc4f5' }, { tag: T.atom, color: '#d9a0f0' }, { tag: T.comment, color: '#6f767f', fontStyle: 'italic' }, { tag: T.propertyName, color: '#a8d1e8' }, { tag: T.special(T.variableName), color: '#ffd84d' }, { tag: T.standard(T.variableName), color: '#82aaff' }, { tag: T.variableName, color: '#e4e6e9' }, { tag: T.operator, color: '#a9afb6' }]);
 const theme = EditorView.theme({
-  '&': { height: '100%', background: '#141416', color: '#e4e6e9', fontSize: '13.5px' }, '.cm-scroller': { fontFamily: '"Cascadia Code", Consolas, ui-monospace, monospace', lineHeight: '1.6' }, '.cm-gutters': { background: '#141416', color: '#5b6068', border: 'none' }, '.cm-activeLine, .cm-activeLineGutter': { background: '#1d1e22' },
+  '&': { height: '100%', background: '#141416', color: '#e4e6e9', fontSize: 'var(--code, 13.5px)' }, '.cm-scroller': { fontFamily: '"Cascadia Code", Consolas, ui-monospace, monospace', lineHeight: '1.6' }, '.cm-gutters': { background: '#141416', color: '#5b6068', border: 'none' }, '.cm-activeLine, .cm-activeLineGutter': { background: '#1d1e22' },
   '.cm-cursor': { borderLeftColor: '#ff8a3d' }, '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': { background: '#37424f !important' }, '.cm-tooltip': { background: '#26272b', border: '1px solid #3c3e44', color: '#e4e6e9' }, '.cm-tooltip-autocomplete ul li[aria-selected]': { background: '#0b63c4', color: '#fff' }, '.cm-lintRange-error': { backgroundImage: 'none', borderBottom: '2px solid #ff5d5d' }, '.cm-diagnostic-error': { borderLeft: '3px solid #ff5d5d' }
 }, { dark: true });
 
@@ -51,16 +52,19 @@ function complete(cx) {
   return { from: w ? w.from : cx.pos, options: [...own, ...API.filter((g, i) => i !== 1 && g[1] !== ROOMS).flatMap(g => g[1]).concat(ROOMS.filter(a => TOP.has(a[0]))).map(a => mk(a[0], a[1], a[2])), ...KEYWORDS.map(label => ({ label, type: 'keyword' }))] };
 }
 
+const wrap = new Compartment(), wrapping = () => prefs.wrap ? EditorView.lineWrapping : [];
 export class CodeEditor {
   constructor(host, onChange) { this.host = host; this.onChange = onChange; this.states = new Map(); this.view = null; this.name = null; }
   make(doc) {
-    return EditorState.create({ doc, extensions: [basicSetup, keymap.of([indentWithTab]), indentUnit.of('  '), lang, indentService.of((cx, pos) => { const l = cx.state.doc.lineAt(pos); let p = l.number > 1 ? cx.state.doc.line(l.number - 1) : null; if (!p) return 0; const ind = /^ */.exec(p.text)[0].length; return Math.max(0, ind + (/\{\s*(\/\/.*)?$/.test(p.text) ? 2 : 0) - (/^\s*\}/.test(l.text) ? 2 : 0)); }), syntaxHighlighting(style), theme, autocompletion({ override: [complete] }), EditorView.updateListener.of(u => { if (u.docChanged && !this.quiet) this.onChange(this.name, u.state.doc.toString()); })] });
+    return EditorState.create({ doc, extensions: [basicSetup, wrap.of(wrapping()), keymap.of([indentWithTab]), indentUnit.of('  '), lang, indentService.of((cx, pos) => { const l = cx.state.doc.lineAt(pos); let p = l.number > 1 ? cx.state.doc.line(l.number - 1) : null; if (!p) return 0; const ind = /^ */.exec(p.text)[0].length; return Math.max(0, ind + (/\{\s*(\/\/.*)?$/.test(p.text) ? 2 : 0) - (/^\s*\}/.test(l.text) ? 2 : 0)); }), syntaxHighlighting(style), theme, autocompletion({ override: [complete] }), EditorView.updateListener.of(u => { if (u.docChanged && !this.quiet) this.onChange(this.name, u.state.doc.toString()); })] });
   }
   open(name, src) {
     if (this.view && this.name) this.states.set(this.name, this.view.state);
     let st = this.states.get(name); if (!st || st.doc.toString() !== src) st = this.make(src);
-    this.name = name; if (!this.view) this.view = new EditorView({ state: st, parent: this.host }); else this.view.setState(st);
+    this.name = name; if (!this.view) this.view = new EditorView({ state: st, parent: this.host }); else { this.view.setState(st); this.settings(); }
   }
+  /** After a change in Editor Settings. */
+  settings() { this.view?.dispatch({ effects: wrap.reconfigure(wrapping()) }); this.view?.requestMeasure(); }
   reset() { this.states.clear(); this.name = null; }
   diagnose(e) {
     if (!this.view) return; const len = this.view.state.doc.length;
