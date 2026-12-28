@@ -17,6 +17,8 @@ import { levelsOf, levelNames, linkConsts, linkLists, listsIn, byLevel } from '.
 export { CompileError };
 const pen = (op, i) => B.stack('pen_' + op, i);
 const HUGE = B.reporter('operator_divide', { NUM1: 1, NUM2: 0 }, {}); // infinite size: no stage fencing
+import { BOARD, SAVE_LISTS, saveApi, saveRuntime } from './save.js';
+import { touchControls } from './touch.js';
 const LATE = ['ramp', 'sky', 'lStep', 'lGain', 'lMax']; // filled once every color used by scripts is known
 const at = (l, i) => B.item(l, i);
 const KEYS = { left: 'left arrow', right: 'right arrow', up: 'up arrow', down: 'down arrow', arrowleft: 'left arrow', arrowright: 'right arrow', arrowup: 'up arrow', arrowdown: 'down arrow' };
@@ -24,6 +26,8 @@ const KEYS = { left: 'left arrow', right: 'right arrow', up: 'up arrow', down: '
 /** Objects matching a tag: same tag, same name, or numbered copies ("Coin 1", "Coin_2"). */
 export const idsOf = (scene, tag) => scene.objects.map((o, i) => [o, i + 1]).filter(([o]) => o.tag === tag || o.name === tag || (o.name.startsWith(tag) && /^[ _-]?\d+$/.test(o.name.slice(tag.length)))).map(([, i]) => i);
 
+/** Is the key held, or its button on the screen? */
+const held = (touch, k) => { const key = B.reporter('sensing_keypressed', { KEY_OPTION: k }, {}), v = touch?.keys.get(k); return v ? B.or(key, B.eq(B.V(v), 1)) : key; };
 function makeApi(scene, baker, S) {
   const rooms = scene.type === 'sector' ? scene.map?.rooms || [] : null;
   const str = (cx, n, what) => { if (n?.type !== 'Literal' || typeof n.value !== 'string') cx.fail(`${what} must be written directly in quotes`, n); return n.value; };
@@ -132,7 +136,7 @@ function makeApi(scene, baker, S) {
         dt: V('dt', 'num', { readonly: true }), time: V('time', 'num', { readonly: true }), fps: V('fps', 'num', { readonly: true }), level: V('level', 'num', { readonly: true }), levels: { const: S.titles.length },
         'camera.x': V('camX'), 'camera.y': V('camY'), 'camera.z': V('camZ'), 'camera.yaw': V('camYaw'), 'camera.pitch': V('camPitch'), 'camera.fov': V('camFov'), 'camera.far': V('camFar'),
         'camera.rx': V('camPitch'), 'camera.ry': V('camYaw'),
-        'mouse.x': mouse('sensing_mousex'), 'mouse.y': mouse('sensing_mousey'), 'mouse.down': mouse('sensing_mousedown', 'bool'),
+        'mouse.x': mouse('sensing_mousex'), 'mouse.y': mouse('sensing_mousey'), 'mouse.down': { type: 'bool', get: () => { const d = B.reporter('sensing_mousedown', {}, {}); return S.touch ? B.and(d, B.eq(B.V('touch hit'), 0)) : d; } }, username: mouse('sensing_username', 'str'),
         PI: { const: Math.PI }, 'stats.faces': V('drawn', 'num', { readonly: true })
       },
       calls: {
@@ -156,7 +160,8 @@ function makeApi(scene, baker, S) {
           const { first, ids } = S.pools.get(name), i = ids[0];
           return copies.fn(cx, [ir(first), ir(ids.length), ...(a.length > 1 ? a.slice(1, 4) : ['iX', 'iY', 'iZ'].map(l => ir(at(l, i)))), a[4] || ir(at('iRY', i))], n, want);
         } },
-        key: { type: 'bool', fn: (cx, a) => B.reporter('sensing_keypressed', { KEY_OPTION: keyOf(cx, a) }, {}) },
+        key: { type: 'bool', fn: (cx, a) => { const k = keyOf(cx, a); return held(S.touch, k); } },
+        ...saveApi(rt, ir),
         pressed: {
           type: 'bool', fn: (cx, a) => {
             const k = keyOf(cx, a); if (typeof k !== 'string') cx.fail('The key must be written directly in quotes', a[0]);
@@ -297,10 +302,11 @@ function expandEvents(unit, scene, self, S) {
  * Bake and compile levels together: one engine, and the scripts and data of each.
  * @param list [{ scene, promoted: objects that scripts turned out to move, pools, mortal }]
  */
-function compileOnce(list, hide, { titles, first = 1 }) {
+function compileOnce(list, hide, { titles, first = 1, controls }) {
+  const touch = controls?.on ? touchControls(controls, k => KEYS[k.toLowerCase()] || k.toLowerCase()) : null;
   const hud = new Hud(), keys = new Set(), sector = list[0].scene.type === 'sector'; let shared, before = 0; const cx = new Compiler();
   const levels = list.map(({ scene, promoted, pools, mortal, trees }) => {
-    const S = { mortal, pools: new Map(), pool: [], promoted, request: new Set(), listed: new Set(), movingRooms: new Set(), keys, messages: new Map(), anyMoved: false, hud, titles };
+    const S = { mortal, pools: new Map(), pool: [], promoted, request: new Set(), listed: new Set(), movingRooms: new Set(), keys, messages: new Map(), anyMoved: false, hud, titles, touch };
     for (const [name, ids] of pools) { S.pools.set(name, { first: S.pool.length, ids }); S.pool.push(...ids); }
     const baker = sector ? new SectorBaker(scene, { shared, inPool: new Set(S.pool) }).bake() : new Baker(scene, { hide, before, inPool: new Set([...S.pool, ...[...trees.values()].flat()]) }).bake(promoted); baker.consts.LIVES = mortal.size ? 1 : 0;
     if (sector) shared = baker.shared; else before += baker.costumes.length;
@@ -319,11 +325,13 @@ function compileOnce(list, hide, { titles, first = 1 }) {
   for (const k of LATE) if (!cx.lists.has(k)) cx.globalList(k, []);
   const hudLists = hud.lists(); for (const [k, v] of Object.entries(hud.consts())) cx.globalConst(k, v);
   for (const k in hudLists) cx.globalList(k, hudLists[k], k === 'hudT' ? 'str' : 'num');
+  for (const k in SAVE_LISTS) cx.globalList(k, SAVE_LISTS[k], k === 'topS' ? 'num' : 'str');
+  cx.globals.set('board', { kind: 'var', name: 'board', base: BOARD, t: 'str', assigned: true, external: true }); if (touch) for (const n of touch.names) cx.variable(n);
   const font = buildFont();
   cx.globalList('glyphs', font.glyphs, 'str'); cx.globalList('glyphAt', font.at); cx.globalList('strokeX', font.x); cx.globalList('strokeY', font.y);
   const camera = {}; for (const k of ['camX', 'camY', 'camZ', 'camYaw', 'camPitch', 'camFov', 'camFar']) { camera[k] = 'first ' + k in fixed ? fixed['first ' + k] : B.V('first ' + k); cx.globalVar(k, levels[first - 1].baker.consts['first ' + k]); }
   for (const k of ['dt', 'time', 'fps', 'restart']) cx.globalVar(k, 0); cx.globalVar('detail', 1); cx.globalVar('grain', 1); cx.globalVar('load', 0); cx.globalVar('took', 0); cx.globalVar('before', 0); cx.globalVar('found', 0); cx.globalVar('hurry', 1); cx.globalVar('yawWas', 0);
-  const engine = cx.addUnit({ name: 'engine', prefix: '', src: sector ? sectorRuntime : runtime, runtime: true, api: { values: {}, calls: levels[0].api.runtime.calls, props: {}, methods: {} } });
+  const engine = cx.addUnit({ name: 'engine', prefix: '', src: (sector ? sectorRuntime : runtime) + saveRuntime, runtime: true, api: { values: {}, calls: levels[0].api.runtime.calls, props: {}, methods: {} } });
 
   // scripts: one specialised copy per object, so `self` is a compile-time constant
   for (const [at, l] of levels.entries()) {
@@ -379,7 +387,7 @@ function compileOnce(list, hide, { titles, first = 1 }) {
   const days = B.reporter('sensing_dayssince2000', {}, {});
   const S_ = levels[0], loader = { code: 'load level', params: [], ids: [] };
   const shared_ = [...cx.globals.values()].filter(b => b.name.startsWith('game.') && b.v).map(b => B.set(b.v, b.t === 'str' ? '' : 0));
-  const keyNow = [...keys].flatMap(k => [B.set('key was ' + k, B.V('key ' + k)), B.set('key ' + k, B.add(B.reporter('sensing_keypressed', { KEY_OPTION: k }, {}), 0))]);
+  const keyNow = [...keys].flatMap(k => [B.set('key was ' + k, B.V('key ' + k)), B.set('key ' + k, B.add(held(touch, k), 0))]);
   cx.variable('clock');
   // load: ms of the faster of the last two frames, so that one hiccup of the browser changes nothing. Late: at once to about what is needed,
   // in proportion. Early: back a little at a time, faster if there is a lot of room. Textures are the first thing to become simpler, down to none at all (8), and the last to come back
@@ -393,7 +401,7 @@ function compileOnce(list, hide, { titles, first = 1 }) {
     B.ifElse(B.gt(B.V('dt'), 0.1), [B.set('dt', 0.1)]),
     B.change('time', B.V('dt')),
     B.set('fps', B.add(B.mul(B.V('fps'), 0.9), B.div(0.1, B.add(B.V('dt'), 0.0001)))),
-    ...keyNow, ...each(l => [...l.ticks, ...l.bornNow]), ...render, ...each(l => l.guis), ...hudEnd,
+    ...(touch?.frame || []), ...keyNow, ...each(l => [...l.ticks, ...l.bornNow]), ...render, ...each(l => l.guis), ...hudEnd,
     // how long this frame took, in ms: Scratch allows 33
     ...(adapt ? [B.set('took', B.mul(B.sub(days, B.V('clock')), 86400000)), B.set('load', B.V('took')), B.ifElse(B.lt(B.V('before'), B.V('took')), [B.set('load', B.V('before'))]),
       
@@ -406,7 +414,7 @@ function compileOnce(list, hide, { titles, first = 1 }) {
     B.stack('looks_switchcostumeto', { COSTUME: 'blank' }),
     B.stack('looks_setsizeto', { SIZE: B.reporter('operator_divide', { NUM1: 1, NUM2: 0 }, {}) }), // infinite size: no stage fencing
     B.stack('pen_penUp'),
-    B.set('fps', 30), ...(shown ? [B.set('hudMade', 0)] : []), ...(many ? [B.set('loaded', 0)] : []),
+    B.set('fps', 30), ...(touch?.before || []), ...(shown ? [B.set('hudMade', 0)] : []), ...(many ? [B.set('loaded', 0)] : []),
     B.forever([
       B.set('time', 0), B.set('restart', 0), ...(cx.lists.has('console') ? [B.clearList('console')] : []), ...shared_, B.set('level', first),
       B.until(B.eq(B.V('restart'), 1), [
@@ -426,17 +434,17 @@ function compileOnce(list, hide, { titles, first = 1 }) {
     cx.procs.push({ proc: loader, body: [...Object.entries(vary).map(([k, v]) => B.set(k, B.item('load consts ' + k, level))), ...load] });
     for (const k in vary) cx.lists.set('load consts ' + k, vary[k]);
   } else for (const k in S_.baker.lists) cx.lists.set(k, S_.baker.lists[k]);
-  return { cx, levels, main, hud };
+  return { cx, levels, main, hud, touch };
 }
 
 /** Objects that scripts turn out to move, hide or recolor are promoted to movable, then the level is compiled again. */
-function settle(scene, titles) {
+function settle(scene, titles, controls) {
   if (!scene.objects.length) scene = { ...scene, objects: [{ name: 'Empty', mesh: 'empty' }] };
   if (scene.type === 'sector') scene = { ...scene, objects: scene.objects.map(o => ({ ...o, mobility: 'movable' })) };
   else scene = moveTogether(scene);
   const real = scene.objects.length, all = withCopies(scene), promoted = new Set(); let r; scene = all.scene;
   for (let i = 0; i < 4; i++) {
-    r = compileOnce([{ ...all, promoted }], false, { titles }); const { S } = r.levels[0];
+    r = compileOnce([{ ...all, promoted }], false, { titles, controls }); const { S } = r.levels[0];
     const more = [...S.request, ...(S.anyMoved ? S.listed : [])].filter(o => !promoted.has(o) && !realTime(scene.objects[o - 1]));
     for (const o of more) for (const q of below(scene.objects, scene.objects[o - 1].id)) { const k = scene.objects.indexOf(q) + 1; if (!promoted.has(k) && !more.includes(k) && q.mobility !== 'movable') more.push(k); }
     if (!more.length) break;
@@ -451,14 +459,17 @@ function settle(scene, titles) {
  */
 export function buildGame(project, { quick = false, first = 1 } = {}) {
   const titles = levelNames(project), scenes = levelsOf(project), sector = project.type === 'sector';
-  const list = scenes.map((s, i) => { try { return settle(s, titles); } catch (e) { if (scenes.length > 1) e.level = i; throw e; } });
-  const r = list.length === 1 && list[0].r && (quick || sector) ? list[0].r : compileOnce(list, !quick && !sector, { titles, first }), { cx, levels, main, hud } = r;
+  const controls = project.touch, list = scenes.map((s, i) => { try { return settle(s, titles, controls); } catch (e) { if (scenes.length > 1) e.level = i; throw e; } });
+  const r = list.length === 1 && list[0].r && (quick || sector) ? list[0].r : compileOnce(list, !quick && !sector, { titles, first, controls }), { cx, levels, main, hud, touch } = r;
   const bakers = levels.map(l => l.baker), sum = f => bakers.reduce((n, b) => n + f(b), 0);
   const backdrop = bakers.map(({ set: { sky } }, i) => svgAsset(i ? 'sky ' + (i + 1) : 'sky', `<svg version="1.1" width="480" height="360" viewBox="0 0 480 360" xmlns="http://www.w3.org/2000/svg"><rect width="480" height="360" fill="${sky.horizon}"/></svg>`, 240, 180));
   const blank = svgAsset('blank', '<svg version="1.1" width="0" height="0" viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"></svg>');
   const sounds = Object.entries(project.assets?.sounds || {}).map(([name, s]) => ({ name, data: Uint8Array.from(atob(s.data), c => c.charCodeAt(0)), format: s.format, rate: s.rate, samples: s.samples }));
   const costumes = sector ? bakers[0].costumes : bakers.flatMap((b, i) => i ? b.costumes.map(c => ({ ...c, name: `${titles[i]}/${c.name}` })) : b.costumes); // Scratch refuses two that are identical
-  const p = buildProject({ vars: cx.vars, lists: cx.lists, procs: cx.procs, scripts: [{ op: 'event_whenflagclicked', body: main }], ...hud.program() }, { costumes: [blank, ...costumes], sounds, backdrop },
+  const more = hud.program(), clouds = [...cx.vars.keys()].filter(v => v.startsWith('cloud.')); more.shared = new Map([...(more.shared || []), ...clouds.map(v => [v, '☁ ' + v.slice(6)]), ...(touch?.shared || [])]);
+  if (clouds.length > 10) throw new Error(`Scratch allows 10 cloud variables in a project, and this game has ${clouds.length}`);
+  if (touch) { more.sprites = [...(more.sprites || []), touch.sprite]; more.messages = [...(more.messages || []), ...touch.messages]; }
+  const p = buildProject({ vars: cx.vars, lists: cx.lists, procs: cx.procs, scripts: [{ op: 'event_whenflagclicked', body: main }], ...more }, { costumes: [blank, ...costumes], sounds, backdrop },
     { spriteName: 'Game', comment: `${project.name || 'Game'}\n\nMade with Atera Game Engine.\nThe blocks are generated: edit the game in Atera and export it again.\n\nThe engine is in the sprite "Game". It has thousands of blocks: when you select it, Scratch stops answering for up to a minute.` });
   const at = Math.min(project.level ?? 0, bakers.length - 1), baker = bakers[at];
   p.stats = { blocks: p.blockCount, faces: sum(b => b.nearFaces), lodFaces: sum(b => b.consts.NF - b.nearFaces), vertices: sum(b => b.consts.NV), objects: list.reduce((n, l) => n + l.real, 0), copies: list.reduce((n, l) => n + l.scene.objects.length - l.real, 0), materials: sum(b => b.mats.size), promoted: list.flatMap(l => [...l.promoted].map(i => l.scene.objects[i - 1].name)), hidden: baker.pvs ? 1 - baker.pvs.drawn : 0, levels: levels.length };

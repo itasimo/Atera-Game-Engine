@@ -39,7 +39,15 @@ export class Player {
     const step = vm.runtime._step.bind(vm.runtime); this.ms = 0; this.frames = 0;
     vm.runtime._step = () => { const t = performance.now(); step(); const d = performance.now() - t; this.ms = this.ms ? this.ms * 0.9 + d * 0.1 : d; this.frames++; };
     if (this.screen) { this.watches = new Map(); vm.on('MONITORS_UPDATE', s => this.drawWatches(s)); }
+    vm.runtime.on('QUESTION', q => this.question(q));
+    vm.postIOData('userData', { username: 'Player' }); // on Scratch it is the name of who plays
     vm.start(); vm.greenFlag();
+  }
+  /** The box of ask(). */
+  question(q) {
+    this.asking?.remove(); this.asking = null; if (q === null || q === undefined || !this.screen) return;
+    const f = this.asking = document.createElement('form'), l = document.createElement('label'), i = document.createElement('input'), b = document.createElement('button'); f.className = 'asking'; l.textContent = q; b.className = 'btn primary'; b.textContent = 'OK'; l.append(i); f.append(l, b);
+    f.onsubmit = e => { e.preventDefault(); f.remove(); this.asking = null; this.vm?.runtime.emit('ANSWER', i.value); }; this.screen.append(f); i.focus();
   }
   /** The variables that Scratch shows on the stage. */
   drawWatches(state) {
@@ -58,6 +66,7 @@ export class Player {
   get target() { return this.vm.runtime.targets.findLast(t => !t.isStage && t.isOriginal); }
   read(name) { const t = this.target; if (!t) return; return Object.values(t.variables).find(v => v.name === name)?.value; }
   stop() {
+    this.asking?.remove();
     for (const [t, n, f] of this.on || []) t.removeEventListener(n, f);
     if (this.vm) { this.vm.stopAll(); this.vm.quit?.(); clearInterval(this.vm.runtime._steppingInterval); this.vm.runtime._steppingInterval = null; }
     this.renderer?._gl?.getExtension('WEBGL_lose_context')?.loseContext();

@@ -15,12 +15,12 @@ export const links = new Links(() => newId());
 let past = [], future = [], lastKey = null, lastAt = 0;
 const others = () => S.scene.levels?.map((l, i) => i === S.scene.level ? { ...l, data: null } : { ...l }) || null; // the data of a level that is not open is never changed, only replaced
 const sameLevels = (a, b) => a.level === b.level && a.levels?.length === b.levels?.length && (a.levels || []).every((l, i) => l.name === b.levels[i].name && l.id === b.levels[i].id && l.data === b.levels[i].data);
-const snap = () => ({ levels: others(), level: S.scene.level, core: JSON.stringify({ name: S.scene.name, objects: S.scene.objects, settings: S.scene.settings, map: S.scene.map, scripts: S.scene.assets.scripts, prefabs: S.scene.assets.prefabs }), textures: { ...S.scene.assets.textures }, images: { ...S.scene.assets.images }, meshes: { ...S.scene.assets.meshes }, sounds: { ...S.scene.assets.sounds } });
+const snap = () => ({ levels: others(), level: S.scene.level, core: JSON.stringify({ name: S.scene.name, objects: S.scene.objects, settings: S.scene.settings, map: S.scene.map, touch: S.scene.touch, scripts: S.scene.assets.scripts, prefabs: S.scene.assets.prefabs }), textures: { ...S.scene.assets.textures }, images: { ...S.scene.assets.images }, meshes: { ...S.scene.assets.meshes }, sounds: { ...S.scene.assets.sounds } });
 let now = null;
 const restore = s => {
   const c = JSON.parse(s.core);
   Object.assign(S.scene, { name: c.name, objects: c.objects, settings: c.settings, ...(c.map && { map: c.map }) });
-  if (!c.map) delete S.scene.map; const moved = s.level !== S.scene.level; if (s.levels) { S.scene.levels = s.levels.map(l => ({ ...l })); S.scene.level = s.level; } else { delete S.scene.levels; delete S.scene.level; }
+  if (c.touch) S.scene.touch = c.touch; else delete S.scene.touch; if (!c.map) delete S.scene.map; const moved = s.level !== S.scene.level; if (s.levels) { S.scene.levels = s.levels.map(l => ({ ...l })); S.scene.level = s.level; } else { delete S.scene.levels; delete S.scene.level; }
   S.scene.assets = { scripts: c.scripts, prefabs: c.prefabs || {}, meshes: { ...s.meshes }, sounds: { ...s.sounds }, textures: { ...s.textures }, images: { ...s.images } };
   links.reset(S.scene); now = s; if (!selected()) S.sel = null;
   S.dirty = true; if (moved) emit('level'); emit('scene'); emit('select'); emit('assets'); emit('dirty');

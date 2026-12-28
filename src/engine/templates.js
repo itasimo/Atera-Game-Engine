@@ -80,7 +80,7 @@ export function coinGame() {
   const tree = (i, x, z, s = 1) => [obj(`Trunk ${i}`, 'cylinder', [x, 0.75 * s, z], [0.5 * s, 1.5 * s, 0.5 * s], '#7a5230', S), obj(`Leaves ${i}`, 'cone', [x, 2.7 * s, z], [2.4 * s, 3 * s, 2.4 * s], '#3f9b4f')];
   const coin = (i, x, y, z) => obj(`Coin ${i}`, 'cylinder', [x, y, z], [0.8, 0.15, 0.8], '#ffd23f', { tag: 'Coin', mobility: 'movable', rx: 90, scripts: [{ asset: 'Coin.as', props: {} }] });
   return {
-    version: 1, type: 'polygon', name: 'Coin Island',
+    version: 1, type: 'polygon', name: 'Coin Island', touch: { on: true, shown: false, hold: false, buttons: [{ key: 'space', label: 'Jump' }] },
     settings: { sky: { enabled: true, top: '#2f74d0', horizon: '#bfe3f7' }, fog: { enabled: true, start: 0.4 }, sun: { yaw: 215, pitch: 50, color: '#fff6e0', ambient: 0.4 }, camera: { x: 0, y: 5, z: -16, yaw: 0, pitch: -14, fov: 75, far: 60 }, render: { buckets: 450, maxFace: 8 } , bake: { shadows: true, indoor: 0.35, faces: 50 } },
     objects: [
       obj('Player', 'cube', [0, 1.5, -8], [0.9, 1.4, 0.9], '#ff5a4f', { mobility: 'movable', scripts: [{ asset: 'Player.as', props: {} }] }),

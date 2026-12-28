@@ -279,6 +279,7 @@ export class Compiler {
         if (v && !n.object._b) return v.type || 'num';
         if (n.computed) return n.object._b?.kind === 'list' ? n.object._b.elem : this.typeOf(n.object) === 'str' ? 'str' : 'num';
         if (dotted(n)?.startsWith('game.') && !n.object._b) return this.shared(n.property.name).t;
+        if (dotted(n)?.startsWith('cloud.') && !n.object._b) return 'num';
         return this.api.props[n.property.name]?.type || 'num';
       }
       case 'CallExpression': {
@@ -308,6 +309,9 @@ export class Compiler {
     if (!this.globals.has(key)) this.globals.set(key, { kind: 'var', name: key, base: key, t: null, assigned: true });
     return this.globals.get(key);
   }
+
+  /** `cloud.<name>`: a number that Scratch keeps for everybody. */
+  cloud(name) { const key = 'cloud.' + name; if (!this.globals.has(key)) this.globals.set(key, { kind: 'var', name: key, base: key, t: 'num', assigned: true }); return this.slot(this.globals.get(key)); }
 
   // ---------------------------------------------------------------- lowering
   emit(s) { this.out.push(s); }
@@ -474,6 +478,7 @@ export class Compiler {
       const v = this.api.values[path];
       if (v) return this.apiRead(v);
       if (path.startsWith('game.') && path.split('.').length === 2) return B.V(this.slot(this.shared(n.property.name)));
+      if (path.startsWith('cloud.') && path.split('.').length === 2) return B.V(this.cloud(n.property.name));
       const owner = path.split('.')[0];
       if (Object.keys(this.api.values).concat(Object.keys(this.api.calls)).some(k => k.startsWith(owner + '.')) && n.object.type === 'Identifier') this.fail(`"${path}" does not exist`, n);
     }
@@ -516,6 +521,11 @@ export class Compiler {
         if (!v.var || v.readonly) this.fail(`"${path}" is read-only`, n);
         if (op === '+') return this.emit(B.change(v.var, this.expr(n.right)));
         return this.emit(B.set(v.var, value()));
+      }
+      if (path.startsWith('cloud.')) { // each change is sent to Scratch, which accepts ten in a second: only when it is different
+        if (this.isStr(n.right)) this.fail('Cloud variables only keep numbers', n);
+        const name = this.cloud(l.property.name); let v = value(); if (!B.isLit(v) && v.op !== 'var') v = this.spill(v);
+        return this.emit(B.ifElse(B.not(B.eq(B.V(name), v)), [B.set(name, v)]));
       }
       if (path.startsWith('game.')) {
         const b = this.shared(l.property.name), name = this.slot(b);

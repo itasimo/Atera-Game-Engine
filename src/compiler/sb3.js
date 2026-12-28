@@ -56,7 +56,7 @@ export function buildProject(program, assets, meta = {}) {
   for (const x of program.watches || []) vid(x.name);
 
   const variables = {}, lists = {}, stageVars = {}, stageLists = {};
-  for (const [n, id] of varIds) (shared.has(n) ? stageVars : variables)[id] = [label(n), program.vars.get(n) ?? 0];
+  for (const [n, id] of varIds) (shared.has(n) ? stageVars : variables)[id] = [label(n), program.vars.get(n) ?? 0, ...(shared.has(n) && label(n).startsWith('☁ ') ? [true] : [])];
   for (const [n, id] of listIds) {
     const v = program.lists.get(n) || [];
     if (v.length > MAX_LIST) throw new Error(`The list "${n}" has ${v.length} items: Scratch allows at most ${MAX_LIST}. Use simpler meshes.`);

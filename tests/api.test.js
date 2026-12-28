@@ -21,6 +21,8 @@ for (const [group, list] of API) for (const [name, snippet] of list) test(`${gro
   else if (name === 'send') src = `on message "hi" { self.x = 1 }\non start { ${code} }`;
   else if (name === 'become') src = `state Idle { on update { self.x += 1 } }\non start { ${code} }`;
   else if (name === 'all') src = `on start { for c in ${code} { c.x = 1 } }`;
+  else if (name === 'cloud') src = 'on start { cloud.best = 3 }';
+  else if (name === 'readCode' || name === 'validCode') src = `on start {\n  var code = "123"\n  log(${code})\n}`;
   else if (name === 'game') src = 'on start { game.lives = 3 }';
   else {
     const e = group === 'Object' ? 'self.' + code : code;
