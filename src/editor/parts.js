@@ -3,7 +3,7 @@ import { h, icon, menu, num } from './dom.js';
 import { S, commit, emit, levels } from './state.js';
 import { field, check, choose, pick, typed, text, number, note, button, remove, sec, colorInput } from './fields.js';
 import { sortable } from './drag.js';
-import { ACTIONS, NEW_MOTION, NEW_TRIGGER, NEW_COLORS, newMachine } from '../engine/components.js';
+import { ACTIONS, NEW_SOUND, NEW_MOTION, NEW_TRIGGER, NEW_COLORS, newMachine } from '../engine/components.js';
 import { SKIES } from '../engine/sky.js';
 
 const sector = () => S.scene.type === 'sector', redraw = () => emit('details'), save = () => { commit(); redraw(); };
@@ -12,16 +12,16 @@ export const skyNames = () => [...new Set([...Object.keys(S.scene.assets.skies |
 const names = list => [['', 'Choose…'], ...list.map(n => [n, n])];
 
 // ---------------------------------------------------------------- actions
-const able = { motion: o => o.motion, colors: o => o.colors, animate: o => o.clips?.length }, need = { motion: 'No object has a movement yet: add one in its Details', colors: 'Nothing has changing colors yet', animate: 'No object has animations' };
+const able = { motion: o => o.motion, colors: o => o.colors, animate: o => o.clips?.length, hum: o => o.sound }, need = { motion: 'No object has a movement yet: add one in its Details', colors: 'Nothing has changing colors yet', animate: 'No object has animations', hum: 'No object has a sound yet: add one in its Details' };
 /** `byName`: for what belongs to all the levels, where the objects are others but may have the same name. */
 export function actionList(list, { byName = false, done = save, empty = 'Nothing happens yet.' } = {}) {
   const targets = a => { const ok = S.scene.objects.filter(able[a.do] || (() => true)), rooms = a.do === 'colors' && sector() ? S.scene.map.rooms.filter(r => r.colors).map(r => ['room:' + r.id, 'Room ' + r.name]) : []; return [['', ok.length + rooms.length ? 'Choose…' : 'Nothing to choose'], ...ok.map(o => [byName ? o.name : o.id, o.name]), ...rooms]; };
-  const words = { motion: ['Start', 'Stop'], colors: ['Start', 'Stop'], show: ['Show', 'Hide'], zone: ['Load', 'Put away'], screen: ['Show', 'Hide'] };
+  const words = { motion: ['Start', 'Stop'], colors: ['Start', 'Stop'], hum: ['Start', 'Stop'], show: ['Show', 'Hide'], zone: ['Load', 'Put away'], screen: ['Show', 'Hide'] };
   const rows = list.map((a, i) => {
     const put = (k, v) => { a[k] = v; done(); }, of = S.scene.objects.find(o => o.id === a.target || o.name === a.target);
     const part = { target: () => choose('Object', a.target, targets(a), v => put('target', v)), on: () => choose('Do', a.on === false ? '0' : '1', words[a.do].map((l, k) => [k ? '0' : '1', l]), v => put('on', v === '1')), name: () => text('Message', a.name, v => put('name', v), 'e.g. open'), clip: () => choose('Animation', a.clip, names((of?.clips || []).map(c => c.name)), v => put('clip', v)),
       sky: () => choose('Sky', a.sky, [['', "The level's own"], ...skyNames().map(n => [n, n])], v => put('sky', v)), seconds: () => number('Seconds', a.seconds ?? (a.do === 'sky' ? 2 : 1), v => put('seconds', v), { min: 0 }), zone: () => choose('Zone', a.zone, names(zoneNames()), v => put('zone', v)), level: () => choose('Level', a.level, names(levels().map(l => l.name)), v => put('level', v)),
-      screen: () => choose('Screen', a.screen, names((S.scene.screens || []).map(s => s.name)), v => put('screen', v)), video: () => choose('Video', a.video, names(Object.keys(S.scene.assets.videos || {})), v => put('video', v)), sound: () => choose('Sound', a.sound, names(Object.keys(S.scene.assets.sounds)), v => put('sound', v)), code: () => text('Code', a.code, v => put('code', v), 'game.score += 1') };
+      screen: () => choose('Screen', a.screen, names((S.scene.screens || []).map(s => s.name)), v => put('screen', v)), video: () => choose('Video', a.video, names(Object.keys(S.scene.assets.videos || {})), v => put('video', v)), sound: () => choose('Sound', a.sound, names(Object.keys(S.scene.assets.sounds)), v => put('sound', v)), from: () => choose('From', a.from, [['', 'Everywhere, always as loud'], ...S.scene.objects.filter(o => !o.zone).map(o => [byName ? o.name : o.id, o.name])], v => put('from', v)), range: () => a.from ? number('Heard up to', a.range ?? 20, v => put('range', v), { min: 1 }) : null, code: () => text('Code', a.code, v => put('code', v), 'game.score += 1') };
     const short = able[a.do] && targets(a).length < 2 ? note(need[a.do]) : null;
     const head = h('header', {}, h('span.dim', {}, i + 1), pick('Action', a.do, Object.entries(ACTIONS).map(([k, [l]]) => [k, l]), v => { for (const k in a) delete a[k]; a.do = v; done(); }), i ? h('button.mini', { title: 'Do it before', 'aria-label': 'Do it before', onclick: () => { list.splice(i - 1, 0, ...list.splice(i, 1)); done(); } }, icon('up', 13)) : null, remove('Remove action', () => { list.splice(i, 1); done(); }));
     return sortable(h('div.scr', {}, head, ACTIONS[a.do]?.[1].map(k => part[k]()), short), 'action' + byName, list, i, done, head);
@@ -45,6 +45,14 @@ export function movement(o, view) {
     ...(m.type === 'path' && m.mode === 'once' ? [note(h('b', {}, 'When it arrives')), ...actionList(m.then ||= [])] : []), note(`In a script: $"${o.name}".startMotion(), .stopMotion()`));
 }
 
+// ---------------------------------------------------------------- sound
+export function sound(o) {
+  const s = o.sound && Object.assign(o.sound, { ...NEW_SOUND, ...o.sound }), put = (k, v) => { s[k] = v; commit(o.id + 'sound' + k); }, all = Object.keys(S.scene.assets.sounds);
+  const which = choose('Sound', s?.name || '', [['', all.length ? 'None' : 'Import a sound first'], ...all.map(n => [n, n])], v => { if (v) o.sound = { ...NEW_SOUND, ...o.sound, name: v }; else delete o.sound; save(); }); if (!s) return sec('Sound', which);
+  return sec('Sound', which, number('Heard up to', s.range, v => put('range', v), { min: 1 }), number('Volume', s.volume, v => put('volume', v), { step: 5, min: 0, max: 100 }), check('Again and again', s.loop, v => put('loop', v)), choose('Starts', s.start, [['auto', 'With the game'], ['wait', 'When a trigger or a script says so']], v => put('start', v)),
+    note(`It is louder when the camera is near, and comes from its side. In a script: $"${o.name}".startSound(), .stopSound(), .play("name")`));
+}
+
 // ---------------------------------------------------------------- triggers
 export function trigger(o) {
   const t = o.trigger && Object.assign(o.trigger, { ...NEW_TRIGGER, ...o.trigger, actions: o.trigger.actions || [], leave: o.trigger.leave || [] }), put = (k, v) => { t[k] = v; commit(o.id + 'trigger' + k); };
@@ -63,8 +71,8 @@ export function colors(o, { room = false } = {}) {
     note(button('Add color', () => { c.list.push('#ffffff'); save(); }, 'plus', c.list.length > 11)), number('Every … frames', c.every, v => put('every', Math.round(v)), { step: 1, min: 1, max: 900 }), check('Blend', c.smooth, v => put('smooth', v)), check('Again and again', c.loop !== false, v => put('loop', v)), choose('Starts', c.start, [['auto', 'With the game'], ['wait', 'When a trigger or a script says so']], v => put('start', v)),
     S.scene.assets.textures[o.texture || (c.what === 'wall' && o.wall)] ? note('The imported texture has its own colors: use a single color or a ready-made texture to see the change.') : null, note('The game has 30 frames a second: 30 is one second.'), note(button('Remove', () => { delete o.colors; save(); })));
 }
-export const machine = (o, show) => sec('State machine', o.machine ? note(`${o.machine.states.length} states: ${o.machine.states.map(s => s.name).join(', ')}`) : note('Chooses the ' + (sector() ? 'picture' : 'animation') + ' by how the object moves: still, walking, jumping, falling…'),
-  note(button(o.machine ? 'Open' : 'Make one', () => { if (!o.machine) { o.machine = newMachine(o); if (sector()) o.machine.states[0].clip = o.picture; save(); } show(); }, 'states'), o.machine ? button('Remove', () => { delete o.machine; save(); }) : null));
+export const machine = (o, show) => sec('State machine', o.machine ? note(`${o.machine.states.length} states: ${o.machine.states.map(s => s.name).join(', ')}`) : note('Chooses the ' + (sector() || o.mesh === 'sprite' ? 'picture' : 'animation') + ' by how the object moves: still, walking, jumping, falling…'),
+  note(button(o.machine ? 'Open' : 'Make one', () => { if (!o.machine) { o.machine = newMachine(o); if (sector() || o.mesh === 'sprite') o.machine.states[0].clip = o.picture; save(); } show(); }, 'states'), o.machine ? button('Remove', () => { delete o.machine; save(); }) : null));
 /** An area drawn by the user, in which a zone is loaded. */
 export function areaBox(z, start, key, edit) {
   const b = z.box ||= { ...start }, axis = (k, l) => { const on = b['s' + k] != null, side = num; return [check(`Limit ${l}`, on, v => { b['s' + k] = v ? start['s' + k] ?? 10 : null; save(); }), on ? field(`${l}: middle, size`, h('div.v3.two', {}, side(b[k] ?? 0, v => { b[k] = v; commit(key + k); }, { step: 0.5, axis: k, label: l + ' middle' }), side(b['s' + k], v => { b['s' + k] = v; commit(key + 's' + k); }, { step: 0.5, min: 0.5, axis: k, label: l + ' size' }))) : null]; };

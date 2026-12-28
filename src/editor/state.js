@@ -80,7 +80,7 @@ export function everywhere() {
 export function eachAction(f) { const go = l => l?.forEach(f); for (const o of everywhere().objects) { go(o.trigger?.actions); go(o.trigger?.leave); go(o.motion?.then); } for (const s of S.scene.screens || []) for (const p of s.items) go(p.actions); }
 /** Something called `from` is now called `to`: in actions, screens and settings. `to` empty: it is gone. */
 export function renamed(kind, from, to) {
-  eachAction(a => { if (a[kind] === from) a[kind] = to; }); const { scene } = S, sets = [scene.settings, ...(scene.levels || []).map(l => l.data?.settings)].filter(Boolean), w = scene.world;
+  eachAction(a => { if (a[kind] === from) a[kind] = to; }); if (kind === 'sound') for (const o of everywhere().objects) if (o.sound?.name === from) { if (to) o.sound.name = to; else delete o.sound; } const { scene } = S, sets = [scene.settings, ...(scene.levels || []).map(l => l.data?.settings)].filter(Boolean), w = scene.world;
   if (kind === 'screen') { if (w.loading?.screen === from) w.loading.screen = to; for (const s of sets) if (s.loading?.screen === from) s.loading.screen = to; }
   if (kind === 'video' && w.intro === from) w.intro = to; if (kind === 'video' || kind === 'image') for (const s of scene.screens) for (const p of s.items) if (p[kind] === from) p[kind] = to;
   if (kind === 'image') for (const s of [...sets.map(s => s.sky), ...Object.values(scene.assets.skies || {})]) if (s?.picture === from) s.picture = to;

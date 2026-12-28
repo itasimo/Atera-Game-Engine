@@ -6,6 +6,8 @@ import { normal } from '../engine/meshes.js';
 import { mapper } from '../engine/texture.js';
 import { strip } from './textures.js';
 import { samples } from '../engine/components.js';
+import { aspectOf } from '../engine/sprites.js';
+import { pictureUrl } from './mapview.js';
 import { skyOf } from '../engine/sky.js';
 import { paintSky } from './sky.js';
 import { S, on, select, commit, emit, selected, chosenRoots, links } from './state.js';
@@ -40,6 +42,7 @@ export class Viewport {
     const ge = new THREE.BufferGeometry(); ge.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.add(new THREE.LineSegments(ge, m)); return g;
   }
   geometry(o) {
+    if (o.mesh === 'sprite') return this.quad ||= new THREE.PlaneGeometry(1, 1);
     const size = [o.sx, o.sy, o.sz].map(v => v || 0.001), key = o.mesh + (o.texture ? '|' + size.join() : ''); if (this.geo.has(key)) return this.geo.get(key);
     let m; try { m = meshOf(S.scene, o.mesh); } catch { m = meshOf(S.scene, 'cube'); }
     const pos = [], nor = [], col = [], own = [], uv = [], put = o.texture && mapper(m.verts.map(v => v.map((c, k) => c * size[k]))); const c = new THREE.Color();
@@ -58,6 +61,12 @@ export class Viewport {
     if (!o.texture) return null; const s = strip(o.texture, o.color || '#c8c8c8', true); let t = this.maps.get(s.key);
     if (!t) { t = new THREE.CanvasTexture(s.canvas); t.flipY = false; t.magFilter = t.minFilter = THREE.NearestFilter; t.generateMipmaps = false; this.maps.set(s.key, t); }
     return { map: { value: t }, strip: { value: new THREE.Vector4(1 / (s.size * (o.textureSize || 1)), s.frames, 0, s.fps) } };
+  }
+  /** The picture of a sprite, as it is: how light changes it is seen in the game. */
+  spriteMaterial(o) {
+    const url = pictureUrl(S.scene, o.picture); let t = this.maps.get(url);
+    if (!t) { const c = document.createElement('canvas'); c.width = c.height = 1; t = new THREE.CanvasTexture(c); this.maps.set(url, t); if (url) { const i = new Image(); i.onload = () => { const k = 256 / Math.max(i.naturalWidth, i.naturalHeight), b = document.createElement('canvas'); b.width = Math.max(1, Math.round(i.naturalWidth * k)); b.height = Math.max(1, Math.round(i.naturalHeight * k)); b.getContext('2d').drawImage(i, 0, 0, b.width, b.height); t.dispose(); t.image = b; t.needsUpdate = true; }; i.src = url; } }
+    return new THREE.ShaderMaterial({ uniforms: { map: { value: t }, color: { value: new THREE.Color() }, over: { value: 0 }, glow: { value: 0 } }, vertexShader: 'varying vec2 at; void main(){ at = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }', fragmentShader: 'uniform sampler2D map; varying vec2 at; void main(){ vec4 c = texture2D(map, at); if (c.a < .4) discard; gl_FragColor = vec4(c.rgb, 1.); }' });
   }
   static TEXEL = 'uniform sampler2D map; uniform vec4 strip; varying vec2 at; vec3 texel() { vec2 p = fract(at * strip.x); return texture2D(map, vec2(p.x, (strip.z + clamp(p.y, .002, .998)) / strip.y)).rgb; } ';
   material(tex) { // same shading formula as the baked color ramps, so the view matches the exported game
@@ -82,7 +91,7 @@ export class Viewport {
       const g = this.geometry(o);
       if (it.geometry !== g || it.userData.empty !== !!g.empty || it.userData.zone !== this.boxKind(o)) { it.geometry = g; it.userData.empty = !!g.empty; it.userData.zone = this.boxKind(o); it.getObjectByName('mark')?.removeFromParent(); if (g.empty) { it.add(this.boxKind(o) ? this.zoneMark(this.boxKind(o)) : this.emptyMark()); } this.outline(it); }
       this.put(it, o);
-      const look = [o.texture && strip(o.texture, o.color || '#c8c8c8', true).key, o.textureSize].join(); if (it.userData.look !== look) { it.userData.look = look; it.material.dispose(); it.material = this.material(this.texture(o)); }
+      const look = o.mesh === 'sprite' ? 'sprite ' + pictureUrl(S.scene, o.picture) : [o.texture && strip(o.texture, o.color || '#c8c8c8', true).key, o.textureSize].join(); if (it.userData.look !== look) { it.userData.look = look; it.material.dispose(); it.material = o.mesh === 'sprite' ? this.spriteMaterial(o) : this.material(this.texture(o)); }
       const u = it.material.uniforms; u.color.value.set(o.color || '#c8c8c8'); u.over.value = o.overrideColor ? 1 : 0; u.glow.value = o.glow ? 1 : 0;
       it.material.side = o.doubleSided ? THREE.DoubleSide : THREE.FrontSide; it.visible = !o.hiddenInEditor; this.lampShape(it, o); this.useBaked(it, o);
     }
@@ -90,7 +99,7 @@ export class Viewport {
     const c = st.camera; this.camIcon.position.set(c.x, c.y, -c.z); this.camIcon.rotation.set(c.pitch * D, -c.yaw * D, 0, 'YXZ');
     this.guide(); this.pick();
   }
-  put(it, o) { if (this.dragging && this.gizmo.object === it) return; const p = this.pose?.get(o.id) || o; it.position.set(p.x, p.y, -p.z); it.rotation.set(p.rx * D, -p.ry * D, p.rz * D); it.scale.set(o.sx || 0.001, o.sy || 0.001, o.sz || 0.001); }
+  put(it, o) { if (this.dragging && this.gizmo.object === it) return; const p = this.pose?.get(o.id) || o; it.position.set(p.x, p.y, -p.z); it.rotation.set(p.rx * D, -p.ry * D, p.rz * D); if (o.mesh === 'sprite') { const s = o.sy || 0.001; it.quaternion.copy(this.cam.quaternion); it.scale.set(s * aspectOf(S.scene.assets, o.picture), s, s); } else it.scale.set(o.sx || 0.001, o.sy || 0.001, o.sz || 0.001); }
   place() { for (const o of S.scene.objects) { const it = this.items.get(o.id); if (it) { this.put(it, o); this.useBaked(it, o); } } }
   /** Show some objects in other places (id → place): the pose of an animation. */
   setPose(pose) { if (!pose && !this.pose) return; this.pose = pose; if (S.scene) this.place(); }
@@ -153,8 +162,10 @@ export class Viewport {
     const it = this.gizmo.object, o = it && S.scene.objects.find(x => x.id === it.userData.id); if (!o) return; const r = v => +v.toFixed(4), e = new THREE.Euler().setFromQuaternion(it.quaternion, 'YXZ'), was = { ...o };
     if (this.pose?.has(o.id)) { if (S.tool !== 'scale') { this.onPose?.(o.id, { x: r(it.position.x), y: r(it.position.y), z: r(-it.position.z), rx: r(e.x / D), ry: r(-e.y / D), rz: r(e.z / D) }); if (done) commit(); return; } }
     if (S.tool === 'translate') { o.x = r(it.position.x); o.y = r(it.position.y); o.z = r(-it.position.z); }
+    const flat = o.mesh === 'sprite'; if (flat && S.tool === 'rotate') { this.dragging = false; return this.put(it, o); }
+    if (flat && S.tool === 'scale') { const s = o.sy || 0.001, k = [it.scale.x / (s * aspectOf(S.scene.assets, o.picture)), it.scale.y / s, it.scale.z / s].sort((a, b) => Math.abs(b - 1) - Math.abs(a - 1))[0]; for (const q of ['sx', 'sy', 'sz']) o[q] = r(Math.max(0.05, Math.abs(o[q] * k))); }
     if (S.tool === 'rotate') { o.rx = r(e.x / D); o.ry = r(-e.y / D); o.rz = r(e.z / D); }
-    if (S.tool === 'scale') { o.sx = r(it.scale.x); o.sy = r(it.scale.y); o.sz = r(it.scale.z); }
+    if (S.tool === 'scale' && !flat) { o.sx = r(it.scale.x); o.sy = r(it.scale.y); o.sz = r(it.scale.z); }
     // the others that are selected do the same
     const turn = S.tool === 'rotate' && it.quaternion.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(was.rx * D, -was.ry * D, was.rz * D, 'YXZ')).invert());
     for (const q of chosenRoots()) if (q !== o) {
@@ -217,7 +228,7 @@ export class Viewport {
     let t0 = performance.now();
     const step = t => { requestAnimationFrame(step); const dt = Math.min(0.1, (t - t0) / 1000); t0 = t; if (this.paused || !this.host.offsetParent) return;
       if (this.mode === 'fly') { const k = this.keys, v = new THREE.Vector3((k.has('KeyD') - k.has('KeyA')), (k.has('KeyE') - k.has('KeyQ')), (k.has('KeyS') - k.has('KeyW'))); v.applyQuaternion(this.cam.quaternion); this.pos.addScaledVector(v, dt * (k.has('ShiftLeft') ? 30 : 11)); }
-      this.orient(); for (const m of [...this.items.values(), ...this.baked.values()]) { const s = m.material.uniforms?.strip?.value; if (s && s.y > 1) s.z = Math.floor(t / 1000 * s.w) % s.y; } this.cam.position.copy(this.pos); this.renderer.render(this.scene, this.cam); };
+      this.orient(); for (const it of this.items.values()) if (it.geometry === this.quad) it.quaternion.copy(this.cam.quaternion); for (const m of [...this.items.values(), ...this.baked.values()]) { const s = m.material.uniforms?.strip?.value; if (s && s.y > 1) s.z = Math.floor(t / 1000 * s.w) % s.y; } this.cam.position.copy(this.pos); this.renderer.render(this.scene, this.cam); };
     requestAnimationFrame(step);
   }
   view() { return { x: +this.pos.x.toFixed(2), y: +this.pos.y.toFixed(2), z: +(-this.pos.z).toFixed(2), yaw: +this.yaw.toFixed(1), pitch: +this.pitch.toFixed(1) }; }

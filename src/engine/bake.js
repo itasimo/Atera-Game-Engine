@@ -11,6 +11,7 @@ import { zonesOf, zoneLists } from './zones.js';
 import { SkySet } from './sky.js';
 import { reach, FALL, INV } from './moving.js';
 import { solidColor } from '../sector/textures.js';
+import { isSprite, spriteBox, aspectOf, Pictures } from './sprites.js';
 import { Texturer, prepare, mapper, unplace } from './texture.js';
 
 // A ramp has 20 shades: 1-4 are darker than the ambient light (closed rooms), 5-20 go from ambient to full sun.
@@ -45,7 +46,7 @@ function coplanar(verts, faces) {
 }
 
 export function meshOf(scene, name) {
-  if (name === 'empty' || !name) return { verts: [], faces: [] };
+  if (name === 'empty' || name === 'sprite' || !name) return { verts: [], faces: [] };
   const m = PRIMITIVES[name] ? PRIMITIVES[name].make() : scene.assets?.meshes?.[name];
   if (!m) throw new Error(`Mesh "${name}" does not exist`);
   return m;
@@ -56,7 +57,8 @@ const KEEP = 12, caches = { lit: new Map(), seen: new Map(), reach: new Map() };
 const cached = (name, key, make) => { const m = caches[name], v = m.has(key) ? m.get(key) : make(); m.delete(key); m.set(key, v); if (m.size > KEEP) m.delete(m.keys().next().value); return v; };
 
 export class Baker {
-  constructor(scene, { hide = true, before, inPool, skies = new SkySet([scene], 360), at = 0 } = {}) {
+  constructor(scene, { hide = true, before, inPool, skies = new SkySet([scene], 360), at = 0, pictures = new Pictures() } = {}) {
+    this.sprites = pictures; this.picture = name => pictures.get(scene.assets, name);
     before ??= skies.costumes.length; this.skies = skies; this.at = at;
     this.inPool = inPool;
     this.scene = scene; this.hide = hide; this.before = before; this.records = []; // before: how many costumes the levels before this one have
@@ -142,7 +144,7 @@ export class Baker {
     const L = this.lists, none = { PVS: 0, VNX: 1, VNY: 1, VNZ: 1, VX0: 0, VY0: 0, VZ0: 0, VCELL: 1 }; L.visRow = []; L.visFlag = []; L.visAt = []; L.visIds = []; L.vset = []; L.oSet = [];
     if (!this.hide || !this.set.bake.occlusion) return none;
     const walls = statics.filter(s => s.o.visible !== false && s.verts.length);
-    const key = JSON.stringify([walls.map(s => [s.verts, s.world.map(f => f.v), s.o.doubleSided]), this.records.map(r => [r.id, r.layer, r.faces?.map(f => f.v), r.units?.faces.map(f => f.v)])]);
+    const key = JSON.stringify([walls.map(s => [s.verts, s.world.map(f => f.v), s.o.doubleSided]), this.records.map(r => [r.id, r.layer, r.sprite ? r.units.verts : r.faces?.map(f => f.v), r.units?.faces.map(f => f.v)])]);
     const v = cached('seen', key, () => visibility(walls.map(s => ({ verts: s.verts, faces: s.world, twoSided: s.o.doubleSided })), this.records, p => light.inside(p))); this.pvs = v; if (!v) return none;
     // for each group of cells: is there anything to draw below each entry of the tree, and in each place of tIds?
     const M = L.tA.length, W = L.tIds.length, flags = new Map(), from = [], byId = new Map(this.records.map(r => [r.id, r]));
@@ -273,9 +275,10 @@ export class Baker {
       if (own.length) { emit(o, dyn, verts, [], (k, v) => geo[k].push(v)); chunks.push({ it, own, view }); }
       else drawAs.set(idx + 1, emit(o, dyn, verts, near, (k, v) => geo[k].push(v), view, it.map));
       const ref = dyn ? [0, 0, 0] : pos, R = Math.max(0.01, ...verts.map(v => Math.hypot(v[0] - ref[0], v[1] - ref[1], v[2] - ref[2])));
+      const flat2 = isSprite(o), wide = flat2 && aspectOf(this.scene.assets, o.picture); if (flat2) this.records.push(dyn ? { id: idx + 1 } : { id: idx + 1, layer: o.layer ?? 1, ...spriteBox(o, wide), sprite: true });
       if (dyn ? near.length : near.length && !own.length) this.records.push(dyn ? { id: idx + 1 } : { id: idx + 1, layer: o.layer ?? 1, verts, faces: near, twoSided: o.doubleSided });
       if (!dyn && near.length && !own.length) solid.push({ id: idx + 1, o, verts, near, map: it.map });
-      add('oR', own.length ? 0 : R3(R));
+      add('oR', own.length ? 0 : R3(flat2 ? Math.hypot(wide, 1) / 2 * (dyn ? 1 : Math.abs(scale[1])) : R));
       // simpler versions, used when the object gets small on screen
       const size = R * (dyn ? Math.max(...scale.map(Math.abs)) : 1); let count = near.length, chain = [];
       if (!own.length) it.far.forEach((m, k) => {
@@ -302,7 +305,7 @@ export class Baker {
       add('iSX', scale[0]); add('iSY', scale[1]); add('iSZ', scale[2]);
       add('iVis', o.visible === false ? 0 : 1); add('iLive', o.unborn ? 0 : o.waits ? -1 : 1);
       add('oDyn', dyn ? 1 : 0);
-      add('oRound', this.set.render.round && dyn && (o.mobility === 'movable' || promoted.has(idx + 1)) && near.length && !o.light && !o.glow && o.castShadow !== false && (o.layer ?? 1) > 0 ? 1 : 0);
+      add('oRound', this.set.render.round && (flat2 || (dyn && (o.mobility === 'movable' || promoted.has(idx + 1)) && near.length)) && !o.light && !o.glow && o.castShadow !== false && (o.layer ?? 1) > 0 ? 1 : 0);
       add('oLayer', (o.layer ?? 1) + 1); add('oHull', !o.doubleSided && hull(verts, near, 0.01) ? 1 : 0);
       // axis-aligned bounds relative to the position, in units of the object's scale
       const bv = verts.length ? verts : [[-0.5, -0.5, -0.5], [0.5, 0.5, 0.5]].map(v => dyn ? v : v.map((c, k) => c * scale[k] + pos[k]));
@@ -368,7 +371,8 @@ export class Baker {
     for (const r of rows) { ['X', 'Y', 'Z'].forEach((a, k) => L['k' + a].push(R3(r.pos[k]))); L.kR.push(R3(r.R)); L.kD.push(1e9); L.kImp.push(0); L.kN.push(r.count); L.tRow[r.first] = L.kN.length; } // never a picture, only a test
     this.packs = together.filter(f => imp.at.has(f.id));
     for (const [k, i] of [['oPO', 0], ['oPX', 1], ['oPY', 2], ['oPZ', 3]]) L[k] = L.iX.map(() => i ? sun[i - 1] * this.half : 0);
-    const NV = L.vx.length, NF = L.fa.length, round = L.oRound.filter(Boolean).length, SV = 400 + imp.at.size + round, SF = 250 + imp.at.size + round;
+    const NV = L.vx.length, NF = L.fa.length, round = L.oRound.filter(Boolean).length, flats = objs.filter(isSprite).length, SV = 400 + imp.at.size + round + flats, SF = 250 + imp.at.size + round + flats;
+    this.spriteLists(objs, promoted, light);
     const ROUND0 = 1 + this.before + this.costumes.length; if (round) this.costumes.push(...roundShadows()); L.oUnder = new Array(round ? NDRAW : 0).fill(0); for (const k of ['oUX', 'oUY', 'oUZ', 'oUA', 'oUB', 'oUC']) L[k] = L.oUnder.slice();
     const zeros = n => new Array(n).fill(0);
     L.sx = zeros(NV + SV); L.sy = zeros(NV + SV); L.cz = zeros(NV + SV);
@@ -400,7 +404,7 @@ export class Baker {
       NOBJ: NDRAW, ...this.solidCells(), NV, NF, VMAX: NV + SV, FMAX: NF + SF, NB, NEAR, SAFE_NEAR,
       DEPTH1, DEPTH3: DEPTH1 / 3, DEPTH4: DEPTH1 / 4, GROUPS: L.pQ0.length ? 1 : 0,
       ...zoned, ...A_.consts, LAYERS: layers, GROUPED: L.tR.some(r => r > 0) ? 1 : 0, MOVERS: L.mov.length, FOG: this.fogs > 1 ? 1 : 0, FOGZ,
-      ...probes, ...pvs, ...moving, STAMPS: imp.at.size || round ? 1 : 0, ROUND: round ? 1 : 0, ROUND0, FLATS, PACKS: L.kN.length ? 1 : 0, TOGETHER: this.packs.length ? 1 : 0, ROWS: rows.length ? 1 : 0, SLOPES: L.qX.length ? 1 : 0, LIVE_STAMPS: distant.some(f => f.dyn && imp.at.has(f.id)) ? 1 : 0, VIEWS, TILT1: Math.tan((TILTS[0] + TILTS[1]) * Math.PI / 360) ** 2, TILT2: Math.tan((TILTS[1] + TILTS[2]) * Math.PI / 360) ** 2, TOP: LEVELS + 0.98 - this.mid, HALFL: this.half, FOGK: LEVELS * Math.max(1, this.fogs - 1), LODS: extra.length ? 1 : 0,
+      ...probes, ...pvs, ...moving, STAMPS: imp.at.size || round || flats ? 1 : 0, SPRITES: flats ? 1 : 0, MID: this.mid, BRIGHTS: flats || distant.some(f => f.dyn && imp.at.has(f.id)) ? 1 : 0, ROUND: round ? 1 : 0, ROUND0, FLATS, PACKS: L.kN.length ? 1 : 0, TOGETHER: this.packs.length ? 1 : 0, ROWS: rows.length ? 1 : 0, SLOPES: L.qX.length ? 1 : 0, LIVE_STAMPS: distant.some(f => f.dyn && imp.at.has(f.id)) ? 1 : 0, VIEWS, TILT1: Math.tan((TILTS[0] + TILTS[1]) * Math.PI / 360) ** 2, TILT2: Math.tan((TILTS[1] + TILTS[2]) * Math.PI / 360) ** 2, TOP: LEVELS + 0.98 - this.mid, HALFL: this.half, FOGK: LEVELS * Math.max(1, this.fogs - 1), LODS: extra.length ? 1 : 0,
       ...this.skies.consts(this.at, L), ADAPT: this.set.render.adapt ? 1 : 0,
       TEX: tx.faces ? 1 : 0, ANIM: L.xN.some(n => n > 1) ? 1 : 0, LEVELS
     };
@@ -420,6 +424,17 @@ export class Baker {
       if (list.length > 100000) continue;
       L.solIn.push(...list); L.solAt = at; L.solN = count; return { ...none, SX0: lo[0], SZ0: lo[1], SNX: n[0], SNZ: n[1], SCELL: cell };
     }
+  }
+  /** Which picture each object shows, and the light that falls on the ones that stay where they are. */
+  spriteLists(objs, promoted, light) {
+    const L = this.lists; for (const k of ['iPic', 'oPic', 'oSpot', 'oPlain', 'picB']) L[k] = []; Object.assign(L, this.sprites.lists); if (!objs.some(isSprite)) return;
+    const lit = L.pO.length > 0, spots = this.last.spots ||= new Map(), spot = o => { const p = [o.x || 0, o.y || 0, o.z || 0], k = p.join(); if (!spots.has(k)) spots.set(k, light.inside(p) ? 0 : light.probe(p).map(b => this.level(b)).reduce((a, b) => a + b) / 6 - this.mid); return spots.get(k); };
+    objs.forEach((o, i) => {
+      const n = isSprite(o) ? this.picture(o.picture) : 0; if (n < 0) throw Object.assign(new Error(`"${o.name}" uses the picture "${o.picture}", which does not exist`), { unit: o.name });
+      L.iPic.push(n); L.oPlain.push(o.glow ? 1 : 0); L.oSpot.push(n && lit && !realTime(o) && !promoted.has(i + 1) ? R3(spot(o)) : 0);
+    });
+    // a stamp can only be made brighter or darker by the same amount everywhere: the one that is right for a color of medium brightness
+    const sum = l => this.tone([150, 150, 150], false, l).reduce((a, b) => a + b), open = sum(this.mid - 1); L.oPic = L.iPic.slice(); L.picB = Array.from({ length: LEVELS }, (_, l) => R3(Math.max(-70, Math.min(20, (sum(l) - open) / 7.65))));
   }
   /** Color of a movable object at a place of its ramp, 0 to LEVELS - 1. */
   tone(c, glow, l) {

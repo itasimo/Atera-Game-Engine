@@ -15,9 +15,11 @@ import { zoneRuntime } from './zones.js';
 import { attachRuntime } from './attach.js';
 import { skyRuntime } from './sky.js';
 import { uiRuntime } from './screens.js';
+import { soundRuntime } from './sound.js';
+import { spriteRuntime } from './sprites.js';
 
 // movable objects of zones that are away are not even looked at
-export default zoneRuntime('$put(tOff, p, 1 - on);', 'zDirty = 1;').replace(/function setCeiling[^]*$/, '') + attachRuntime + skyRuntime + uiRuntime + String.raw`
+export default zoneRuntime('$put(tOff, p, 1 - on);', 'zDirty = 1;').replace(/function setCeiling[^]*$/, '') + attachRuntime + skyRuntime + uiRuntime + soundRuntime + spriteRuntime + String.raw`
 let F = 0, near = 0;
 let m1 = 0, m3 = 0, m4 = 0, m5 = 0, m6 = 0, m7 = 0, m8 = 0, m9 = 0;
 let a1 = 0, a2 = 0, a3 = 0, a4 = 0, a5 = 0, a6 = 0, a7 = 0, a8 = 0, a9 = 0, b1 = 0, b2 = 0, b3 = 0;
@@ -40,6 +42,7 @@ function reset() {
     $put(oSX, i, $at(iSX, i)); $put(oSY, i, $at(iSY, i)); $put(oSZ, i, $at(iSZ, i));
     $put(oVis, i, $at(iVis, i)); $put(oMat, i, 0); $put(oGround, i, 0); $put(oLive, i, $at(iLive, i));
     if (ROUND) $put(oUX, i, 1e9);
+    if (SPRITES) $put(oPic, i, $at(iPic, i));
     if (DYN) { $put(oPow, i, $at(iPow, i)); $put(oLC, i, $at(iLC, i)); }
   }
   for (let i = 1; i <= NB; i++) $put(bucket, i, 0);
@@ -47,6 +50,7 @@ function reset() {
   if (ZONES) { for (let i = 1; i <= tOff.length; i++) $put(tOff, i, 0); zoneReset(); zDirty = 1; }
   if (SKY) skyReset();
   if (ATT) attachReset();
+  if (VOICES) soundReset();
   tick = 0; born = 0;
   lampKey = 'new';
 }
@@ -509,7 +513,7 @@ function far(b, kx, ky) {
           nf += 1; nv += 1;
           $put(sx, nv, x / zc); $put(sy, nv, y / zc); $put(cz, nv, zc);
           $put(fa, nf, nv); $put(fb, nf, $at(impAt, side($at(kImp, b), 0, px, py, pz))); $put(fc, nf, R * 2 * F / zc); $put(fd, nf, -1);
-          if (LIVE_STAMPS) $put(shade, nf, 0);
+          if (BRIGHTS) $put(shade, nf, 0);
           nt += 1; $put(todo, nt, -9 - nf);
         }
       } else gone = 0;
@@ -620,7 +624,7 @@ function picture(o, turn, bright, R, px, py, pz, zc) {
   nf += 1; nv += 1;
   $put(sx, nv, (m1 * px + m3 * pz) / zc); $put(sy, nv, (m4 * px + m5 * py + m6 * pz) / zc);
   $put(fa, nf, nv); $put(fb, nf, $at(impAt, side($at(oImp, o), turn, px, py, pz))); $put(fc, nf, R * 2 * F / zc); $put(fd, nf, -1);
-  if (LIVE_STAMPS) $put(shade, nf, bright);
+  if (BRIGHTS) $put(shade, nf, bright);
   where(zc * DEPTH1 + 1);
   enqueue(nf);
 }
@@ -940,6 +944,7 @@ function render() {
         if (Math.abs($at(oSZ, o)) > s) s = Math.abs($at(oSZ, o));
         R *= s;
       }
+      if (SPRITES) if ($at(oPic, o) > 0) R = $at(picR, $at(oPic, o)) * Math.abs($at(oSY, o));
       if (zc > NEAR - R) if (zc - R < camFar) if (R * F > 0.8 * zc) { // in front, near enough, bigger than a pixel
         const xc = Math.abs(m1 * px + m3 * pz);
         if (xc - R * kx < 240 * zc) {
@@ -955,7 +960,8 @@ function render() {
               if ($at(oRX, o) == $at(iRX, o) && $at(oRZ, o) == $at(iRZ, o)) flat = 1;
               else if (ATT) if ($at(oPar, o) > 0) if (zq > $at(oImpD, o) * R * 1.5) flat = 1; // an arm this far away: nobody sees how it swings
             }
-            if (LIVE_STAMPS && flat == 1) {
+            if (SPRITES && $at(oPic, o) > 0) sprite(o, px, py, pz, zc);
+            else if (LIVE_STAMPS && flat == 1) {
               glo = 0; lx = 0; ly = 0; lz = 0;
               if (PROBES) { probe(o); glo = $at(oPO, o); }
               if (DYN) lampsOn(o);
@@ -1038,7 +1044,9 @@ function render() {
       if (FOG) fog = $at(haze, i);
       if (STAMPS && $at(fd, f) < 0) {
         $goto($at(sx, $at(fa, f)), $at(sy, $at(fa, f))); // moved first: a sprite of infinite size is never stopped at the border
-        $costume($at(fb, f)); $scale($at(fc, f)); if (ROUND && $at(fd, f) < -1) { $ghost($at(shade, f) + fog * (100 / FOGK)); if (LIVE_STAMPS) $bright(0); } else { $ghost(fog * (100 / FOGK)); if (LIVE_STAMPS) $bright($at(shade, f)); } $stamp();
+        // what is bigger than its picture: the size first, while the costume is the empty one, which Scratch lets grow without limits
+        if (SPRITES && $at(fc, f) > 100) { $scale($at(fc, f)); $costume($at(fb, f)); } else { $costume($at(fb, f)); $scale($at(fc, f)); }
+        if (ROUND && $at(fd, f) < -1) { $ghost($at(shade, f) + fog * (100 / FOGK)); if (BRIGHTS) $bright(0); } else { $ghost(fog * (100 / FOGK)); if (BRIGHTS) $bright($at(shade, f)); } $stamp();
         $costume(none); $scale(1 / 0);
       } else {
       if (DYN && $at(dyn, f) > 0) {
@@ -1100,6 +1108,7 @@ function spawnCopy(first, n, x, y, z, yaw) {
   $put(oSX, o, $at(iSX, o)); $put(oSY, o, $at(iSY, o)); $put(oSZ, o, $at(iSZ, o));
   $put(oMat, o, 0); $put(oGround, o, 0); $put(oVis, o, 1); $put(oLive, o, 2);
   if (NCLIP) $put(aClip, o, 0);
+  if (SPRITES) $put(oPic, o, $at(iPic, o));
   born = 1;
   return o;
 }

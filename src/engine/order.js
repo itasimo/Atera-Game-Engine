@@ -72,17 +72,20 @@ export function tree(records, layers) {
   };
   const build = list => {
     const n = add(), i = n - 1; if (list.length === 1 && list[0].sides?.length) { beside(n, list, list[0].sides); return n; }
-    if (list.length < 2) { place(n, list, list.length && !list[0].planes ? 1 : 0); return n; }
+    if (list.length < 2) { place(n, list, list.length && (!list[0].planes || list[0].sprite) ? 1 : 0); return n; }
     // pieces of one convex object can stay together
     if (!list.some(r => r.sides?.length) && list.every(r => r.planes) && list.every(r => r.planes.every(({ n, d }) => list.every(q => q === r || q.pts.every(p => dot(n, p) < d + 1e-3))))) { place(n, list, 0); return n; }
     // small objects, nearly all apart from each other (a forest), come out right by distance, and that is cheaper than a plane for each
     if (list.length >= 8 && list.length <= 80 && scattered(list)) { place(n, list, 1); return n; }
     // the plane that splits the list most evenly; objects may stick out a little on the other side of it, which costs points
-    let best = null; const test = (n, d) => {
+    // better not through the picture of a sprite, which is wider than its place here
+    let best = null; const flat = list.filter(r => r.sprite), test = (n, d) => {
       let a = 0, out = 0; const side = [];
       for (const r of list) { let lo = 1e9, hi = -1e9; for (const p of r.few) { const z = dot(n, p) - d; if (z < lo) lo = z; if (z > hi) hi = z; } const up = lo + hi > 0, over = up ? -lo : hi; if (over > MOST) return; if (over > out) out = over; side.push(up); if (up) a++; }
-      if (!a || a === list.length) return; const cost = Math.max(a, list.length - a) / list.length + (out > T ? 1 + out * 4 : 0); if (!best || cost < best.cost) best = { n, d, cost, side };
+      if (!a || a === list.length) return; const cost = Math.max(a, list.length - a) / list.length + (out > T ? 1 + out * 4 : 0) + (n[1] < 0.9 && flat.some(r => Math.abs(dot(n, r.c) - d) < r.wide) ? 0.6 : 0); if (!best || cost < best.cost) best = { n, d, cost, side };
     };
+    // between two sprites the plane goes half way: who walks close to one of them has to be on its side, and there the distance decides
+    if (flat.length) for (const k of [0, 2]) { const e = [0, 0, 0], by = [...list].sort((a, b) => a.c[k] - b.c[k]); e[k] = 1; by.forEach((r, j) => { if (j && r.lo[k] > by[j - 1].hi[k]) test(e, (r.lo[k] + by[j - 1].hi[k]) / 2); }); }
     for (let k = 0; k < 3; k++) { const e = [0, 0, 0]; e[k] = 1; const at = [...new Set(list.flatMap(r => [r.lo[k], r.hi[k]]).map(v => Math.round(v * 1000) / 1000))].sort((a, b) => a - b); for (let j = 0; j < at.length; j++) { test(e, at[j]); if (j && at[j] - at[j - 1] < 2 * MOST) test(e, (at[j] + at[j - 1]) / 2); } }
     if (!best || best.cost > 1) for (const r of list) if (r.planes && r.planes.length < 13) for (const { n, d } of r.planes) test(n, d);
     if (!best) { place(n, list, 1); return n; }

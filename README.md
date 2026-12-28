@@ -8,12 +8,14 @@ A desktop 3D game editor that exports to **vanilla Scratch** (not TurboWarp). Bu
 - **Renderer**: pen based; fog, sky, collisions, HUD text, walkable ramps and steps, automatic LODs, rooms and objects behind walls skipped, near things drawn over far ones in the right order. OBJ/MTL import.
 - **Lights**: sun, point lights and spotlights, with shadows and dark interiors, baked into static objects at export. Movable objects have a round shadow below them, and get lighter or darker from a baked light grid, and so does any object with *Bake light* turned off. Lights set to *Movable*, or moved by a script, work in real time: they can move, blink, dim and change color, and walls stop them. Their shadows are approximate, worked out per area of the level, and movable objects cast only the round one below them.
 - **Textures**, still or animated, in both types of project: bricks, wood, tiles, grass, water, lava, monitors and more, in any color, or your own PNG, JPG and GIF.
+- **Sprites in the 3D scene**: flat pictures that always face the camera, for trees, coins, flames and enemies. They keep their place among the solid objects, get darker in the shade, can be animated, and have a round shadow.
+- **3D sound** in both types of project: a sound comes from an object, louder when the camera is near, on the left or on the right.
 
 - **Characters and animations**: objects attached to others, animations made of poses on a timeline, and a ready-made character that walks, runs and jumps.
 - **Big games**: several levels, and zones of one continuous world that are loaded when the camera gets near and put away when it leaves.
 - **Screens and scenes**: a UI editor for menus, HUDs and loading screens made of sprites, videos for cutscenes, triggers with actions, characters and objects that move along paths, and state machines that choose the animations. No code needed.
 - **Skies**: gradients, pictures, animated skies, day and night, changed by triggers or scripts.
-- **Drag and drop** everywhere: from the Content Browser onto the scene, an object, or the field that uses it; objects in the Outliner; parts and pictures onto a screen; the order of lists; files from your folders. A label says what will happen before you let go.
+- **Drag and drop** everywhere: from the Content Browser onto the scene, an object (a sound too), or the field that uses it; objects in the Outliner; parts and pictures onto a screen; the order of lists; files from your folders. A label says what will happen before you let go.
 - **Editing**: groups, selection of many objects, prefabs (change one copy and all the others change, in every level), and an automatic copy of what is not saved.
 - **On Scratch**: save codes, cloud records and a leaderboard, and controls on the screen for phones and tablets.
 
@@ -73,6 +75,26 @@ A moving lamp that changes every frame adds roughly 2 to 5 ms, depending on how 
 `spawn()` does not create anything: the export prepares the copies, and the game switches them on and off. Compared with the same games before, spawn and ramps added less than 1% of blocks per frame to games that do not use them (71,144 → 71,264 in Coin Island). A test game with 6 enemies, 20 bullets and 120 trees runs 139,000 blocks per frame, against 133,500 for the one with the 6 enemies alone.
 
 Movable objects have a round shadow on the ground below them: one stamp, faded with the height, from 12 pictures of a circle that go from flat to round. The ground is found with the lists of solid objects by area made for collisions, and only when the object has moved. Same PC, scratch-vm 5.0.300, *Keep 30 FPS* off: 7 shadows in Coin Island 16.6 → 16.8 ms, 6 in the test game with 120 trees 26.3 → 27.4 ms.
+
+### Sprites and 3D sound
+![The Camp in the editor](docs/camp.png)
+
+A sprite is one stamp. At export a static one gets its light and its place in the drawing order, as a thin post in its middle: so the player goes in front of a tree or behind it by where the trunk is. If a wall hides it, the game does not look at it.
+
+In Scratch, volume and direction belong to a sprite and not to a sound. So the export adds up to 6 small sprites, the *voices*, each with a copy of the sounds. The engine gives a voice to each sound that can be heard, and tells it every frame its volume and side. Objects with a sound of their own are checked four per frame, so many far ones cost almost nothing.
+
+| Each one adds, in the Scratch VM | Blocks per frame | 100 of them |
+|---|---|---|
+| Static sprite | 380 | 5.5 ms |
+| Static sprite with its round shadow | 680 | 9.9 ms |
+| Movable sprite | 580 | 8.4 ms |
+| Movable sprite with its round shadow | 880 | 12.7 ms |
+| Sound that is heard (6 at most) | 140 | |
+| Object with a sound, too far to hear | 12 | 0.2 ms |
+
+The ms are blocks multiplied by their price on the PC used here, without the time of the stamps themselves (about 0.03 ms each).
+
+*The Camp*, an example with 60 trees, a fire that crackles, a ghost that hums and gems that ring, runs at 30 FPS in the browser on the same PC, turning and walking for 12 seconds: median 16 ms, 90% under 24, 0.5% over 33 ms. It was not tried on scratch.mit.edu. How it sounds was checked by reading volume and side in Scratch's VM, not by ear.
 
 Not used: several sprites drawing in parallel. Scratch runs them one after another, so the same work took 172 ms with one sprite and 174 ms with eight.
 
@@ -209,6 +231,8 @@ What each project does, read from its blocks, and what Atera does instead. Scrat
 | Out of sight | faces off screen, after projecting every corner | the same | whole objects first, with a sphere around each; then what is behind walls, object by object and face by face |
 | Far away | full detail | full detail | simpler meshes, then one stamped picture, shared by objects on top of each other |
 | Light | sun | sun | sun, lamps and shadows baked at export, plus moving lamps |
+| Flat sprites | yes | yes | yes, one stamp each, with the light of the place where they are |
+| 3D sound | yes | yes | yes, up to 6 at a time, each one in a sprite of its own |
 
 **[Crystal Seeker](https://scratch.mit.edu/projects/463553665)** (ggenije) is a game, not an engine, so there is no measure on the same geometry.
 
@@ -219,9 +243,8 @@ What each project does, read from its blocks, and what Atera does instead. Scrat
 | Letters of the HUD stamped as costumes | clones of a separate sprite, which run no blocks while nothing changes |
 | Sky made of images | one stamped gradient that follows the horizon |
 | Quads drawn as two triangles, sorted every frame | quads filled in one go, order from the tree |
+| Round shadow under the player | the same, under every movable object and every sprite; lighter as it goes up |
 | Coarser filling for far faces, with an outline to hide the gaps | not used: far objects are stamps, and near ones have no gaps |
-
-What those projects have and Atera does not, yet: flat sprites inside the 3D scene (all three), 3D sound (Lunar and Interstellar) and a round shadow under the player (Crystal Seeker).
 
 ## Credits
 The design was informed by studying [Lunar 3D Engine](https://scratch.mit.edu/projects/701357596) by TheGoodGuy8000, [Interstellar 3D Engine](https://scratch.mit.edu/projects/923196031) by TheGoodGuy2000 and [Crystal Seeker](https://scratch.mit.edu/projects/463553665) by ggenije. No code or assets from them are included. Play uses Scratch's BSD-3 packages by the Scratch Foundation; Atera is not affiliated with Scratch.

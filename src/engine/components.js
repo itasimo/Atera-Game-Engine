@@ -6,12 +6,13 @@ import { parentsOf } from './attach.js';
 
 export const NEW_MOTION = { type: 'path', start: 'auto', points: [[0, 0, 4]], speed: 2, mode: 'once', smooth: true, face: true, clip: 'auto' };
 export const NEW_TRIGGER = { who: 'Player', once: false, key: '', actions: [], leave: [] };
+export { NEW_SOUND } from './sound.js';
 export const NEW_COLORS = { list: ['#ff5050', '#5080ff'], every: 15, smooth: false, start: 'auto', loop: true };
 /** Kinds of actions, for triggers, buttons and the end of a movement: name → [label, what it asks]. */
 export const ACTIONS = {
   message: ['Send a message', ['name']], motion: ['Start or stop a movement', ['target', 'on']], animate: ['Play an animation', ['target', 'clip']], colors: ['Start or stop colors', ['target', 'on']], show: ['Show or hide an object', ['target', 'on']],
   camera: ['Look through an object', ['target']], cameraBack: ['Give the camera back', []], sky: ['Change the sky', ['sky', 'seconds']], zone: ['Load or put away a zone', ['zone', 'on']], level: ['Go to a level', ['level']], next: ['Go to the next level', []], restart: ['Begin the level again', []],
-  screen: ['Show or hide a screen', ['screen', 'on']], video: ['Play a video', ['video']], sound: ['Play a sound', ['sound']], wait: ['Wait', ['seconds']], code: ['Run a line of code', ['code']]
+  screen: ['Show or hide a screen', ['screen', 'on']], video: ['Play a video', ['video']], sound: ['Play a sound', ['sound', 'from', 'range']], hum: ['Start or stop the sound of an object', ['target', 'on']], wait: ['Wait', ['seconds']], code: ['Run a line of code', ['code']]
 };
 
 const D = 180 / Math.PI, N = v => String(Math.round((+v || 0) * 1e4) / 1e4), q = s => JSON.stringify(String(s ?? '')).replace(/[{}]/g, ''), wrong = (o, m) => { throw Object.assign(new Error(`${o.name}: ${m}`), { unit: o.name }); };
@@ -30,7 +31,7 @@ export function actionCode(list, nameOf, pad = '  ') {
     const line = {
       message: () => a.name && `send ${q(a.name)}`, motion: () => `${to}.${on ? 'startMotion' : 'stopMotion'}()`, animate: () => a.clip && `${to}.animate(${q(a.clip)})`, colors: () => `${to}.${on ? 'startColors' : 'stopColors'}()`, show: () => `${to}.${on ? 'show' : 'hide'}()`,
       camera: () => `camera.from(${to})`, cameraBack: () => 'camera.back()', sky: () => `setSky(${q(a.sky)}, ${N(a.seconds ?? 2)})`, zone: () => a.zone && `${on ? 'loadZone' : 'unloadZone'}(${q(a.zone)})`, level: () => a.level && `loadLevel(${q(a.level)})`, next: () => 'nextLevel()', restart: () => 'restartLevel()',
-      screen: () => a.screen && `${on ? 'showScreen' : 'hideScreen'}(${q(a.screen)})`, sound: () => a.sound && `play(${q(a.sound)})`, code: () => String(a.code || '').trim()
+      screen: () => a.screen && `${on ? 'showScreen' : 'hideScreen'}(${q(a.screen)})`, sound: () => { const from = a.sound && a.from && nameOf(a.from); return a.sound && (from ? `$"${from}".play(${q(a.sound)}, ${N(a.range ?? 20)})` : `play(${q(a.sound)})`); }, hum: () => `${to}.${on ? 'startSound' : 'stopSound'}()`, code: () => String(a.code || '').trim()
     }[a.do](); if (line) out.push(line);
   }
   return out.map(l => pad + l).join('\n');
@@ -136,11 +137,11 @@ export function newMachine(o) {
 }
 function machineCode(o, m, sector) {
   const S = m.states || [], at = n => S.findIndex(s => s.name === n) + 1, used = new Set(m.links.flatMap(l => l.when.map(w => w.is))), speed = used.has('fast') || used.has('slow') || S.some(s => s.pace > 0), rise = used.has('up') || used.has('down'), heard = [...new Set(m.links.flatMap(l => l.when).filter(w => w.is === 'message' && w.v).map(w => w.v))]; if (!S.length) wrong(o, 'its state machine has no states');
-  for (const s of S) if (s.clip && !sector && !o.clips?.some(c => c.name === s.clip)) wrong(o, `state "${s.name}" plays "${s.clip}", which is not one of its animations`);
+  for (const s of S) if (s.clip && !sector && o.mesh !== 'sprite' && !o.clips?.some(c => c.name === s.clip)) wrong(o, `state "${s.name}" plays "${s.clip}", which is not one of its animations`);
   const test = w => ({ fast: () => `speed > ${N(w.v)}`, slow: () => `speed < ${N(w.v)}`, ground: () => 'self.grounded', air: () => 'not self.grounded', up: () => `rise > ${N(w.v)}`, down: () => `rise < ${N(-w.v)}`, time: () => `t > ${N(w.v)}`, end: () => 'not self.animating()', message: () => `heard${heard.indexOf(w.v)} == 1`, code: () => `(${w.v || 'false'})` })[w.is]();
   const links = i => m.links.filter(l => at(l.to) && at(l.to) !== i && (l.from === '*' ? true : at(l.from) === i)).sort((a, b) => (a.from === '*') - (b.from === '*')), go = i => links(i).map((l, k) => `${k ? ' else ' : '    '}if ${l.when.length ? l.when.map(test).join(' and ') : 'true'} { enter(${at(l.to)}) }`).join('');
   const chain = (f, skip) => S.map((s, i) => [f(s, i + 1), i + 1]).filter(([c]) => c.trim() || !skip).map(([c, i], k) => `${k ? ' else ' : '  '}if st == ${i} {\n${c}\n  }`).join('');
-  const look = (s, sp) => !s.clip ? '' : sector ? `self.picture = ${q(s.clip)}` : `self.animate(${q(s.clip)}, ${sp})`, pace = S.some(s => s.pace > 0 && !sector);
+  const flat = sector || o.mesh === 'sprite', look = (s, sp) => !s.clip ? '' : flat ? `self.picture = ${q(s.clip)}` : `self.animate(${q(s.clip)}, ${sp})`, pace = S.some(s => s.pace > 0 && !flat);
   return `var st = 0
 var t = 0
 ${speed ? 'var speed = 0\nvar wx = 0\nvar wz = 0' : ''}

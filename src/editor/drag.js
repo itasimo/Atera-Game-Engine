@@ -28,7 +28,7 @@ export function sortable(el, group, list, i, done, holder = el) {
   holder.prepend(h('span.grip', { title: 'Drag to change the order', ...lift('row', '', { sort: { group, list, i } }) }, icon('grip', 12))); return land(el, sorting(group, list, i, done));
 }
 
-const FIELDS = { sound: /sound/i, video: /video/i, picture: /^(image|picture)$/i, picture2: /^(image|picture)$/i, texture: /^(texture|wall)$/i, shape: /^mesh$/i, mesh: /^mesh$/i, screen: /screen|before this level/i, room: /^object$/i, objects: /^(object|who|attached to|zone)$/i };
+const FIELDS = { sound: /sound/i, video: /video/i, picture: /^(image|picture)$/i, picture2: /^(image|picture)$/i, texture: /^(texture|wall)$/i, shape: /^mesh$/i, mesh: /^mesh$/i, screen: /screen|before this level/i, room: /^object$/i, objects: /^(object|who|from|attached to|zone)$/i };
 /** Any list of choices takes what is one of its choices. */
 export function choice(d, el) {
   const label = el.getAttribute('aria-label') || ''; if (el.disabled || !FIELDS[d.k]?.test(label)) return null; const list = el.tagName === 'SELECT' ? [...el.options] : [...el.list.options];

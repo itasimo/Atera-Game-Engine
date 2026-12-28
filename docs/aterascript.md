@@ -67,7 +67,7 @@ Put one Bullet in the scene, with its own script: `spawn` makes copies of it.
 ## Drag and drop in the editor
 While you drag, a label says what will happen.
 
-- From the **Content Browser**: shapes, meshes, prefabs and things into the scene, or onto an object in the Outliner to attach them; scripts and textures onto an object, a room, or Details; sounds, videos, pictures, meshes and textures onto the field that uses them; pictures and videos onto a screen of the UI page, pictures onto the sky.
+- From the **Content Browser**: shapes, meshes, prefabs and things into the scene, or onto an object in the Outliner to attach them; pictures into a Polygon scene, where they become sprites; scripts, sounds and textures onto an object (textures also onto a room), or Details; sounds, videos, pictures, meshes and textures onto the field that uses them; pictures and videos onto a screen of the UI page, pictures onto the sky.
 - From the **Outliner**: onto another object to attach it, between two to change the order, onto a zone to put it there, onto empty space to detach it, onto the Content Browser to make a prefab, onto a field that asks for an object (*Object*, *Who*, *Attached to*).
 - Onto the **code**: an object writes `$Door`, a sound `play("Bell")`, a video `playVideo("Intro")`, a screen `showScreen("Menu")`.
 - The dots on the left of actions, path points and skies change their order. Screens and parts of a screen move in their lists.
@@ -141,10 +141,26 @@ Details has these sections for an object. Each one becomes a small script at exp
 - **Trigger**: a box. When somebody with a name or a tag comes in (or presses a key inside) a list of actions runs: start a movement, show a screen, play a video, change the sky, look from another object, load a zone, change level, send a message, wait… Another list runs when they leave.
 - **Movement**: along a path whose points are dragged in the view, spinning, going up and down, or following an object. It starts with the game or when asked: `$Guide.startMotion()`, `$Guide.stopMotion()`. A character walks or runs by itself while it moves, and at the end of a path more actions can run.
 - **Changing colors**: from one to the next every so many frames, at once or blended; also for the floor, ceiling or walls of a room. `$Lamp.startColors()`, `$Lamp.stopColors()`. In a script, `self.tint(k, #ff0000, #00ff00)` takes the color number `k`, from 0.
+- **Sound**: a sound that comes from the object, once or again and again. See [Sounds from a place](#sounds-from-a-place).
 - `camera.from($Eye)` looks from an object until `camera.back()`.
 
+## Sprites in the 3D scene
+In Polygon 3D, *Add > Sprites* or a picture dragged into the scene makes a flat picture that always faces the camera: trees, coins, flames, enemies. (In Sector 3D all the objects are like this.)
+- `object.picture = "ghost"` changes the picture: a ready-made one or an imported PNG, JPG or GIF. An animated GIF and the torch move by themselves.
+- *Height* is `sy`; the width follows from the picture. *Body*, `sx` and `sz`, is only for collisions. Rotations turn the direction in which it walks, not the picture.
+- A sprite gets lighter or darker from the light of the place where it is, unless it glows, and has a round shadow. It has one brightness everywhere, takes no color from the lamps, and casts no other shadow.
+- It stands on its lower edge. Seen from high above it still looks upright, like a card.
+- It works with movements, triggers, state machines (they choose the picture), `spawn()` and zones.
+
+## Sounds from a place
+`play("Bell")` is always as loud. `self.play("Bell")` comes from the object: louder when the camera is near, on the left or on the right. `self.play("Bell", 30, 80)` is heard up to 30 units away, at 80% of the volume (20 and 100 if you do not say).
+- The *Sound* section of Details gives an object its own sound, like the crackle of a fire. It starts with the game or with `$Fire.startSound()`, and ends with `$Fire.stopSound()`. While the object is too far, hidden or in a zone that is away, it does not play; a sound that repeats begins again from its start when you come back.
+- *Play a sound* in the actions of a trigger can come from an object too.
+- At most 6 of these sounds play together. If there are more, a new one takes the place of the quietest, when it is louder. With more than a minute of such sounds in all they are 3, because each one needs its own copy of them in memory.
+- Left and right are heard with two speakers or headphones. Front and back sound the same.
+
 ## State machines
-The *States* page chooses the animation of an object (its picture, in Sector 3D) by what it does. States have an animation; links between them have conditions: faster or slower than, on the ground, in the air, rising, falling, after some seconds, animation over, a message, or any expression. A link from *Any state* is followed from everywhere. Speed is measured from the place of the object, so it works for the player, for an object on a path and for any other. A script of the same object should not call `animate` too.
+The *States* page chooses the animation of an object (its picture, for sprites and in Sector 3D) by what it does. States have an animation; links between them have conditions: faster or slower than, on the ground, in the air, rising, falling, after some seconds, animation over, a message, or any expression. A link from *Any state* is followed from everywhere. Speed is measured from the place of the object, so it works for the player, for an object on a path and for any other. A script of the same object should not call `animate` too.
 
 ## Sky
 *Level Settings > Sky*: colors, a picture around the horizon (ready-made or imported, still or an animated GIF), how much it drifts, and how much the sky darkens the world. *Day and night* goes through a list of skies. `setSky("Night", 3)` changes it in 3 seconds and `setSky("", 3)` goes back; `sky.time` is the time of the day from 0 to 1. Fog follows the color of the horizon.
