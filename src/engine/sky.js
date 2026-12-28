@@ -50,7 +50,8 @@ export class SkySet {
     const L = this.lists, id = L.skC.length + 1, k = this.span, below = this.sector ? 0 : 360; this.known.set(key, id);
     L.skC.push(this.costume(svg('sky ' + id, 500, 900 + below, `<defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="${900 - k}" x2="0" y2="900"><stop offset="0" stop-color="${s.top}"/><stop offset="1" stop-color="${s.horizon}"/></linearGradient></defs><rect width="500" height="900" fill="url(#g)"/>${below ? `<rect y="899" width="500" height="${below + 1}" fill="${s.horizon}"/>` : ''}`, 250, 900)));
     const own = scene.assets?.images?.[s.picture], P = PAINTED[s.picture], turns = Math.max(1, Math.min(12, Math.round(s.turns || 1)));
-    if (own) { const f = own.frames || [own.data], first = this.costumes.length + 2; f.forEach((d, i) => this.costumes.push({ name: `sky ${id} picture ${i + 1}`, data: Uint8Array.from(atob(d), x => x.charCodeAt(0)), format: own.format, res: 1, cx: own.w / 2, cy: own.h })); L.skP.push(first); L.skN.push(f.length); L.skFps.push(own.fps || 0); L.skW.push(own.w); }
+    // resolution 2: used by Scratch as it is, while 1 is made twice as big and packed again when the project opens
+    if (own) { const f = own.frames || [own.data], first = this.costumes.length + 2; f.forEach((d, i) => this.costumes.push({ name: `sky ${id} picture ${i + 1}`, data: Uint8Array.from(atob(d), x => x.charCodeAt(0)), format: own.format, res: 2, cx: own.w / 2, cy: own.h })); L.skP.push(first); L.skN.push(f.length); L.skFps.push(own.fps || 0); L.skW.push(own.w / 2); }
     else if (P) { L.skP.push(this.costume(svg(`sky ${id} ${s.picture}`, W, P.h, P.draw(), W / 2, P.h))); L.skN.push(1); L.skFps.push(0); L.skW.push(W); } else { L.skP.push(0); L.skN.push(1); L.skFps.push(0); L.skW.push(1); }
     L.skT.push(360 / turns); L.skDrift.push(+s.drift || 0); L.skUp.push(+s.raise || 0); const dark = Math.max(0, Math.min(0.95, +s.dark || 0)); L.skA.push(dark * 100); L.skV.push(dark ? this.costume(svg('veil ' + id, 484, 364, `<rect width="484" height="364" fill="${s.veil}"/>`, 242, 182)) : 0);
     const c = rgb(s.horizon); L.skR.push(c[0]); L.skG.push(c[1]); L.skB.push(c[2]); return id;
@@ -118,9 +119,9 @@ function drawSky(y) {
   if (SKIES) {
     skyStep();
     let h = y;
-    if (h > 180) h = 180;
+    if (h > 180) h = 180; else if (h < -700) h = -700;
     if (skyMix < 1) { skyOne(skyOld, h, 0); if (skyMix > 0) skyOne(skyNow, h, (1 - skyMix) * 100); } else skyOne(skyNow, h, 0);
-  } else if (y < 180) skyOne(SKY0 + 0, y, 0);
+  } else if (y < 180) { let h = y; if (h < -700) h = -700; skyOne(SKY0 + 0, h, 0); } // above there is only the color of the top
 }
 function veil(k, much) {
   if (much > 1) { $goto(0, 0); $scale(100); $costume($at(skV, k)); $ghost(100 - much); $stamp(); $costume(none); $scale(1 / 0); }

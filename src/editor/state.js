@@ -1,5 +1,6 @@
 // The open project, the selection, and undo history.
 import { Links, topmost } from './links.js';
+import { migrate } from '../engine/world.js';
 const subs = {};
 export const on = (ev, f) => { for (const e of ev.split(' ')) (subs[e] ||= []).push(f); };
 export const emit = (ev, d) => (subs[ev] || []).forEach(f => f(d));
@@ -15,13 +16,13 @@ export const links = new Links(() => newId());
 let past = [], future = [], lastKey = null, lastAt = 0;
 const others = () => S.scene.levels?.map((l, i) => i === S.scene.level ? { ...l, data: null } : { ...l }) || null; // the data of a level that is not open is never changed, only replaced
 const sameLevels = (a, b) => a.level === b.level && a.levels?.length === b.levels?.length && (a.levels || []).every((l, i) => l.name === b.levels[i].name && l.id === b.levels[i].id && l.data === b.levels[i].data);
-const snap = () => ({ levels: others(), level: S.scene.level, core: JSON.stringify({ name: S.scene.name, objects: S.scene.objects, settings: S.scene.settings, map: S.scene.map, touch: S.scene.touch, scripts: S.scene.assets.scripts, prefabs: S.scene.assets.prefabs }), textures: { ...S.scene.assets.textures }, images: { ...S.scene.assets.images }, meshes: { ...S.scene.assets.meshes }, sounds: { ...S.scene.assets.sounds } });
+const snap = () => ({ levels: others(), level: S.scene.level, core: JSON.stringify({ name: S.scene.name, objects: S.scene.objects, settings: S.scene.settings, map: S.scene.map, touch: S.scene.touch, world: S.scene.world, screens: S.scene.screens, skies: S.scene.assets.skies, scripts: S.scene.assets.scripts, prefabs: S.scene.assets.prefabs }), textures: { ...S.scene.assets.textures }, images: { ...S.scene.assets.images }, videos: { ...S.scene.assets.videos }, meshes: { ...S.scene.assets.meshes }, sounds: { ...S.scene.assets.sounds } });
 let now = null;
 const restore = s => {
   const c = JSON.parse(s.core);
   Object.assign(S.scene, { name: c.name, objects: c.objects, settings: c.settings, ...(c.map && { map: c.map }) });
-  if (c.touch) S.scene.touch = c.touch; else delete S.scene.touch; if (!c.map) delete S.scene.map; const moved = s.level !== S.scene.level; if (s.levels) { S.scene.levels = s.levels.map(l => ({ ...l })); S.scene.level = s.level; } else { delete S.scene.levels; delete S.scene.level; }
-  S.scene.assets = { scripts: c.scripts, prefabs: c.prefabs || {}, meshes: { ...s.meshes }, sounds: { ...s.sounds }, textures: { ...s.textures }, images: { ...s.images } };
+  for (const k of ['touch', 'world', 'screens']) if (c[k]) S.scene[k] = c[k]; else delete S.scene[k]; if (!c.map) delete S.scene.map; const moved = s.level !== S.scene.level; if (s.levels) { S.scene.levels = s.levels.map(l => ({ ...l })); S.scene.level = s.level; } else { delete S.scene.levels; delete S.scene.level; }
+  S.scene.assets = { scripts: c.scripts, prefabs: c.prefabs || {}, meshes: { ...s.meshes }, sounds: { ...s.sounds }, textures: { ...s.textures }, images: { ...s.images }, videos: { ...s.videos }, skies: c.skies || {} };
   links.reset(S.scene); now = s; if (!selected()) S.sel = null;
   S.dirty = true; if (moved) emit('level'); emit('scene'); emit('select'); emit('assets'); emit('dirty');
 };
@@ -29,7 +30,7 @@ const restore = s => {
 export function commit(key = null, what = 'scene') {
   const t = Date.now(); links.follow(S.scene); links.sync(S.scene, () => layers());
   const s = snap();
-  if (s.core === now.core && sameLevels(s, now) && ['textures', 'images'].every(k => Object.keys(s[k]).join() === Object.keys(now[k]).join() && Object.keys(s[k]).every(n => s[k][n] === now[k][n])) && Object.keys(s.meshes).join() === Object.keys(now.meshes).join() && Object.keys(s.sounds).join() === Object.keys(now.sounds).join()) return;
+  if (s.core === now.core && sameLevels(s, now) && ['textures', 'images', 'videos'].every(k => Object.keys(s[k]).join() === Object.keys(now[k]).join() && Object.keys(s[k]).every(n => s[k][n] === now[k][n])) && Object.keys(s.meshes).join() === Object.keys(now.meshes).join() && Object.keys(s.sounds).join() === Object.keys(now.sounds).join()) return;
   if (!(key && key === lastKey && t - lastAt < 800)) { past.push(now); if (past.length > 100) past.shift(); }
   now = s; future = []; lastKey = key; lastAt = t; S.dirty = true;
   emit(what); emit('dirty');
@@ -38,7 +39,7 @@ export const undo = () => { if (past.length) { future.push(now); lastKey = null;
 export const redo = () => { if (future.length) { past.push(now); lastKey = null; restore(future.pop()); } };
 export function openScene(scene, path = null) {
   S.scene = scene; S.path = path; S.sel = null; S.more = []; S.dirty = false; S.open = []; S.tab = 'viewport';
-  scene.assets = { scripts: {}, meshes: {}, sounds: {}, textures: {}, images: {}, prefabs: {}, ...scene.assets };
+  scene.assets = { scripts: {}, meshes: {}, sounds: {}, textures: {}, images: {}, prefabs: {}, videos: {}, skies: {}, ...scene.assets }; scene.screens ||= []; migrate(scene);
   if (scene.type === 'sector') { scene.map.portals ||= []; scene.map.rooms.forEach(r => { r.id ||= 'r' + newId(); }); }
   scene.objects.forEach(o => { o.id ||= newId(); });
   links.reset(scene); past = []; future = []; now = snap();
@@ -61,7 +62,7 @@ export function addLevel(name, data) {
   scene.levels[scene.level] = { ...scene.levels[scene.level], data: pickData() }; scene.levels.splice(i, 0, { id: 'l' + newId(), name, data: null }); scene.level = i; put(data); changed();
 }
 export const levelData = () => structuredClone(pickData());
-export function renameLevel(name) { const { scene } = S; scene.levels ||= levels().map(l => ({ ...l })); scene.level ??= 0; scene.levels[scene.level] = { ...scene.levels[scene.level], name }; changed(); }
+export function renameLevel(name) { const { scene } = S, was = levels()[levelAt()].name; scene.levels ||= levels().map(l => ({ ...l })); scene.level ??= 0; scene.levels[scene.level] = { ...scene.levels[scene.level], name }; renamed('level', was, name); changed(); }
 export function moveLevel(by) { const { scene } = S, to = levelAt() + by; if (!scene.levels?.[to]) return; const [l] = scene.levels.splice(scene.level, 1); scene.levels.splice(to, 0, l); scene.level = to; changed(); }
 export function removeLevel() {
   const { scene } = S; if (!(scene.levels?.length > 1)) return; scene.levels.splice(scene.level, 1); const i = Math.min(scene.level, scene.levels.length - 1), { data } = scene.levels[i];
@@ -74,6 +75,15 @@ function layers() {
 export function everywhere() {
   const list = layers();
   return { objects: list.flatMap(d => d.objects), rooms: list.flatMap(d => d.map?.rooms || []) };
+}
+/** Every action of triggers, movements and buttons, in all the levels. The caller commits. */
+export function eachAction(f) { const go = l => l?.forEach(f); for (const o of everywhere().objects) { go(o.trigger?.actions); go(o.trigger?.leave); go(o.motion?.then); } for (const s of S.scene.screens || []) for (const p of s.items) go(p.actions); }
+/** Something called `from` is now called `to`: in actions, screens and settings. `to` empty: it is gone. */
+export function renamed(kind, from, to) {
+  eachAction(a => { if (a[kind] === from) a[kind] = to; }); const { scene } = S, sets = [scene.settings, ...(scene.levels || []).map(l => l.data?.settings)].filter(Boolean), w = scene.world;
+  if (kind === 'screen') { if (w.loading?.screen === from) w.loading.screen = to; for (const s of sets) if (s.loading?.screen === from) s.loading.screen = to; }
+  if (kind === 'video' && w.intro === from) w.intro = to; if (kind === 'video' || kind === 'image') for (const s of scene.screens) for (const p of s.items) if (p[kind] === from) p[kind] = to;
+  if (kind === 'image') for (const s of [...sets.map(s => s.sky), ...Object.values(scene.assets.skies || {})]) if (s?.picture === from) s.picture = to;
 }
 export const newId = () => 'o' + Math.random().toString(36).slice(2, 9);
 /** Select this one. `how`: 'toggle' adds it to the others, or takes it away. */

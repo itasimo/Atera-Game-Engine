@@ -1,5 +1,6 @@
 // The map of a game made of rooms, seen from above: draw rooms, move corners and walls, place things, join walls with portals.
 import { h, menu, toast } from './dom.js';
+import { samples } from '../engine/components.js';
 import { S, on, emit, commit, select, selected, chosen, newId } from './state.js';
 import { roomAt, inside } from '../sector/map.js';
 import { NEW_ROOM } from '../sector/bake.js';
@@ -37,7 +38,7 @@ export class MapView {
   snap(v) { const s = S.snap ? 0.5 : 0.05; return Math.round(v / s) * s; }
   at(e) { const r = this.canvas.getBoundingClientRect(); return [(e.clientX - r.left - r.width / 2) / this.k + this.cx, -(e.clientY - r.top - r.height / 2) / this.k + this.cz]; }
   px([x, z]) { return [(x - this.cx) * this.k + this.w / 2, -(z - this.cz) * this.k + this.h / 2]; }
-  thingAt(p) { return S.scene.objects.findLast(o => !o.hiddenInEditor && Math.hypot(o.x - p[0], o.z - p[1]) < Math.max(o.sx / 2, 9 / this.k)); }
+  thingAt(p) { return S.scene.objects.findLast(o => !o.hiddenInEditor && Math.hypot(o.x - p[0], o.z - p[1]) < Math.max(o.trigger ? 0 : o.sx / 2, 9 / this.k)); }
   wallAt(p, rooms = S.scene.map.rooms) { let best = null; for (const r of rooms) r.points.forEach((a, i) => { const [d, t] = dist(p, a, r.points[(i + 1) % r.points.length]); if (d * this.k < 8 && (!best || d < best.d - 1e-6 || (Math.abs(d - best.d) < 1e-6 && inside(r.points, ...p)))) best = { r, i, d, t }; }); return best; }
 
   down(e) {
@@ -47,6 +48,7 @@ export class MapView {
     if (S.tool === 'poly') { const d = this.draft ||= []; if (d.length > 2 && same(d[0], q)) this.closePoly(); else if (!d.length || !same(d.at(-1), q)) d.push(q); this.draw(); return; }
     if (S.tool === 'portal') { const w = this.wallAt(p); if (!w) { this.link = null; this.draw(); return; } if (!this.link) this.link = w; else this.join(this.link, w); this.draw(); return; }
     const cam = S.scene.settings.camera; if (Math.hypot(cam.x - p[0], cam.z - p[1]) * this.k < 11) { this.drag = { kind: 'camera' }; return; }
+    const own = S.scene.objects.find(o => o.id === S.sel && o.motion?.type === 'path'), n0 = own ? own.motion.points.findIndex(q => Math.hypot(own.x + q[0] - p[0], own.z + q[2] - p[1]) * this.k < 9) : -1; if (n0 >= 0) { this.drag = { kind: 'point', o: own, i: n0 }; return; }
     const o = this.thingAt(p); if (o) { const more = e.ctrlKey || e.metaKey || e.shiftKey; if (more || !(o.id === S.sel || S.more.includes(o.id))) select(o.id, more ? 'toggle' : undefined); this.wall = -1; this.drag = { kind: 'thing', o, dx: o.x - p[0], dz: o.z - p[1] }; return; }
     const r = selectedRoom();
     if (r) {
@@ -61,6 +63,7 @@ export class MapView {
     if (d.kind === 'pan') { const x = e.clientX - d.x, y = e.clientY - d.y; if (Math.abs(x) + Math.abs(y) > 2) this.panned = true; this.cx -= x / this.k; this.cz += y / this.k; d.x = e.clientX; d.y = e.clientY; }
     if (d.kind === 'room') d.b = q;
     if (d.kind === 'thing') { const x = this.snap(p[0] + d.dx), z = this.snap(p[1] + d.dz), up = d.o.y - this.floorAt(d.o.x, d.o.z); if (x !== d.o.x || z !== d.o.z) { for (const q of chosen()) if (q !== d.o) { const h = q.y - this.floorAt(q.x, q.z); q.x += x - d.o.x; q.z += z - d.o.z; q.y = this.floorAt(q.x, q.z) + h; } d.o.x = x; d.o.z = z; if (d.o.picture === 'button') this.stick(d.o, p); d.o.y = this.floorAt(d.o.x, d.o.z) + up; d.moved = true; emit('transform'); } }
+    if (d.kind === 'point') { const w = d.o.motion.points[d.i], x = q[0] - d.o.x, z = q[1] - d.o.z; if (w[0] !== x || w[2] !== z) { w[0] = +x.toFixed(3); w[2] = +z.toFixed(3); d.moved = true; } }
     if (d.kind === 'camera') { const c = S.scene.settings.camera, up = c.y - this.floorAt(c.x, c.z); if (c.x !== q[0] || c.z !== q[1]) { [c.x, c.z] = q; c.y = this.floorAt(...q) + up; d.moved = true; } }
     if (d.kind === 'corner' && !same(d.r.points[d.i], q)) { d.r.points[d.i] = q; d.moved = true; }
     if (d.kind === 'wall') { // along its own direction
@@ -73,7 +76,7 @@ export class MapView {
   up() {
     const d = this.drag; this.drag = null; if (!d) return;
     if (d.kind === 'room' && d.b && Math.abs(d.a[0] - d.b[0]) > 0.1 && Math.abs(d.a[1] - d.b[1]) > 0.1) { const [x0, x1] = [d.a[0], d.b[0]].sort((a, b) => a - b), [z0, z1] = [d.a[1], d.b[1]].sort((a, b) => a - b); this.addRoom([[x0, z0], [x1, z0], [x1, z1], [x0, z1]]); }
-    if (d.moved) commit(); this.draw();
+    if (d.moved) { commit(); if (d.kind === 'point') emit('details'); } this.draw();
   }
   double(e) {
     if (S.tool === 'poly') return this.closePoly(); if (S.tool !== 'translate') return; const r = selectedRoom(), p = this.at(e), w = r && this.wallAt(p, [r]);
@@ -119,8 +122,13 @@ export class MapView {
       const m = this.px([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]), u = s.points[q.wall], v = s.points[(q.wall + 1) % s.points.length], n = this.px([(u[0] + v[0]) / 2, (u[1] + v[1]) / 2]); g.lineWidth = 1.2; g.setLineDash([5, 5]); g.beginPath(); g.moveTo(...m); g.quadraticCurveTo((m[0] + n[0]) / 2 + (n[1] - m[1]) * 0.18, (m[1] + n[1]) / 2 - (n[0] - m[0]) * 0.18, ...n); g.stroke(); g.setLineDash([]); }
     g.textAlign = 'center'; g.textBaseline = 'middle';
     for (const r of M.rooms) { const X = r.points.map(p => p[0]), Z = r.points.map(p => p[1]), W = (Math.max(...X) - Math.min(...X)) * k, T = (Math.max(...Z) - Math.min(...Z)) * k; if (W < 56 || T < 30) { if (r !== sel) continue; } const [x, y] = this.px([(Math.min(...X) + Math.max(...X)) / 2, Math.max(...Z)]); g.font = '11.5px system-ui,sans-serif'; g.fillStyle = r === sel ? '#ffd08a' : 'rgba(255,255,255,.75)'; g.fillText(r.name, x, y + 12); if (T > 44) { g.font = '10.5px system-ui,sans-serif'; g.fillStyle = 'rgba(255,255,255,.45)'; g.fillText(+r.ceiling <= +r.floor ? 'closed' : `${+(+r.floor).toFixed(2)} to ${+(+r.ceiling).toFixed(2)}${r.sky ? ' (sky)' : ''}`, x, y + 26); } }
+    for (const [n, z] of Object.entries(M.zones || {})) if (z.loading === 'area' && z.box && M.rooms.some(r => r.zone === n)) { const b = z.box, [x0, y0] = this.px([b.sx == null ? -1e3 : (b.x || 0) - b.sx / 2, b.sz == null ? 1e3 : (b.z || 0) + b.sz / 2]), [x1, y1] = this.px([b.sx == null ? 1e3 : (b.x || 0) + b.sx / 2, b.sz == null ? -1e3 : (b.z || 0) - b.sz / 2]); g.strokeStyle = sel?.zone === n ? '#46d9ff' : 'rgba(70,217,255,.4)'; g.lineWidth = 1.5; g.setLineDash([7, 5]); g.strokeRect(x0, y0, x1 - x0, y1 - y0); g.setLineDash([]); g.textAlign = 'left'; g.fillStyle = '#46d9ff'; g.font = '11px system-ui,sans-serif'; g.fillText('Area of ' + n, x0 + 6, y0 + 10); g.textAlign = 'center'; }
+    for (const o of S.scene.objects) if (!o.hiddenInEditor) {
+      if (o.trigger) { const [x, y] = this.px([o.x, o.z]), w2 = (o.sx || 1) * k, t2 = (o.sz ?? o.sx ?? 1) * k; g.fillStyle = 'rgba(125,255,106,.1)'; g.strokeStyle = o.id === S.sel ? '#7dff6a' : 'rgba(125,255,106,.5)'; g.lineWidth = 1.5; g.fillRect(x - w2 / 2, y - t2 / 2, w2, t2); g.strokeRect(x - w2 / 2, y - t2 / 2, w2, t2); }
+      const s = o.motion?.type === 'path' && samples(o.motion); if (s) { const on = o.id === S.sel; g.strokeStyle = on ? '#ff7ad9' : 'rgba(255,122,217,.45)'; g.lineWidth = 2; g.beginPath(); s.x.forEach((x, i) => g[i ? 'lineTo' : 'moveTo'](...this.px([o.x + x, o.z + s.z[i]]))); g.stroke(); if (on) for (const p of o.motion.points) { g.fillStyle = '#ff7ad9'; g.beginPath(); g.arc(...this.px([o.x + p[0], o.z + p[2]]), 5, 0, 7); g.fill(); } }
+    }
     for (const o of S.scene.objects) {
-      if (o.hiddenInEditor) continue; const [x, y] = this.px([o.x, o.z]), a = (o.ry || 0) * Math.PI / 180, R = Math.max(8, o.sx * k / 2), on = o.id === S.sel || S.more.includes(o.id);
+      if (o.hiddenInEditor) continue; const [x, y] = this.px([o.x, o.z]), a = (o.ry || 0) * Math.PI / 180, R = o.trigger ? 8 : Math.max(8, o.sx * k / 2), on = o.id === S.sel || S.more.includes(o.id);
       if (o.picture === 'button') { const tx = Math.cos(a) * R * 0.8, ty = Math.sin(a) * R * 0.8; g.strokeStyle = on ? '#f0a83c' : o.on ? '#58e078' : '#ff6a5a'; g.lineWidth = 5; g.beginPath(); g.moveTo(x - tx, y - ty); g.lineTo(x + tx, y + ty); g.stroke(); g.lineWidth = 2; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.sin(a) * 9, y - Math.cos(a) * 9); g.stroke(); continue; }
       g.beginPath(); g.arc(x, y, R, 0, 7); g.fillStyle = on ? 'rgba(240,168,60,.28)' : 'rgba(20,22,26,.55)'; g.fill(); g.strokeStyle = on ? '#f0a83c' : o.picture && o.picture !== 'none' ? 'rgba(255,255,255,.5)' : '#6db3ff'; g.lineWidth = on ? 2 : 1; g.stroke();
       g.beginPath(); g.moveTo(x + Math.sin(a) * R, y - Math.cos(a) * R); g.lineTo(x + Math.sin(a) * (R + 7), y - Math.cos(a) * (R + 7)); g.stroke();

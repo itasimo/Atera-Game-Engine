@@ -25,7 +25,7 @@ export function parentsOf(objects) {
 /** Everything attached to this object, near and far, parents first. */
 export function below(objects, id) { const out = [], go = q => { for (const o of objects) if (o.parent === q && !out.includes(o) && o.id !== id) { out.push(o); go(o.id); } }; go(id); return out; }
 /** New ids for a set of objects that is copied; the links between them, and the poses, follow. */
-export function copyTree(list, newId) { const ids = new Map(list.map(o => [o.id, newId(o)])); return list.map(o => { const c = structuredClone(o); c.id = ids.get(o.id); if (ids.has(o.parent)) c.parent = ids.get(o.parent); for (const a of c.clips || []) for (const k of a.keys) k.pose = Object.fromEntries(Object.entries(k.pose).map(([id, v]) => [ids.get(id) || id, v])); return c; }); }
+export function copyTree(list, newId) { const ids = new Map(list.map(o => [o.id, newId(o)])); return list.map(o => { const c = structuredClone(o); c.id = ids.get(o.id); if (ids.has(o.parent)) c.parent = ids.get(o.parent); for (const a of c.clips || []) for (const k of a.keys) k.pose = Object.fromEntries(Object.entries(k.pose).map(([id, v]) => [ids.get(id) || id, v])); for (const a of [c.motion, ...(c.motion?.then || []), ...(c.trigger?.actions || []), ...(c.trigger?.leave || [])]) if (ids.has(a?.target)) a.target = ids.get(a.target); return c; }); }
 /** What is attached to something that moves, moves too. */
 export function moveTogether(scene) {
   const p = parentsOf(scene.objects); if (p.every(k => k < 0)) return scene; const moves = i => i >= 0 && (scene.objects[i].mobility === 'movable' || moves(p[i]));

@@ -129,9 +129,9 @@ export const CONDITIONS = { fast: ['Moves faster than', 'units/s'], slow: ['Move
 /** For a character that walks, runs, jumps and falls, with the animations it has. */
 export function newMachine(o) {
   const has = (...w) => clipLike(o, ...w), idle = has(/idle/i, /stand/i) || o.clips?.[0]?.name || '', walk = has(/walk/i, /move/i), run = has(/run/i), jump = has(/jump/i), fall = has(/fall/i) || jump, states = [{ name: 'Idle', clip: idle, x: 40, y: 150 }], links = [], link = (from, to, ...when) => links.push({ from, to, when });
-  if (walk) { states.push({ name: 'Walk', clip: walk, pace: 4, x: 260, y: 150 }); link('Idle', 'Walk', { is: 'fast', v: 0.3 }); link('Walk', 'Idle', { is: 'slow', v: 0.3 }); }
-  if (run && walk) { states.push({ name: 'Run', clip: run, x: 480, y: 150 }); link('Walk', 'Run', { is: 'fast', v: 5.5 }); link('Run', 'Walk', { is: 'slow', v: 5.5 }); }
-  if (jump) { states.push({ name: 'Jump', clip: jump, x: 260, y: 20 }, { name: 'Fall', clip: fall, x: 480, y: 20 }); link('*', 'Jump', { is: 'air' }, { is: 'up', v: 1 }); link('*', 'Fall', { is: 'air' }, { is: 'down', v: 3 }); link('Jump', 'Fall', { is: 'down', v: 0.5 }); link('Jump', 'Idle', { is: 'ground' }); link('Fall', 'Walk', { is: 'ground' }, { is: 'fast', v: 0.3 }); link('Fall', 'Idle', { is: 'ground' }); if (!walk) links.splice(links.findIndex(l => l.to === 'Walk'), 1); }
+  if (walk) { states.push({ name: 'Walk', clip: walk, pace: 4, x: 310, y: 150 }); link('Idle', 'Walk', { is: 'fast', v: 0.3 }); link('Walk', 'Idle', { is: 'slow', v: 0.3 }); }
+  if (run && walk) { states.push({ name: 'Run', clip: run, x: 580, y: 150 }); link('Walk', 'Run', { is: 'fast', v: 5.5 }); link('Run', 'Walk', { is: 'slow', v: 5.5 }); }
+  if (jump) { states.push({ name: 'Jump', clip: jump, x: 310, y: 20 }, { name: 'Fall', clip: fall, x: 580, y: 20 }); link('*', 'Jump', { is: 'air' }, { is: 'up', v: 1 }); link('*', 'Fall', { is: 'air' }, { is: 'down', v: 3 }); link('Jump', 'Fall', { is: 'down', v: 0.5 }); link('Jump', 'Idle', { is: 'ground' }); link('Fall', 'Walk', { is: 'ground' }, { is: 'fast', v: 0.3 }); link('Fall', 'Idle', { is: 'ground' }); if (!walk) links.splice(links.findIndex(l => l.to === 'Walk'), 1); }
   return { states, links };
 }
 function machineCode(o, m, sector) {

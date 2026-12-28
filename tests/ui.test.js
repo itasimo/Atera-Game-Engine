@@ -33,7 +33,7 @@ test('movements: path once, looping, back and forth, spin and bob, started by a 
 test('colors: one after the other, slowly, and started by an action; rooms too', async () => {
   assert.equal(shadesOf({ list: ['#000000', '#ffffff'], every: 10, smooth: true }).length, 10);
   const g = scene([o('Lamp', [0, 0, 0], { colors: { list: ['#ff0000', '#00ff00'], every: 3 } }), o('Off', [3, 0, 0], { colors: { list: ['#ff0000', '#00ff00'], every: 1, start: 'wait' } }), o('G', [0, 5, 0], scr('g.as'))], { 'g.as': 'var n = 0\non update {\n  n += 1\n  if n == 10 { $Off.startColors() }\n  log("{$Lamp.color} {$Off.color}")\n}\n' });
-  const r = await start(g); r.step(16); if (process.env.SEE) console.log(r.log(), r.V.oTint.value); const rows = r.log().map(l => l.split(' ')); const lamp = rows.map(x => x[0]); assert.equal(new Set(lamp.slice(3)).size, 2); assert.equal(new Set(rows.slice(0, 10).map(x => x[1])).size, 1); assert.ok(new Set(rows.slice(10).map(x => x[1])).size > 1);
+  const r = await start(g); r.step(16); const rows = r.log().map(l => l.split(' ')); const lamp = rows.map(x => x[0]); assert.equal(new Set(lamp.slice(3)).size, 2); assert.equal(new Set(rows.slice(0, 10).map(x => x[1])).size, 1); assert.ok(new Set(rows.slice(10).map(x => x[1])).size > 1);
   const s = rooms([thing('M', 2)], {}), R = s.map.rooms[0]; R.colors = { what: 'floor', list: ['#ff0000', '#0000ff'], every: 2 }; const q = await start(s), seen = new Set(); for (let i = 0; i < 10; i++) { q.step(); seen.add(q.at('sFM', 0)); } assert.ok(seen.size >= 2);
 });
 test('state machine: walks, jumps and falls from how it moves, in both types of project', async () => {

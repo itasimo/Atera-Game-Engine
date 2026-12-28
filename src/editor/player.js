@@ -19,6 +19,7 @@ export class Player {
     vm.attachRenderer(this.renderer);
     vm.attachV2BitmapAdapter({ // bitmap costumes: draw to the requested size
       resize(img, w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(img, 0, 0, w, h); return c; },
+      convertDataURIToBinary: uri => Uint8Array.from(atob(uri.split(',')[1]), x => x.charCodeAt(0)),
       convertResolution1Bitmap: (uri, done) => done(null, uri)
     });
     try { const A = pick(await import('scratch-audio')); vm.attachAudioEngine(this.audio = new (A.AudioEngine || A)()); } catch (e) { console.warn('No sound:', e); }

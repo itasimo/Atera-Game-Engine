@@ -5,6 +5,9 @@ import { meshOf, DEFAULT_SETTINGS, DEFAULT_LIGHT, realTime } from '../engine/bak
 import { normal } from '../engine/meshes.js';
 import { mapper } from '../engine/texture.js';
 import { strip } from './textures.js';
+import { samples } from '../engine/components.js';
+import { skyOf } from '../engine/sky.js';
+import { paintSky } from './sky.js';
 import { S, on, select, commit, emit, selected, chosenRoots, links } from './state.js';
 
 const D = Math.PI / 180;
@@ -21,7 +24,7 @@ export class Viewport {
     this.uniforms = { sun: { value: new THREE.Vector3() }, amb: { value: 0.35 }, sunColor: { value: new THREE.Color(1, 1, 1) }, nd: { value: 0 }, nl: { value: 0 }, lp: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) }, ld: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) }, lc: { value: Array.from({ length: 8 }, () => new THREE.Vector3()) } };
     this.baked = new Map(); this.maps = new Map();
     this.items = new Map(); this.geo = new Map();
-    this.camIcon = this.makeCamIcon(); this.scene.add(this.camIcon);
+    this.camIcon = this.makeCamIcon(); this.scene.add(this.camIcon); this.guides = new THREE.Group(); this.scene.add(this.guides); this.point = null;
     const t = this.gizmo = new TransformControls(this.cam, r.domElement); t.setSize(0.85); this.scene.add(t.getHelper());
     t.addEventListener('dragging-changed', e => { this.dragging = e.value; if (!e.value) this.applyGizmo(true); });
     t.addEventListener('objectChange', () => this.applyGizmo(false));
@@ -69,7 +72,7 @@ export class Viewport {
     const st = this.settings(), sun = st.sun;
     this.uniforms.sun.value.set(Math.sin(sun.yaw * D) * Math.cos(sun.pitch * D), Math.sin(sun.pitch * D), -Math.cos(sun.yaw * D) * Math.cos(sun.pitch * D));
     this.uniforms.amb.value = sun.ambient; this.uniforms.sunColor.value.set(sun.color);
-    this.scene.background = this.skyTexture(st.sky);
+    this.scene.background = this.skyTexture(skyOf(S.scene.settings, S.scene.assets));
     const real = realTime, lamps = S.scene.objects.filter(o => o.light && o.visible !== false).sort((a, b) => real(b) - real(a)).slice(0, 8); this.uniforms.nl.value = lamps.length; this.uniforms.nd.value = lamps.filter(real).length;
     lamps.forEach((o, i) => { const l = { ...DEFAULT_LIGHT, ...o.light }, c = new THREE.Color(l.color), e = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(o.rx * D, -o.ry * D, o.rz * D, 'YXZ')); this.uniforms.lp.value[i].set(o.x, o.y, -o.z, l.range); this.uniforms.ld.value[i].set(e.x, e.y, e.z, l.type === 'spot' ? Math.cos(l.angle * D / 2) : -2); this.uniforms.lc.value[i].set(c.r, c.g, c.b).multiplyScalar(l.intensity); });
     const seen = new Set();
@@ -77,7 +80,7 @@ export class Viewport {
       seen.add(o.id); let it = this.items.get(o.id);
       if (!it) { it = new THREE.Mesh(undefined, this.material()); it.userData.id = o.id; it.rotation.order = 'YXZ'; this.items.set(o.id, it); this.scene.add(it); }
       const g = this.geometry(o);
-      if (it.geometry !== g || it.userData.empty !== !!g.empty || it.userData.zone !== !!o.zone) { it.geometry = g; it.userData.empty = !!g.empty; it.userData.zone = !!o.zone; it.getObjectByName('mark')?.removeFromParent(); if (g.empty) { it.add(o.zone ? this.zoneMark() : this.emptyMark()); } this.outline(it); }
+      if (it.geometry !== g || it.userData.empty !== !!g.empty || it.userData.zone !== this.boxKind(o)) { it.geometry = g; it.userData.empty = !!g.empty; it.userData.zone = this.boxKind(o); it.getObjectByName('mark')?.removeFromParent(); if (g.empty) { it.add(this.boxKind(o) ? this.zoneMark(this.boxKind(o)) : this.emptyMark()); } this.outline(it); }
       this.put(it, o);
       const look = [o.texture && strip(o.texture, o.color || '#c8c8c8', true).key, o.textureSize].join(); if (it.userData.look !== look) { it.userData.look = look; it.material.dispose(); it.material = this.material(this.texture(o)); }
       const u = it.material.uniforms; u.color.value.set(o.color || '#c8c8c8'); u.over.value = o.overrideColor ? 1 : 0; u.glow.value = o.glow ? 1 : 0;
@@ -85,7 +88,7 @@ export class Viewport {
     }
     for (const [id, it] of this.items) if (!seen.has(id)) { if (this.gizmo.object === it) this.gizmo.detach(); it.removeFromParent(); this.items.delete(id); this.dropBaked(id); }
     const c = st.camera; this.camIcon.position.set(c.x, c.y, -c.z); this.camIcon.rotation.set(c.pitch * D, -c.yaw * D, 0, 'YXZ');
-    this.pick();
+    this.guide(); this.pick();
   }
   put(it, o) { if (this.dragging && this.gizmo.object === it) return; const p = this.pose?.get(o.id) || o; it.position.set(p.x, p.y, -p.z); it.rotation.set(p.rx * D, -p.ry * D, p.rz * D); it.scale.set(o.sx || 0.001, o.sy || 0.001, o.sz || 0.001); }
   place() { for (const o of S.scene.objects) { const it = this.items.get(o.id); if (it) { this.put(it, o); this.useBaked(it, o); } } }
@@ -125,12 +128,28 @@ export class Viewport {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); const e = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: l.color, transparent: true, opacity: 0.7 })); e.name = 'sel'; e.visible = o.id === S.sel; e.scale.set(1 / (o.sx || 1), 1 / (o.sy || 1), 1 / (o.sz || 1)); it.add(e);
   }
   emptyMark() { const g = new THREE.BufferGeometry(); const a = 0.35; g.setAttribute('position', new THREE.Float32BufferAttribute([-a, 0, 0, a, 0, 0, 0, -a, 0, 0, a, 0, 0, 0, -a, 0, 0, a], 3)); const l = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xffd23f })); l.name = 'mark'; return l; }
-  zoneMark() { const l = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), new THREE.LineBasicMaterial({ color: 0x46d9ff })); l.name = 'mark'; return l; }
+  boxKind(o) { return o.zone ? 0x46d9ff : o.trigger && o.mesh === 'empty' ? 0x7dff6a : 0; }
+  zoneMark(color) { const l = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), new THREE.LineBasicMaterial({ color })); l.name = 'mark'; return l; }
   outline(it) { it.getObjectByName('sel')?.removeFromParent(); if (it.userData.empty) return; const e = new THREE.LineSegments(new THREE.EdgesGeometry(it.geometry, 10), new THREE.LineBasicMaterial({ color: 0xffa31a })); e.name = 'sel'; e.visible = false; it.add(e); }
-  skyTexture(s) { const k = s.enabled + s.top + s.horizon; if (this.skyKey === k) return this.scene.background; this.skyKey = k; const c = document.createElement('canvas'); c.width = 2; c.height = 256; const x = c.getContext('2d'), g = x.createLinearGradient(0, 0, 0, 256); g.addColorStop(0, s.enabled ? s.top : s.horizon); g.addColorStop(0.6, s.horizon); x.fillStyle = g; x.fillRect(0, 0, 2, 256); return new THREE.CanvasTexture(c); }
-  pick() { for (const [id, it] of this.items) { const l = it.getObjectByName('sel'); if (l) { const on = id === S.sel || S.more.includes(id); l.visible = on; } } const it = this.items.get(S.sel); if (it) this.gizmo.attach(it); else this.gizmo.detach(); }
+  skyTexture(s) {
+    const c = this.skyCanvas ||= Object.assign(document.createElement('canvas'), { width: 1024, height: 512 }), k = JSON.stringify([s.enabled, s.top, s.horizon, s.picture, s.turns, s.raise]); if (this.skyKey === k) return this.scene.background; this.skyKey = k;
+    const t = new THREE.CanvasTexture(c), draw = () => { if (this.skyKey === k) { paintSky(c, s, draw); t.needsUpdate = true; } }; t.mapping = THREE.EquirectangularReflectionMapping; this.scene.background?.dispose?.(); draw(); return t;
+  }
+  /** Paths of the objects that move along one, with the points of the selected one, and the areas of the zones. */
+  guide() {
+    if (this.dragging && this.gizmo.object?.userData.guide) return; for (const g of [...this.guides.children]) { g.geometry?.dispose(); g.removeFromParent(); }
+    for (const o of S.scene.objects) if (o.motion?.type === 'path' && !o.hiddenInEditor) {
+      const on = o.id === S.sel, base = this.pathBase(o), s = samples(o.motion); if (s) { const g = new THREE.BufferGeometry().setFromPoints(s.x.map((x, i) => new THREE.Vector3(x, s.y[i], -s.z[i]).applyMatrix4(base))); const l = new THREE.Line(g, new THREE.LineBasicMaterial({ color: 0xff7ad9, transparent: true, opacity: on ? 1 : 0.4 })); l.userData.line = o.id; this.guides.add(l); }
+      if (on) o.motion.points.forEach((p, i) => { const m = new THREE.Mesh(this.ball ||= new THREE.SphereGeometry(0.16, 12, 8), new THREE.MeshBasicMaterial({ color: this.point?.i === i ? 0xffffff : 0xff7ad9, depthTest: false })); m.renderOrder = 9; m.position.set(p[0], p[1], -p[2]).applyMatrix4(base); m.userData.guide = { id: o.id, i }; this.guides.add(m); });
+    } else if (o.zone?.loading === 'area' && o.zone.box && !o.hiddenInEditor) { const b = o.zone.box, l = this.zoneMark(0xffb03a), v = k => b['s' + k] == null ? [0, 400] : [b[k] || 0, b['s' + k]], [x, y, z] = ['x', 'y', 'z'].map(v); l.position.set(x[0], y[0], -z[0]); l.scale.set(x[1], y[1], z[1]); l.material.transparent = true; l.material.opacity = o.id === S.sel ? 1 : 0.35; l.userData.guide = { id: o.id, area: true }; this.guides.add(l); }
+  }
+  pathBase(o) { const up = S.scene.objects.find(q => q.id === o.parent), at = new THREE.Vector3(o.x, o.y, -o.z), turn = up ? new THREE.Quaternion().setFromEuler(new THREE.Euler(up.rx * D, -up.ry * D, up.rz * D, 'YXZ')) : new THREE.Quaternion(); return new THREE.Matrix4().compose(at, turn, new THREE.Vector3(1, 1, 1)); }
+  handle() { const p = this.point; return p && p.id === S.sel ? this.guides.children.find(g => g.userData.guide && (p.area ? g.userData.guide.area && g.userData.guide.id === p.id : g.userData.guide.i === p.i)) : null; }
+  editArea(id) { this.point = { id, area: true }; this.pick(); }
+  pick() { if (this.point && this.point.id !== S.sel) this.point = null; if (this.drawnFor !== S.sel) { this.drawnFor = S.sel; if (S.scene) this.guide(); } for (const [id, it] of this.items) { const l = it.getObjectByName('sel'); if (l) { const on = id === S.sel || S.more.includes(id); l.visible = on; } } const it = this.handle() || this.items.get(S.sel); if (it) this.gizmo.attach(it); else this.gizmo.detach(); }
   tool() { const g = this.gizmo; g.enabled = S.tool !== 'select'; g.getHelper().visible = S.tool !== 'select'; if (S.tool !== 'select') g.setMode(S.tool); g.setSpace(S.tool === 'translate' ? 'world' : 'local'); g.setTranslationSnap(S.snap ? 0.25 : null); g.setRotationSnap(S.snap ? 15 * D : null); g.setScaleSnap(S.snap ? 0.25 : null); }
   applyGizmo(done) {
+    const guide = this.gizmo.object?.userData.guide; if (guide) { const g = this.gizmo.object, o = S.scene.objects.find(x => x.id === guide.id), r = v => +v.toFixed(3); if (!o) return; if (guide.area) { const b = o.zone.box, v = { x: g.position.x, y: g.position.y, z: -g.position.z }; for (const k of ['x', 'y', 'z']) if (b['s' + k] != null) { b[k] = r(v[k]); b['s' + k] = r(Math.max(0.5, Math.abs(g.scale[k]))); } } else { const v = g.position.clone().applyMatrix4(this.pathBase(o).invert()); o.motion.points[guide.i] = [r(v.x), r(v.y), r(-v.z)]; const l = this.guides.children.find(q => q.userData.line === o.id), s = samples(o.motion); if (l && s) { l.geometry.dispose(); const base = this.pathBase(o); l.geometry = new THREE.BufferGeometry().setFromPoints(s.x.map((x, i) => new THREE.Vector3(x, s.y[i], -s.z[i]).applyMatrix4(base))); } } if (done) { this.dragging = false; commit(); emit('details'); } return; }
     const it = this.gizmo.object, o = it && S.scene.objects.find(x => x.id === it.userData.id); if (!o) return; const r = v => +v.toFixed(4), e = new THREE.Euler().setFromQuaternion(it.quaternion, 'YXZ'), was = { ...o };
     if (this.pose?.has(o.id)) { if (S.tool !== 'scale') { this.onPose?.(o.id, { x: r(it.position.x), y: r(it.position.y), z: r(-it.position.z), rx: r(e.x / D), ry: r(-e.y / D), rz: r(e.z / D) }); if (done) commit(); return; } }
     if (S.tool === 'translate') { o.x = r(it.position.x); o.y = r(it.position.y); o.z = r(-it.position.z); }
@@ -178,8 +197,10 @@ export class Viewport {
     const p = ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
     return p && p.distanceTo(this.pos) < 200 ? { id: null, point: [q(p.x), 0, q(-p.z)] } : null;
   }
+  ballAt(e) { const r = this.renderer.domElement.getBoundingClientRect(), ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), this.cam); return ray.intersectObjects(this.guides.children.filter(g => g.isMesh))[0]?.object.userData.guide || null; }
   /** The first click takes the whole thing, another one the part under the mouse. */
   click(e) {
+    const ball = this.ballAt(e); if (ball) { this.point = ball; this.guide(); return this.pick(); } if (this.point) { this.point = null; this.guide(); this.pick(); }
     let id = this.hit(e)?.id || null; const more = e.ctrlKey || e.metaKey || e.shiftKey; if (!id) { if (!more) select(null); return; }
     if (!this.pose) { const by = new Map(S.scene.objects.map(o => [o.id, o])), up = []; for (let o = by.get(id); o && !up.includes(o.id); o = by.get(o.parent)) up.push(o.id); if (!up.includes(S.sel)) { const s = by.get(S.sel)?.parent; if (!s || !up.includes(s)) id = up.at(-1); } }
     select(id, more ? 'toggle' : undefined);

@@ -53,7 +53,7 @@ export class Screens {
     const svg = (at, k) => { const m = 1; return svgAsset(`${p.type} ${this.costumes.length + (k || 0)}`, partSvg(p, at), p.w / 2 * m, p.h / 2); }, wrong = m => { throw Object.assign(new Error(m), { unit: 'screens' }); };
     if (p.type === 'image' || p.type === 'film') {
       const a = p.type === 'image' ? this.assets.images?.[p.image] : this.assets.videos?.[p.video]; if (!a) { if (!p.image && !p.video) return; wrong(`Screen "${s.name}": "${p.image || p.video}" does not exist`); }
-      const f = a.frames || [a.data]; c = this.picture(p.type + (p.image || p.video), () => f.map((d, i) => ({ name: `${p.image || p.video}${i ? ' ' + (i + 1) : ''}`, data: bytes(d), format: a.format, res: 1, cx: a.w / 2, cy: a.h / 2 }))); n = f.length; fps = a.fps || 8; size = Math.min(p.w / a.w, p.h / a.h) * 100;
+      const f = a.frames || [a.data]; c = this.picture(p.type + (p.image || p.video), () => f.map((d, i) => ({ name: `${p.image || p.video}${i ? ' ' + (i + 1) : ''}`, data: bytes(d), format: a.format, res: 2, cx: a.w / 2, cy: a.h / 2 }))); n = f.length; fps = a.fps || 8; size = Math.min(p.w / a.w, p.h / a.h) * 200;
     } else if (kind === 'load') { n = STEPS + 1; c = this.picture(JSON.stringify([p.type, partSvg(p, 0), partSvg(p, 1)]), () => Array.from({ length: n }, (_, i) => svg(i / STEPS, i))); fps = -1; }
     else c = this.picture(partSvg(p, +p.value || 0), () => [svg(+p.value || 0)]);
     const row = { itC: c, itX: +p.x || 0, itY: +p.y || 0, itS: size, itG: +p.clear || 0, itIn: Object.keys(ENTER).indexOf(p.enter || 'none'), itLoop: Object.keys(LOOPS).indexOf(p.loop || 'none'), itN: n, itFps: fps, itW: p.w / 2, itH: p.h / 2, itB: p.type === 'button' ? 1 : 0, itP: screen, itO: p.type === 'button' || p.enter && p.enter !== 'none' || p.loop && p.loop !== 'none' || n > 1 ? 1 : 0 };
@@ -124,9 +124,9 @@ export class Screens {
       });
     }
     if (films && this.films.length) {
-      const costumes = [this.costumes[0]], from = [], sounds = []; for (const f of this.films) { from.push(costumes.length + 1); f.frames.forEach((d, i) => costumes.push({ name: `${f.name} ${i + 1}`, data: bytes(d), format: f.format, res: 1, cx: f.w / 2, cy: f.h / 2 })); if (f.sound && this.assets.sounds?.[f.sound] && !sounds.includes(f.sound)) sounds.push(f.sound); }
+      const costumes = [this.costumes[0]], from = [], sounds = []; for (const f of this.films) { from.push(costumes.length + 1); f.frames.forEach((d, i) => costumes.push({ name: `${f.name} ${i + 1}`, data: bytes(d), format: f.format, res: 2, cx: f.w / 2, cy: f.h / 2 })); if (f.sound && this.assets.sounds?.[f.sound] && !sounds.includes(f.sound)) sounds.push(f.sound); }
       const F = V('film'), t = V('t'), col = l => B.item(l, F), skip = B.or(B.reporter('sensing_keypressed', { KEY_OPTION: 'space' }, {}), B.reporter('sensing_mousedown', {}, {}));
-      Object.assign(out, { filmLists: { fmFrom: from, fmN: this.films.map(f => f.frames.length), fmFps: this.films.map(f => f.fps || 10), fmSize: this.films.map(f => Math.max(480 / f.w, 360 / f.h) * 100), fmSkip: this.films.map(f => f.skip === false ? 0 : 1) } }); for (const l of [...Object.keys(out.filmLists), 'film']) out.shared.set(l, l); out.messages.push('film');
+      Object.assign(out, { filmLists: { fmFrom: from, fmN: this.films.map(f => f.frames.length), fmFps: this.films.map(f => f.fps || 10), fmSize: this.films.map(f => Math.max(480 / f.w, 360 / f.h) * 200), fmSkip: this.films.map(f => f.skip === false ? 0 : 1) } }); for (const l of [...Object.keys(out.filmLists), 'film']) out.shared.set(l, l); out.messages.push('film');
       out.films = {
         name: 'Films', vars: new Map(['t0', 't', 'free'].map(n => [n, 0])), costumes, sounds, procs: [], scripts: [flag([B.stack('looks_hide')]), hears('film', [B.ifElse(B.gt(F, 0), [
           B.stack('looks_hide'), B.stack('looks_switchcostumeto', { COSTUME: 'empty' }), B.stack('looks_setsizeto', { SIZE: col('fmSize') }), B.stack('looks_switchcostumeto', { COSTUME: B.add(col('fmFrom'), 0) }), B.stack('motion_gotoxy', { X: 0, Y: 0 }), B.stack('looks_show'),
