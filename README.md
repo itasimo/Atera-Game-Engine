@@ -95,7 +95,9 @@ In Scratch, volume and direction belong to a sprite and not to a sound. So the e
 
 The ms are blocks multiplied by their price on the PC used here, without the time of the stamps themselves (about 0.03 ms each).
 
-*The Camp*, an example with 60 trees, a fire that crackles, a ghost that hums and gems that ring, runs at 30 FPS in the browser on the same PC, turning and walking for 12 seconds: median 16 ms, 90% under 24, 0.5% over 33 ms. It was not tried on scratch.mit.edu. How it sounds was checked by reading volume and side in Scratch's VM, not by ear.
+*The Camp*, an example with 60 trees, a fire that crackles, a ghost that hums and gems that ring, runs at 30 FPS in the browser on the same PC, turning and walking for 12 seconds: median 16 ms, 90% under 24, 0.5% over 33 ms. On scratch.mit.edu, in an unshared project, with three of its objects changing color twice a second, it runs at 30 FPS too: median 12.4 ms while turning (90% under 16.9, 0.5% over 33 ms) and 11 ms while turning and walking (none over). A room of The Vault with walls, floor and ceiling that change color and a torch that crackles: 30 FPS, median 5.3 ms.
+
+The sound was measured there on the two channels that come out of Scratch: with the fire on the left the left one was 2.3 times as strong as the right one, and the opposite with the fire on the right; from far away, silence. Nobody judged it by ear yet.
 
 ### Textures that change color
 ![A texture that changes color, in the Details](docs/changing-texture.png)
