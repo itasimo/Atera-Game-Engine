@@ -64,6 +64,15 @@ Put one Bullet in the scene, with its own script: `spawn` makes copies of it.
 - *Copies* (Details > Gameplay, shown for objects that a script spawns) is how many can be in the game together, 10 if not changed and 100 at most. When all are in use `spawn` does nothing and gives 0.
 - An object that is spawned is not in the game at the beginning, unless *There at the start* is on. `$Bullet` is always the first copy. Lamps cannot be spawned.
 
+## Drag and drop in the editor
+While you drag, a label says what will happen.
+
+- From the **Content Browser**: shapes, meshes, prefabs and things into the scene, or onto an object in the Outliner to attach them; scripts and textures onto an object, a room, or Details; sounds, videos, pictures, meshes and textures onto the field that uses them; pictures and videos onto a screen of the UI page, pictures onto the sky.
+- From the **Outliner**: onto another object to attach it, between two to change the order, onto a zone to put it there, onto empty space to detach it, onto the Content Browser to make a prefab, onto a field that asks for an object (*Object*, *Who*, *Attached to*).
+- Onto the **code**: an object writes `$Door`, a sound `play("Bell")`, a video `playVideo("Intro")`, a screen `showScreen("Menu")`.
+- The dots on the left of actions, path points and skies change their order. Screens and parts of a screen move in their lists.
+- **Files** from your folders are imported and put where you drop them. An `.atera` file is opened.
+
 ## Levels
 A project can have several levels: the menu with the name of the level, in the toolbar, adds and opens them. Each one has its own objects, map and Level Settings (sky, light, fog, camera). World Settings are the same for all: loading screen, first video, scripts that run in every level, controls for phones, rendering. Scripts, textures, meshes and sounds belong to the project, so all levels can use them.
 

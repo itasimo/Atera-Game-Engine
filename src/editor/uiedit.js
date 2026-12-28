@@ -3,6 +3,7 @@ import { h, icon, menu, ask, toast, dialog, num } from './dom.js';
 import { S, commit, emit, newId, renamed } from './state.js';
 import { check, choose, text, number, note, button, remove, field, pickColor } from './fields.js';
 import { actionList } from './parts.js';
+import { lift, land, sorting, give } from './drag.js';
 import { PARTS, FONTS, ENTER, LOOPS, NEW_SCREEN, partSvg, lives } from '../engine/screens.js';
 import sans from '../../node_modules/scratch-render-fonts/src/NotoSans-Medium.ttf?url';
 import serif from '../../node_modules/scratch-render-fonts/src/SourceSerifPro-Regular.otf?url';
@@ -49,7 +50,21 @@ function grab(e) {
   };
   const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); guides.remove(); if (moved) save(); }; addEventListener('pointermove', mv); addEventListener('pointerup', up);
 }
-function addPart(type) { const s = screen(), p = make(type); p.name = uniq(s.items.map(q => q.name), p.name); s.items.push(p); U.part = p.id; save(); }
+/** Where the mouse is on the stage, on the grid. */
+const spot = e => { const r = stage.getBoundingClientRect(), g = U.grid ? 5 : 1, q = v => Math.round(v / g) * g; return { x: Math.max(-240, Math.min(240, q((e.clientX - r.left) / k - 240))), y: Math.max(-180, Math.min(180, q(180 - (e.clientY - r.top) / k))) }; };
+/** A picture or a video dropped on the stage. */
+function place(d, at, into) {
+  const film = d.k === 'video', a = S.scene.assets[film ? 'videos' : 'images'][d.n]; if (!a) return; const z = Math.min(1, 480 / a.w, 360 / a.h), w = Math.round(a.w * z), t = Math.round(a.h * z), one = { [film ? 'video' : 'image']: d.n };
+  if (into) { Object.assign(into, one, { h: Math.round(into.w * a.h / a.w) }); U.part = into.id; return save(); } addPart(film ? 'film' : 'image', { ...one, name: d.n, w, h: t, ...at });
+}
+function onStage(d, e) {
+  if (d.k === 'part') { const at = spot(e); return { say: `Add ${PARTS[d.n][0]} here`, run: () => addPart(d.n, at) }; }
+  if (d.k === 'files') { const at = spot(e); return { say: 'Import and put here', run: async l => { for (const m of await give.import(l, 'Picture for the screen')) if (['video', 'picture2'].includes(m.k)) place(m, at); } }; }
+  if (!['picture', 'picture2', 'video'].includes(d.k)) return null; if (d.k !== 'video' && !S.scene.assets.images[d.n]) return { no: 'Only imported pictures can be on a screen' };
+  const type = d.k === 'video' ? 'film' : 'image', at = spot(e), hole = screen().items.findLast(p => p.type === type && !p.hidden && !S.scene.assets[type === 'film' ? 'videos' : 'images'][p[type === 'film' ? 'video' : 'image']] && Math.abs(at.x - p.x) <= p.w / 2 && Math.abs(at.y - p.y) <= p.h / 2);
+  return { say: hole ? `${d.n} in ${hole.name}` : `Add ${d.n} here`, run: () => place(d, at, hole) };
+}
+function addPart(type, o) { const s = screen(), p = make(type, o); p.name = uniq(s.items.map(q => q.name), p.name); s.items.push(p); U.part = p.id; save(); }
 function addScreen(kind) { const n = uniq(list().map(s => s.name), kind || 'Screen'); list().push({ ...structuredClone(NEW_SCREEN), ...(kind ? READY[kind]() : {}), id: newId(), name: n }); U.at = list().length - 1; U.part = null; if (kind === 'Loading screen' && !S.scene.world.loading?.screen) { S.scene.world.loading = { screen: n, seconds: 1 }; toast('It is now the loading screen of the game: see World Settings'); } save(); }
 const drop = () => { const s = screen(); s.items = s.items.filter(p => p.id !== U.part); U.part = null; save(); }, copy = (p, by = 10) => { const s = screen(), c = { ...structuredClone(p), id: 'u' + newId(), name: uniq(s.items.map(q => q.name), p.name.replace(/ \d+$/, '')), x: p.x + by, y: p.y - by }; s.items.push(c); U.part = c.id; save(); };
 /** Keys while this page is open. True if it was for it. */
@@ -62,11 +77,11 @@ function draw() {
   if (!s) return host.replaceChildren(h('div.blank', {}, icon('ui', 34), h('h3', {}, 'Screens'), h('p', {}, 'Menus, HUDs, message boxes and loading screens. They are made of sprites, so they cost almost nothing while the game runs.'), button('Add a screen', news, 'plus')));
   stage = h('div.uistage'); const wrap = h('div.uiroom', { onpointerdown: grab, oncontextmenu: e => { e.preventDefault(); if (part()) menu(e.clientX, e.clientY, [{ label: 'Duplicate', key: 'Ctrl+D', run: () => copy(part()) }, { label: 'Bring to front', run: () => order(1e9) }, { label: 'Send to back', run: () => order(-1e9) }, '-', { label: 'Delete', key: 'Del', run: drop }]); } }, h('div.uibox', {}, stage));
   const order = by => { const p = part(), a = s.items, i = a.indexOf(p), to = Math.max(0, Math.min(a.length - 1, i + by)); a.splice(i, 1); a.splice(to, 0, p); save(); };
-  const row = p => h('div.item' + (p.id === U.part ? '.on' : ''), { role: 'option', onclick: () => { U.part = p.id; draw(); } }, h('button', { title: p.hidden ? 'Not in the game' : 'In the game', 'aria-label': 'Show or hide', onclick: e => { e.stopPropagation(); if (p.hidden) delete p.hidden; else p.hidden = true; save(); } }, icon(p.hidden ? 'eyeoff' : 'eye', 14)), h('span.nm', {}, p.name), h('span.ty', {}, PARTS[p.type][0]));
+  const row = p => land(h('div.item' + (p.id === U.part ? '.on' : ''), { ...lift('uipart', p.name, { sort: { group: 'uipart', list: s.items, i: s.items.indexOf(p) } }), role: 'option', onclick: () => { U.part = p.id; draw(); } }, h('button', { title: p.hidden ? 'Not in the game' : 'In the game', 'aria-label': 'Show or hide', onclick: e => { e.stopPropagation(); if (p.hidden) delete p.hidden; else p.hidden = true; save(); } }, icon(p.hidden ? 'eyeoff' : 'eye', 14)), h('span.nm', {}, p.name), h('span.ty', {}, PARTS[p.type][0])), sorting('uipart', s.items, s.items.indexOf(p), save, true));
   const old = host.querySelector('.inspect')?.scrollTop || 0;
-  host.replaceChildren(h('div.pagebar', {}, Object.entries(PARTS).map(([t, [l]]) => button(l, () => addPart(t), { text: 'text', button: 'rect', box: 'rect', image: 'image', bar: 'rect', spinner: 'rotate', film: 'film' }[t])), h('span.grow'), h('button.tb' + (U.grid ? '.on' : ''), { title: 'Snap to a grid of 5', 'aria-label': 'Snap', onclick: () => { U.grid = !U.grid; draw(); } }, icon('magnet'))),
-    h('div.pagebody', {}, h('div.uilist', {}, h('header', {}, h('b', {}, 'Screens'), h('span.grow'), h('button.mini', { title: 'Add a screen', 'aria-label': 'Add a screen', onclick: news }, icon('plus', 14))), h('div.list', {}, L.map((q, i) => h('div.item' + (i === U.at ? '.on' : ''), { role: 'option', onclick: () => { U.at = i; U.part = null; draw(); } }, icon('ui', 14), h('span.nm', {}, q.name), h('span.ty', {}, q.key || { start: 'start', level: 'levels' }[q.show] || '')))), h('header', {}, h('b', {}, 'Parts')), h('div.list', {}, s.items.toReversed().map(row))), wrap, h('div.inspect', {}, part() ? about(part(), s, order) : aboutScreen(s))));
-  const fit = () => { const w = wrap.clientWidth - 40, t = wrap.clientHeight - 40; if (w < 50 || t < 50) return; k = Math.min(w / 480, t / 360, 2.5); stage.parentNode.style.cssText = `width:${480 * k}px;height:${360 * k}px`; stage.style.transform = `scale(${k})`; paint(); }; fit(); new ResizeObserver(fit).observe(wrap); host.querySelector('.inspect').scrollTop = old;
+  host.replaceChildren(h('div.pagebar', {}, Object.entries(PARTS).map(([t, [l]]) => Object.assign(button(l, () => addPart(t), { text: 'text', button: 'rect', box: 'rect', image: 'image', bar: 'rect', spinner: 'rotate', film: 'film' }[t]), { title: 'Click, or drag onto the screen' }, lift('part', t))), h('span.grow'), h('button.tb' + (U.grid ? '.on' : ''), { title: 'Snap to a grid of 5', 'aria-label': 'Snap', onclick: () => { U.grid = !U.grid; draw(); } }, icon('magnet'))),
+    h('div.pagebody', {}, h('div.uilist', {}, h('header', {}, h('b', {}, 'Screens'), h('span.grow'), h('button.mini', { title: 'Add a screen', 'aria-label': 'Add a screen', onclick: news }, icon('plus', 14))), h('div.list', {}, L.map((q, i) => land(h('div.item' + (i === U.at ? '.on' : ''), { ...lift('screen', q.name, { sort: { group: 'screen', list: L, i } }), role: 'option', onclick: () => { U.at = i; U.part = null; draw(); } }, icon('ui', 14), h('span.nm', {}, q.name), h('span.ty', {}, q.key || { start: 'start', level: 'levels' }[q.show] || '')), sorting('screen', L, i, () => { U.at = L.indexOf(s); save(); })))), h('header', {}, h('b', {}, 'Parts')), h('div.list', {}, s.items.toReversed().map(row))), wrap, h('div.inspect', {}, part() ? about(part(), s, order) : aboutScreen(s))));
+  land(wrap, onStage); const fit = () => { const w = wrap.clientWidth - 40, t = wrap.clientHeight - 40; if (w < 50 || t < 50) return; k = Math.min(w / 480, t / 360, 2.5); stage.parentNode.style.cssText = `width:${480 * k}px;height:${360 * k}px`; stage.style.transform = `scale(${k})`; paint(); }; fit(); new ResizeObserver(fit).observe(wrap); host.querySelector('.inspect').scrollTop = old;
 }
 function aboutScreen(s) {
   const n = (k, v) => { s[k] = v; save(); };

@@ -197,6 +197,12 @@ export class Viewport {
     const p = ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
     return p && p.distanceTo(this.pos) < 200 ? { id: null, point: [q(p.x), 0, q(-p.z)] } : null;
   }
+  /** Shows where something that is dragged would go: around an object, or a cross on the ground. */
+  aim(hit, id) {
+    const it = hit && id ? this.items.get(id) : null, key = !hit ? null : it ? id : hit.point.join(); if (key === this.aimed?.key) return; this.aimed?.what.removeFromParent(); this.aimed?.what.geometry.dispose(); this.aimed = null; if (!hit) return; let what;
+    if (it) what = new THREE.BoxHelper(it, 0x4aa3ff); else { const [x, y, z] = hit.point, s = 0.5; what = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints([[-s, 0, 0], [s, 0, 0], [0, 0, -s], [0, 0, s], [0, 0, 0], [0, 1.2, 0]].map(p => new THREE.Vector3(...p))), new THREE.LineBasicMaterial({ color: 0x4aa3ff })); what.position.set(x, y + 0.02, -z); }
+    what.material.depthTest = false; what.renderOrder = 10; this.scene.add(what); this.aimed = { key, what };
+  }
   ballAt(e) { const r = this.renderer.domElement.getBoundingClientRect(), ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), this.cam); return ray.intersectObjects(this.guides.children.filter(g => g.isMesh))[0]?.object.userData.guide || null; }
   /** The first click takes the whole thing, another one the part under the mouse. */
   click(e) {

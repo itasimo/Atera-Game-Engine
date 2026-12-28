@@ -13,6 +13,7 @@ A desktop 3D game editor that exports to **vanilla Scratch** (not TurboWarp). Bu
 - **Big games**: several levels, and zones of one continuous world that are loaded when the camera gets near and put away when it leaves.
 - **Screens and scenes**: a UI editor for menus, HUDs and loading screens made of sprites, videos for cutscenes, triggers with actions, characters and objects that move along paths, and state machines that choose the animations. No code needed.
 - **Skies**: gradients, pictures, animated skies, day and night, changed by triggers or scripts.
+- **Drag and drop** everywhere: from the Content Browser onto the scene, an object, or the field that uses it; objects in the Outliner; parts and pictures onto a screen; the order of lists; files from your folders. A label says what will happen before you let go.
 - **Editing**: groups, selection of many objects, prefabs (change one copy and all the others change, in every level), and an automatic copy of what is not saved.
 - **On Scratch**: save codes, cloud records and a leaderboard, and controls on the screen for phones and tablets.
 
@@ -135,7 +136,18 @@ On scratch.mit.edu, in Chrome on the same PC, two of these games with the camera
 
 *Story*, the example with a menu, a guide on a path, message boxes, day and night and state machines, walking for 18 seconds, twice: 29.6 and 30.1 FPS, median 21 and 20 ms, 90% under 27.5, 2.3% and 0.6% over 33 ms. In each run one or two frames took from 77 to 178 ms; the cause is not known.
 
-In the first one of the table the camera sees mostly sky for half of the turn. Towards the objects it stays at 26 to 28 ms by taking almost all the textures away.
+The *Sector 3D* example with everything new added (first video, menu, HUD, loading screen, day and night, a trigger, a moving plant and torch, a floor that changes color, a zone by area). The camera turns all around for 9.5 seconds in three places, then the player walks for 16 (the health was kept full, or the demons end the test):
+
+| | FPS | Median | 90% are under | 99% are under | Over 33 ms |
+|---|---|---|---|---|---|
+| Hall, with the demons | 30.3 | 23 ms | 27 ms | 31 ms | 0.3% |
+| Garden, open sky | 30.3 | 19 ms | 26 ms | 31 ms | 0% |
+| Corridor with portals | 30.3 | 19 ms | 27 ms | 31 ms | 0% |
+| Walking and turning | 30.3 | 12 ms | 24 ms | 29 ms | 0.2% |
+
+While the camera turns fast the columns get wider and the top of the walls shows small steps; they go away when it stops.
+
+In the first one of the first table the camera sees mostly sky for half of the turn. Towards the objects it stays at 26 to 28 ms by taking almost all the textures away.
 
 **How *Keep 30 FPS* works.** It draws less: textures lose lines and then disappear, far things get simpler, and in Sector 3D columns and rows get wider. What looks smallest on the screen goes first.
 - It looks at the last two frames and goes at once to about the right level. The faster of the two decides, so one hiccup of the browser changes nothing. Details come back a little at a time, so it is not seen as a jump.

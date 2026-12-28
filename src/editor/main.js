@@ -3,6 +3,7 @@ import { S, on, emit, commit, undo, redo, openScene, select, selected, chosen, c
 import { field, check, pickColor, choose, sec, note, button, number, pick, remove as dropButton } from './fields.js';
 import { movement, trigger, colors, machine, areaBox, actionList } from './parts.js';
 import { skySection } from './sky.js';
+import { lift, land, give } from './drag.js';
 import { statesPage, refreshStates } from './states.js';
 import { uiPage, refreshUi, uiKey } from './uiedit.js';
 import { NEW_TRIGGER, newMachine } from '../engine/components.js';
@@ -204,11 +205,11 @@ function addTrigger() {
   S.scene.objects.push(o); S.sel = o.id; commit(); emit('select');
 }
 const automatic = o => { const k = S.scene.objects.indexOf(o), Z = zonesOf({ ...S.scene, objects: S.scene.objects.map(x => x === o ? { ...x, area: undefined } : x) }, 50); return Z.list[Z.of[k] - 1]?.name ?? 'always loaded'; };
-function add(mesh, at) {
+function add(mesh, at, up) {
   const [x, y, z] = at || ed.view.dropPoint(); const label = PRIMITIVES[mesh]?.label.replace(/ \(.*/, '') || (mesh === 'empty' ? 'Empty' : mesh.replace(/\W+/g, ' ').trim());
   const o = { id: newId(), name: uniqueName(label), tag: '', mesh, x, y: y + (mesh === 'plane' || mesh === 'empty' ? 0 : 0.5), z, rx: 0, ry: 0, rz: 0, sx: 1, sy: 1, sz: 1, color: '#c8ccd2', mobility: 'static', solid: false, visible: true, layer: 1, scripts: [] };
   if (S.scene.assets.meshes[mesh]) { o.sx = o.sy = o.sz = 2; o.y = y + 1; }
-  if (mesh === 'plane') o.sx = o.sz = 4;
+  if (mesh === 'plane') o.sx = o.sz = 4; if (up) o.parent = up;
   S.scene.objects.push(o); S.sel = o.id; commit(); emit('select');
 }
 /** The selected objects with what is attached to them. */
@@ -235,7 +236,7 @@ async function makePrefab() {
   links.make(S.scene, o, n); Object.assign(S.scene.assets.prefabs[n], { size: Object.fromEntries(['sx', 'sy', 'sz'].filter(k => o[k] !== undefined).map(k => [k, o[k]])), height: sector() ? 0 : +(o.y - Math.min(...wholes().filter(q => q.mesh !== 'empty').map(q => q.y - q.sy * (q.mesh === 'limb' ? 1 : 0.5)), o.y)).toFixed(3) }); commit(null, 'assets'); emit('scene'); toast(`${n} is a prefab: change one copy and the others change too`);
 }
 const unlink = o => { delete o.prefab; commit(); details(); };
-function addPrefab(n, at) { const p = at || ed.view.dropPoint(), up = S.scene.assets.prefabs[n].height ?? 0; const id = links.place(S.scene, n, [p[0], p[1] + up, p[2]], uniqueName(n)); commit(); select(id); }
+function addPrefab(n, at, on) { const p = at || ed.view.dropPoint(), up = S.scene.assets.prefabs[n].height ?? 0; const id = links.place(S.scene, n, [p[0], p[1] + up, p[2]], uniqueName(n)); if (on) S.scene.objects.find(o => o.id === id).parent = on; commit(); select(id); }
 function addCharacter(at) {
   const [x, y, z] = at || ed.view.dropPoint(), A = S.scene.assets.scripts; A['Character.as'] ??= MOVER; const list = character(newId, { name: uniqueName('Character'), pos: [x, y + 0.9, z] }); if (!/\.animate\s*\(/.test(A['Character.as'])) list[0].machine = newMachine(list[0]); S.scene.objects.push(...list); commit(null, 'assets'); emit('scene'); select(list[0].id);
 }
@@ -252,41 +253,42 @@ const addItems = () => sector() ? [...thingItems(), ...prefabItems()] : [{ title
 async function importFiles() {
   const list = await (sector() ? files.pick(['png', 'jpg', 'jpeg', 'gif', 'mp4', 'webm', 'wav', 'mp3', 'as'], 'Pictures, videos, sounds and scripts', true) : files.pick(['obj', 'mtl', 'png', 'jpg', 'jpeg', 'gif', 'mp4', 'webm', 'wav', 'mp3', 'as'], 'Meshes, pictures, videos, sounds and scripts', true)); if (list.length) importList(list);
 }
-async function importList(list) {
-  const A = S.scene.assets, text = f => new TextDecoder().decode(f.bytes);
-  list = await series(list);
+/** `as`: what pictures are for, when it is known. Gives what was made: [{ k, n }]. */
+async function importList(list, as) {
+  const A = S.scene.assets, text = f => new TextDecoder().decode(f.bytes), made = [], got = (k, n) => made.push({ k, n });
+  list = await series(list, got);
   for (const f of list) {
     const [, base, ext] = /^(.*)\.(\w+)$/.exec(f.name) || [, f.name, '']; const k = ext.toLowerCase();
     try {
       if (['png', 'jpg', 'jpeg', 'gif'].includes(k)) {
-        const a = await dialog(`Use ${f.name} as`, h('p', {}, `A texture becomes 32 x 32 pixels with 12 colors.${sector() ? ' A picture of a thing is for enemies, objects, trees.' : ''} A picture for the screen is bigger: for menus, logos and skies. Animated GIFs keep moving, and so does a texture made of square pictures in a row.`), ['Cancel', ...(k === 'gif' ? ['Video'] : []), 'Picture for the screen', ...(sector() ? ['Picture of a thing'] : []), 'Texture']); if (!a || a === 'Cancel') continue;
-        if (a === 'Video') { A.videos[base] = await videoFrom([f.bytes]); continue; }
+        const a = as || await dialog(`Use ${f.name} as`, h('p', {}, `A texture becomes 32 x 32 pixels with 12 colors.${sector() ? ' A picture of a thing is for enemies, objects, trees.' : ''} A picture for the screen is bigger: for menus, logos and skies. Animated GIFs keep moving, and so does a texture made of square pictures in a row.`), ['Cancel', ...(k === 'gif' ? ['Video'] : []), 'Picture for the screen', ...(sector() ? ['Picture of a thing'] : []), 'Texture']); if (!a || a === 'Cancel') continue;
+        if (a === 'Video') { A.videos[base] = await videoFrom([f.bytes]); got('video', base); continue; }
         if (a === 'Texture') {
-          const n = PATTERNS[base] ? base + ' texture' : base; A.textures[n] = await readImage(f.bytes, 'texture'); const one = solidColor(A, n);
+          const n = PATTERNS[base] ? base + ' texture' : base; A.textures[n] = await readImage(f.bytes, 'texture'); got('texture', n); const one = solidColor(A, n);
           if (one) { const t = `${n} is all one color (${one}): it is drawn as a single color, which costs nothing.`; toast(t); log('info', t); }
-        } else A.images[PICTURES[base] || ['none', 'button'].includes(base) ? base + ' picture' : base] = await readImage(f.bytes, a === 'Picture for the screen' ? 'screen' : 'picture');
+        } else { const n = PICTURES[base] || ['none', 'button'].includes(base) ? base + ' picture' : base; A.images[n] = await readImage(f.bytes, a === 'Picture for the screen' ? 'screen' : 'picture'); got(a === 'Picture for the screen' ? 'picture2' : 'picture', n); }
       } else if (k === 'obj' && !sector()) {
         const m = list.find(x => x.name.toLowerCase() === base.toLowerCase() + '.mtl') || list.find(x => /\.mtl$/i.test(x.name));
-        const mesh = parseObj(text(f), m ? text(m) : ''); const n = PRIMITIVES[base] || base === 'empty' ? base + ' mesh' : base; A.meshes[n] = mesh; ed.view.geo.delete(n);
+        const mesh = parseObj(text(f), m ? text(m) : ''); const n = PRIMITIVES[base] || base === 'empty' ? base + ' mesh' : base; A.meshes[n] = mesh; got('mesh', n); ed.view.geo.delete(n);
         log('info', `Imported ${n}: ${mesh.faces.length} faces after merging`);
         if (mesh.faces.length > 900) toast(`${n} has ${mesh.faces.length} faces. Scratch draws about 700 visible faces at 30 FPS: use a lower-poly mesh.`, true);
       } else if (k === 'mp4' || k === 'webm') {
-        toast(`Reading ${f.name}…`); const v = await readVideo(f.bytes, 'video/' + k), n = base; if (v.cut) toast(`${f.name}: only the first ${Math.round(v.cut)} seconds are used, so that the project is not too big for Scratch`, true); delete v.cut; const s = await soundOf(f.bytes); if (s) { A.sounds[n] = s; v.sound = n; } A.videos[n] = v; log('info', `Imported ${n}: ${v.frames.length} frames at ${v.fps} a second, ${kb(v.frames.reduce((t, d) => t + d.length * 0.75, 0))}${s ? ', with its sound' : ''}`);
-      } else if (k === 'as') A.scripts[base + '.as'] = text(f);
+        toast(`Reading ${f.name}…`); const v = await readVideo(f.bytes, 'video/' + k), n = base; if (v.cut) toast(`${f.name}: only the first ${Math.round(v.cut)} seconds are used, so that the project is not too big for Scratch`, true); delete v.cut; const s = await soundOf(f.bytes); if (s) { A.sounds[n] = s; v.sound = n; } A.videos[n] = v; got('video', n); log('info', `Imported ${n}: ${v.frames.length} frames at ${v.fps} a second, ${kb(v.frames.reduce((t, d) => t + d.length * 0.75, 0))}${s ? ', with its sound' : ''}`);
+      } else if (k === 'as') { A.scripts[base + '.as'] = text(f); got('script', base + '.as'); }
       else if (k === 'wav' || k === 'mp3') {
         const cx = new AudioContext(); const b = await cx.decodeAudioData(f.bytes.slice().buffer); cx.close();
         let s = ''; for (let i = 0; i < f.bytes.length; i += 0x8000) s += String.fromCharCode(...f.bytes.subarray(i, i + 0x8000));
         const rate = k === 'wav' ? new DataView(f.bytes.buffer, f.bytes.byteOffset).getUint32(24, true) : b.sampleRate; // Scratch wants the file's own rate
-        A.sounds[base] = { data: btoa(s), format: k, rate, samples: Math.round(b.duration * rate) };
+        A.sounds[base] = { data: btoa(s), format: k, rate, samples: Math.round(b.duration * rate) }; got('sound', base);
       } else if (k !== 'mtl') toast(`${f.name}: this file type is not supported`, true);
     } catch (e) { toast(`${f.name}: ${e.message}`, true); }
   }
-  commit(null, 'assets'); emit('scene');
+  commit(null, 'assets'); emit('scene'); return made;
 }
 /** Numbered pictures of the same name are asked about once: they may be the frames of a video. */
-async function series(list) {
+async function series(list, got) {
   const sets = new Map(); for (const f of list) { const m = /^(.*?)[ _-]?\(?(\d+)\)?\.(png|jpe?g)$/i.exec(f.name); if (m) { if (!sets.has(m[1])) sets.set(m[1], []); sets.get(m[1]).push([+m[2], f]); } }
-  for (const [n, l] of sets) if (l.length > 3) { const r = await dialog(`${l.length} numbered pictures`, h('p', {}, `Are "${n || 'they'}" the frames of a video?`), ['Cancel', 'No, separate pictures', 'Yes, a video']); if (r === 'No, separate pictures') continue; const mine = l.map(q => q[1]); list = list.filter(f => !mine.includes(f)); if (r === 'Yes, a video') { l.sort((a, b) => a[0] - b[0]); S.scene.assets.videos[n || 'Video'] = await videoFrom(l.map(q => q[1].bytes)); } }
+  for (const [n, l] of sets) if (l.length > 3) { const r = await dialog(`${l.length} numbered pictures`, h('p', {}, `Are "${n || 'they'}" the frames of a video?`), ['Cancel', 'No, separate pictures', 'Yes, a video']); if (r === 'No, separate pictures') continue; const mine = l.map(q => q[1]); list = list.filter(f => !mine.includes(f)); if (r === 'Yes, a video') { l.sort((a, b) => a[0] - b[0]); S.scene.assets.videos[n || 'Video'] = await videoFrom(l.map(q => q[1].bytes)); got('video', n || 'Video'); } }
   return list;
 }
 /** The sound of a video as a WAV that Scratch can play, or null. */
@@ -324,6 +326,50 @@ async function renameAsset(kind, n) {
   const { objects, rooms } = everywhere(); A[v] = A[n]; delete A[n]; if (kind === 'textures') { for (const q of rooms) if (q.wall === n) q.wall = v; for (const o of objects) if (o.texture === n) o.texture = v; } if (kind === 'images') for (const o of objects) if (o.picture === n) o.picture = v; for (const o of objects) { if (kind === 'prefabs' && o.prefab === n) o.prefab = v; if (kind === 'meshes' && o.mesh === n) o.mesh = v; if (kind === 'scripts') (o.scripts || []).forEach(s => { if (s.asset === n) s.asset = v; }); }
   if (kind === 'scripts') for (const s of S.scene.world.scripts || []) if (s.asset === n) s.asset = v; if (['videos', 'images', 'sounds'].includes(kind)) renamed(kind.slice(0, -1), n, v); if (kind === 'sounds') for (const q of Object.keys(S.scene.assets.videos)) if (S.scene.assets.videos[q].sound === n) S.scene.assets.videos[q] = { ...S.scene.assets.videos[q], sound: v };
   S.open = S.open.map(x => x === n ? v : x); if (S.tab === n) setTab(v); commit(null, 'assets'); emit('scene');
+}
+
+// ---------------------------------------------------------------- drag and drop
+const bytesOf = list => Promise.all(list.map(async f => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) })));
+/** Files from outside: a project is opened, the rest is imported, and put where it was dropped if that makes sense. */
+async function takeFiles(list, put) {
+  const p = list.find(f => /\.atera$/i.test(f.name)); if (p) { const t = await p.text(); if (await leave()) load(t); return; }
+  if (!ed) return toast('Open or create a project first', true); const made = await importList(await bytesOf(list)); if (put) made.forEach(put);
+}
+land(document.body, d => d.k === 'files' ? { say: ed ? 'Import' : 'Open the project', run: list => takeFiles(list) } : null);
+const attachScript = (list, n) => { for (const o of list) if (!o.scripts?.some(s => s.asset === n)) (o.scripts ||= []).push({ asset: n, props: {} }); commit(); emit('select'); };
+const paintable = o => o && !o.zone && !o.light && o.mesh !== 'empty', onRoom = (q, n) => { q.wall = n; S.sel = q.id; commit(); emit('select'); };
+const paintObject = (o, n) => { o.texture = n; S.sel = o.id; commit(); emit('select'); };
+/** Scripts and textures given to one object; null for the rest. */
+const onObject = (o, d) => d.k === 'script' ? { say: `${d.n} on ${o.name}`, run: () => { S.sel = o.id; attachScript([o], d.n); } } : d.k === 'texture' && !sector() ? paintable(o) ? { say: `${d.label || d.n} on ${o.name}`, run: () => paintObject(o, d.n) } : { no: `${o.name} has no surface` } : null;
+function onStage(d, e) {
+  if (player) return null; const hit = ed.view.hit(e), o = hit?.id && S.scene.objects.find(q => q.id === hit.id), at = hit?.point, q = hit?.room, clear = () => ed.view.aim(null), aim = r => { ed.view.aim(r.run ? hit : null, r.on); return { ...r, clear }; };
+  if (d.k === 'script') return aim(o ? { ...onObject(o, d), on: o.id } : { no: 'Drop the script on an object' });
+  if (d.k === 'texture') return aim(sector() ? q ? { say: `${d.label} on the walls of ${q.name}`, on: q.id, run: () => onRoom(q, d.n) } : { no: 'Drop the texture on a room' } : o ? { ...onObject(o, d), on: o.id } : { no: 'Drop the texture on an object' });
+  if (d.k === 'files') return aim({ say: 'Import and put here', on: o?.id, run: list => takeFiles(list, m => { const now = o && S.scene.objects.find(x => x.id === o.id), t = m.k === 'mesh' ? { run: () => add(m.n, at) } : m.k === 'picture' ? { run: () => addThing(m.n, at) } : m.k === 'texture' && sector() ? q && { run: () => onRoom(S.scene.map.rooms.find(x => x.id === q.id), m.n) } : now && onObject(now, m); t?.run?.(); }) });
+  const make = { shape: add, mesh: add, prefab: addPrefab, picture: addThing }[d.k]; if (make) return aim({ say: `Add ${d.label || d.n} here`, run: () => make(d.n, at) });
+  return { no: { sound: 'A sound goes in a script or in an action', video: 'A video goes in an action, on a screen of the UI page, or in World Settings', picture2: 'A picture goes on a screen of the UI page, or on the sky in Level Settings' }[d.k] || 'Nothing to do here' };
+}
+/** The panel on the right: its fields take what they can use, the rest of it stands for what is selected. */
+function onDetails(d) {
+  const list = chosen(), q = sector() && selectedRoom(), name = list.length > 1 ? `${list.length} objects` : list[0]?.name;
+  if (d.k === 'script') return list.length ? { say: `${d.n} on ${name}`, run: () => attachScript(list, d.n) } : S.world && !q ? { say: `${d.n} runs in every level`, run: () => attachScript([S.scene.world], d.n) } : { no: 'Select an object first, or open World Settings' };
+  if (d.k !== 'texture') return null; if (q) return { say: `${d.label} on the walls`, run: () => onRoom(q, d.n) }; const ok = sector() ? [] : list.filter(paintable); return ok.length ? { say: `${d.label} on ${name}`, run: () => { for (const o of ok) o.texture = d.n; commit(); emit('select'); } } : null;
+}
+const known = d => S.scene.objects.filter(o => d.ids.includes(o.id)), make3 = d => !sector() && { shape: add, mesh: add, prefab: addPrefab }[d.k];
+function onRow(o, d, e) {
+  if (make3(d)) return o.zone || o.light ? null : { say: `Add ${d.label} to ${o.name}`, run: () => { unfolded.add(o.id); make3(d)(d.n, [o.x, o.y + (o.mesh === 'empty' ? 0 : o.sy / 2), o.z], o.id); } };
+  if (d.k !== 'objects') return onObject(o, d); const all = S.scene.objects, list = topmost(all, known(d)); if (list.some(q => q.id === o.id || below(all, q.id).some(x => x.id === o.id))) return { quiet: true };
+  const r = e.currentRow.getBoundingClientRect(), y = (e.clientY - r.top) / r.height, side = filter ? null : y < (sector() ? 0.5 : 0.25) ? 'before' : y > (sector() ? 0.5 : 0.75) ? 'after' : null;
+  if (side) return { say: 'Move here', side, run: () => { S.scene.objects = all.filter(q => !list.includes(q)); S.scene.objects.splice(S.scene.objects.indexOf(o) + (side === 'after' ? 1 : 0), 0, ...list); if (!sector()) for (const q of list) if (o.parent) q.parent = o.parent; else delete q.parent; commit(); emit('select'); } };
+  if (sector()) return null; if (o.zone) return { say: `${d.label} in the zone ${o.name}`, run: () => { for (const q of list) if (!q.zone) q.area = o.name; commit(); details(); } };
+  return { say: `Attach ${d.label} to ${o.name}`, run: () => attachTo(list, o.id) };
+}
+const onOutliner = d => d.k === 'objects' && !sector() ? { say: known(d).some(o => o.parent) ? 'Detach' : 'Leave here', run: () => attachTo(known(d), null) } : make3(d) ? { say: `Add ${d.label}`, run: () => make3(d)(d.n) } : null;
+const onContent = d => d.k === 'objects' ? d.ids.length > 1 ? { no: 'Group them first, to make one prefab' } : { say: `Make a prefab of ${d.label}`, run: () => { select(d.ids[0]); if (selected().prefab) return toast('It is already a copy of a prefab', true); makePrefab(); } } : null;
+/** On the code: the words that use it. */
+function onCode(d, e) {
+  const q = JSON.stringify(d.n), t = { sound: () => `play(${q})`, video: () => `playVideo(${q})`, screen: () => `showScreen(${q})`, picture: () => `self.picture = ${q}`, objects: () => d.ids.length === 1 ? /^[A-Za-z_]\w*$/.test(d.n) ? '$' + d.n : '$' + q : null }[d.k]?.(); if (!t) return null;
+  const x = e.clientX, y = e.clientY; return { say: `Write ${t}`, run: () => { const v = ed.code.view, at = v.posAtCoords({ x, y }) ?? v.state.doc.length; v.dispatch({ changes: { from: at, insert: t }, selection: { anchor: at + t.length } }); v.focus(); } };
 }
 
 // ---------------------------------------------------------------- panels
@@ -412,34 +458,34 @@ let filter = '';
 const unfolded = new Set(); let anchor = null;
 function outliner() {
   if (!ed) return; const f = filter.toLowerCase();
-  const rooms = !sector() ? [] : S.scene.map.rooms.filter(r => !f || r.name.toLowerCase().includes(f)).map(r => h('div.item' + (r.id === S.sel ? '.on' : ''), { role: 'option', tabIndex: -1, 'aria-selected': r.id === S.sel, onclick: () => { ed.view.wall = -1; select(r.id); }, ondblclick: () => { select(r.id); ed.view.focus(); }, oncontextmenu: e => { select(r.id); objectMenu(e); } }, h('span.gap'), h('img.sw', { src: texUrl(r.wall || NEW_ROOM.wall, r.wallColor || NEW_ROOM.wallColor), alt: '' }), h('span.nm', {}, r.name), h('span.ty', {}, S.scene.map.portals.some(p => p.room === r.id) ? 'portal' : 'room')));
+  const rooms = !sector() ? [] : S.scene.map.rooms.filter(r => !f || r.name.toLowerCase().includes(f)).map(r => land(h('div.item' + (r.id === S.sel ? '.on' : ''), { role: 'option', tabIndex: -1, 'aria-selected': r.id === S.sel, onclick: () => { ed.view.wall = -1; select(r.id); }, ondblclick: () => { select(r.id); ed.view.focus(); }, oncontextmenu: e => { select(r.id); objectMenu(e); }, ...lift('room', r.name, { id: r.id }) }, h('span.gap'), h('img.sw', { src: texUrl(r.wall || NEW_ROOM.wall, r.wallColor || NEW_ROOM.wallColor), alt: '' }), h('span.nm', {}, r.name), h('span.ty', {}, S.scene.map.portals.some(p => p.room === r.id) ? 'portal' : 'room')), d => d.k === 'texture' ? { say: `${d.label} on the walls of ${r.name}`, run: () => onRoom(r, d.n) } : null));
   // what is attached to something is under it
   const all = S.scene.objects, p = parentsOf(all), kids = all.map(() => []), rows = [], on = new Set(chosen().map(o => o.id)); p.forEach((k, i) => { if (k >= 0) kids[k].push(i); }); for (const id of on) for (let k = p[all.findIndex(o => o.id === id)]; k >= 0; k = p[k]) unfolded.add(all[k].id);
   const go = (i, deep) => { rows.push([all[i], deep, kids[i].length]); if (unfolded.has(all[i].id)) kids[i].forEach(k => go(k, deep + 1)); }; if (f) all.forEach(o => { if ((o.name + ' ' + o.tag + ' ' + (o.mesh || o.picture)).toLowerCase().includes(f)) rows.push([o, 0, 0]); }); else p.forEach((k, i) => { if (k < 0) go(i, 0); });
   const pick = (o, e) => { if (e.shiftKey && anchor) { const a = rows.findIndex(r => r[0].id === anchor), b = rows.findIndex(r => r[0] === o); if (a >= 0) { const ids = rows.slice(Math.min(a, b), Math.max(a, b) + 1).map(r => r[0].id).filter(id => id !== o.id); return selectAll([...ids, o.id]); } } if (!e.shiftKey) anchor = o.id; select(o.id, e.ctrlKey || e.metaKey ? 'toggle' : undefined); };
-  const drop = o => sector() ? {} : { draggable: true, ondragstart: e => { e.stopPropagation(); e.dataTransfer.setData('atera-objects', JSON.stringify(on.has(o.id) ? [...on] : [o.id])); }, ondragover: e => { if (e.dataTransfer.types.includes('atera-objects')) { e.preventDefault(); e.stopPropagation(); e.currentTarget.classList.add('drop'); } }, ondragleave: e => e.currentTarget.classList.remove('drop'), ondrop: e => { const d = e.dataTransfer.getData('atera-objects'); e.currentTarget.classList.remove('drop'); if (!d) return; e.preventDefault(); e.stopPropagation(); const ids = JSON.parse(d); attachTo(all.filter(q => ids.includes(q.id)), o.id); } };
-  ed.outliner.replaceChildren(...rooms, ...rows.map(([o, deep, many]) => h('div.item' + (o.id === S.sel ? '.on' : on.has(o.id) ? '.also' : ''), { role: 'option', tabIndex: -1, 'aria-selected': on.has(o.id), onclick: e => pick(o, e), ondblclick: () => { select(o.id); ed.view.focus(); }, oncontextmenu: e => { if (!on.has(o.id)) select(o.id); objectMenu(e); }, ...drop(o) },
+  const drag = o => lift('objects', o.name, () => { const ids = on.has(o.id) ? [...on] : [o.id]; return { ids, label: ids.length > 1 ? `${ids.length} objects` : o.name }; });
+  ed.outliner.replaceChildren(...rooms, ...rows.map(([o, deep, many]) => land(h('div.item' + (o.id === S.sel ? '.on' : on.has(o.id) ? '.also' : ''), { role: 'option', tabIndex: -1, 'aria-selected': on.has(o.id), onclick: e => pick(o, e), ondblclick: () => { select(o.id); ed.view.focus(); }, oncontextmenu: e => { if (!on.has(o.id)) select(o.id); objectMenu(e); }, ...drag(o) },
     p.some(k => k >= 0) && !f ? h('button.fold', { style: `margin-left:${deep * 14}px;visibility:${many ? 'visible' : 'hidden'}`, 'aria-label': unfolded.has(o.id) ? 'Fold' : 'Unfold', onclick: e => { e.stopPropagation(); if (!unfolded.delete(o.id)) unfolded.add(o.id); outliner(); } }, icon(unfolded.has(o.id) ? 'down' : 'right', 10)) : null,
-    h('button', { title: 'Hide in editor', 'aria-label': 'Hide in editor', onclick: e => { e.stopPropagation(); o.hiddenInEditor = !o.hiddenInEditor; commit(); } }, icon(o.hiddenInEditor ? 'eyeoff' : 'eye', 14)), h('span.sw', { style: `background:${o.light ? o.light.color : o.mesh === 'empty' ? 'transparent' : o.color || '#6db3ff'}` }), h('span.nm', {}, o.name), h('span.ty', {}, o.prefab ? 'prefab' : o.tag || (o.scripts?.length ? o.scripts[0].asset : '')))));
+    h('button', { title: 'Hide in editor', 'aria-label': 'Hide in editor', onclick: e => { e.stopPropagation(); o.hiddenInEditor = !o.hiddenInEditor; commit(); } }, icon(o.hiddenInEditor ? 'eyeoff' : 'eye', 14)), h('span.sw', { style: `background:${o.light ? o.light.color : o.mesh === 'empty' ? 'transparent' : o.color || '#6db3ff'}` }), h('span.nm', {}, o.name), h('span.ty', {}, o.prefab ? 'prefab' : o.tag || (o.scripts?.length ? o.scripts[0].asset : ''))), (d, e) => onRow(o, d, e))));
   ed.count.textContent = sector() ? `${rooms.length} rooms, ${S.scene.objects.length} things` : `${S.scene.objects.length} objects`; ed.outliner.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
 }
 let cat = 'all';
 function bottom() {
   if (!ed) return; ed.contentTab.classList.toggle('on', ed.bottomTab === 'content'); ed.logTab.classList.toggle('on', ed.bottomTab === 'log'); ed.animTab.classList.toggle('on', ed.bottomTab === 'anim'); if (ed.bottomTab === 'anim') { const box = h('div.anim'); ed.bottom.replaceChildren(box); return animator(box, ed.view); } closeAnimator(); if (ed.bottomTab === 'log') return drawLog();
   const A = S.scene.assets, show = k => cat === 'all' || cat === k;
-  const card = (k, n, label, ty, th, opts = {}) => h('button.asset', { 'data-k': k, title: opts.tip || label, draggable: !!opts.drag, ondragstart: e => e.dataTransfer.setData('atera', JSON.stringify({ k, n })), ondblclick: opts.open, onkeydown: e => { if (e.key === 'Enter') opts.open?.(); }, oncontextmenu: e => { e.preventDefault(); if (opts.kind) menu(e.clientX, e.clientY, [{ label: 'Rename…', run: () => renameAsset(opts.kind, n) }, { label: 'Delete', run: () => deleteAsset(opts.kind, n) }]); } }, h('span.th', {}, th), h('span.nm', {}, label), h('span.ty', {}, ty));
+  const card = (k, n, label, ty, th, opts = {}) => h('button.asset', { 'data-k': k, title: opts.tip || label, ...lift(k, n, { label }), ondblclick: opts.open, onkeydown: e => { if (e.key === 'Enter') opts.open?.(); }, oncontextmenu: e => { e.preventDefault(); if (opts.kind) menu(e.clientX, e.clientY, [{ label: 'Rename…', run: () => renameAsset(opts.kind, n) }, { label: 'Delete', run: () => deleteAsset(opts.kind, n) }]); } }, h('span.th', {}, th), h('span.nm', {}, label), h('span.ty', {}, ty));
   const img = (k) => h('img', { src: k in PRIMITIVES ? thumbnails()[k] : meshThumb(S.scene, k), alt: '', draggable: false });
-  ed.bottom.replaceChildren(h('div.bar', {}, h('button.btn.primary', { onclick: importFiles }, 'Import…'), h('button.btn', { onclick: () => newScript() }, icon('plus', 14), 'Script'), h('span.sep'), (sector() ? [['all', 'All'], ['picture', 'Things'], ['texture', 'Wall textures'], ['prefab', 'Prefabs'], ['script', 'Scripts'], ['picture2', 'Pictures'], ['video', 'Videos'], ['sound', 'Sounds']] : [['all', 'All'], ['shape', 'Shapes'], ['mesh', 'Meshes'], ['texture', 'Textures'], ['prefab', 'Prefabs'], ['script', 'Scripts'], ['picture2', 'Pictures'], ['video', 'Videos'], ['sound', 'Sounds']]).map(([k, l]) => h('button.cat' + (cat === k ? '.on' : ''), { onclick: () => { cat = k; bottom(); } }, l)), h('span.grow'), h('span.dim', {}, sector() ? 'Drag things onto the map and textures onto a room' : 'Drag onto the scene, or double-click. Textures go onto an object')),
+  ed.bottom.replaceChildren(h('div.bar', {}, h('button.btn.primary', { onclick: importFiles }, 'Import…'), h('button.btn', { onclick: () => newScript() }, icon('plus', 14), 'Script'), h('span.sep'), (sector() ? [['all', 'All'], ['picture', 'Things'], ['texture', 'Wall textures'], ['prefab', 'Prefabs'], ['script', 'Scripts'], ['picture2', 'Pictures'], ['video', 'Videos'], ['sound', 'Sounds']] : [['all', 'All'], ['shape', 'Shapes'], ['mesh', 'Meshes'], ['texture', 'Textures'], ['prefab', 'Prefabs'], ['script', 'Scripts'], ['picture2', 'Pictures'], ['video', 'Videos'], ['sound', 'Sounds']]).map(([k, l]) => h('button.cat' + (cat === k ? '.on' : ''), { onclick: () => { cat = k; bottom(); } }, l)), h('span.grow'), h('span.dim', {}, sector() ? 'Drag things onto the map, textures onto a room, anything onto the field that uses it' : 'Drag onto the scene, onto an object, or onto the field that uses it')),
     h('div.assets', {},
-      show('script') && Object.entries(A.scripts).map(([n, s]) => card('script', n, n, `${s.split('\n').length} lines`, icon('code', 34), { drag: 1, open: () => openScript(n), kind: 'scripts', tip: n + ': drag onto an object to attach' })),
-      !sector() && show('mesh') && Object.entries(A.meshes).map(([n, m]) => card('mesh', n, n, `${m.faces.length} faces`, img(n), { drag: 1, open: () => add(n), kind: 'meshes' })),
-      show('prefab') && Object.entries(A.prefabs).map(([n, p]) => card('prefab', n, n, `prefab, ${p.form.length} part${p.form.length > 1 ? 's' : ''}`, icon('prefab', 34), { drag: 1, open: () => addPrefab(n), kind: 'prefabs' })),
+      show('script') && Object.entries(A.scripts).map(([n, s]) => card('script', n, n, `${s.split('\n').length} lines`, icon('code', 34), { open: () => openScript(n), kind: 'scripts', tip: n + ': drag onto an object to attach' })),
+      !sector() && show('mesh') && Object.entries(A.meshes).map(([n, m]) => card('mesh', n, n, `${m.faces.length} faces`, img(n), { open: () => add(n), kind: 'meshes' })),
+      show('prefab') && Object.entries(A.prefabs).map(([n, p]) => card('prefab', n, n, `prefab, ${p.form.length} part${p.form.length > 1 ? 's' : ''}`, icon('prefab', 34), { open: () => addPrefab(n), kind: 'prefabs' })),
       show('sound') && Object.entries(A.sounds).map(([n, s]) => card('sound', n, n, `${(s.samples / s.rate).toFixed(1)} s`, icon('sound', 34), { open: () => new Audio(`data:audio/${s.format === 'mp3' ? 'mpeg' : 'wav'};base64,${s.data}`).play(), kind: 'sounds', tip: `play("${n}")` })),
-      (sector() ? cat === 'picture2' : show('picture2')) && Object.entries(A.images).map(([n, a]) => card('picture2', n, n, `${a.w} x ${a.h}${a.frames ? ', moves' : ''}`, h('img.fit', { src: `data:image/${a.format};base64,${a.data}`, alt: '', draggable: false }), { kind: 'images', tip: n + ': for the screens and the sky' })),
-      show('video') && Object.entries(A.videos).map(([n, v]) => card('video', n, n, `${(v.frames.length / v.fps).toFixed(1)} s`, h('img.fit', { src: `data:image/${v.format === 'jpg' ? 'jpeg' : v.format};base64,${v.frames[v.frames.length >> 2]}`, alt: '', draggable: false }), { open: () => videoDialog(n), kind: 'videos', tip: n + ': double-click to see it' })),
-      sector() && show('picture') && [['button', { label: 'Button' }], ...Object.entries(PICTURES), ...Object.keys(A.images).map(k => [k, null])].map(([n, p]) => card('picture', n, p?.label || n, p ? 'thing' : 'imported', n === 'button' ? h('span.btnpic') : h('img.fit', { src: pictureUrl(S.scene, n), alt: '', draggable: false }), { drag: 1, open: () => addThing(n), kind: p ? null : 'images' })),
-      show('texture') && textures().map(([n, l]) => card('texture', n, l.replace(' (animated)', ''), moving(n) ? 'animated' : A.textures[n] ? 'imported' : 'any color', h('img.pix', { src: texUrl(n, (sector() ? selectedRoom()?.wallColor : selected()?.color) || '#a08470'), alt: '', draggable: false }), { drag: 1, open: () => { const q = sector() ? selectedRoom() : selected(); if (!q || q.mesh === 'empty') return toast(sector() ? 'Select a room first' : 'Select an object first', true); q[sector() ? 'wall' : 'texture'] = n; commit(); details(); }, kind: A.textures[n] ? 'textures' : null })),
-      !sector() && show('shape') && Object.entries(PRIMITIVES).map(([n, p]) => card('shape', n, p.label, `${p.make().faces.length} faces`, img(n), { drag: 1, open: () => add(n) })),
+      (sector() ? cat === 'picture2' : show('picture2')) && Object.entries(A.images).map(([n, a]) => card('picture2', n, n, `${a.w} x ${a.h}${a.frames ? ', moves' : ''}`, h('img.fit', { src: `data:image/${a.format};base64,${a.data}`, alt: '', draggable: false }), { kind: 'images', tip: n + ': drag onto a screen of the UI page, or onto the sky' })),
+      show('video') && Object.entries(A.videos).map(([n, v]) => card('video', n, n, `${(v.frames.length / v.fps).toFixed(1)} s`, h('img.fit', { src: `data:image/${v.format === 'jpg' ? 'jpeg' : v.format};base64,${v.frames[v.frames.length >> 2]}`, alt: '', draggable: false }), { open: () => videoDialog(n), kind: 'videos', tip: n + ': double-click to see it, drag onto a screen or a field' })),
+      sector() && show('picture') && [['button', { label: 'Button' }], ...Object.entries(PICTURES), ...Object.keys(A.images).map(k => [k, null])].map(([n, p]) => card('picture', n, p?.label || n, p ? 'thing' : 'imported', n === 'button' ? h('span.btnpic') : h('img.fit', { src: pictureUrl(S.scene, n), alt: '', draggable: false }), { open: () => addThing(n), kind: p ? null : 'images' })),
+      show('texture') && textures().map(([n, l]) => card('texture', n, l.replace(' (animated)', ''), moving(n) ? 'animated' : A.textures[n] ? 'imported' : 'any color', h('img.pix', { src: texUrl(n, (sector() ? selectedRoom()?.wallColor : selected()?.color) || '#a08470'), alt: '', draggable: false }), { open: () => { const q = sector() ? selectedRoom() : selected(); if (!q || q.mesh === 'empty') return toast(sector() ? 'Select a room first' : 'Select an object first', true); q[sector() ? 'wall' : 'texture'] = n; commit(); details(); }, kind: A.textures[n] ? 'textures' : null })),
+      !sector() && show('shape') && Object.entries(PRIMITIVES).map(([n, p]) => card('shape', n, p.label, `${p.make().faces.length} faces`, img(n), { open: () => add(n) })),
       (cat === 'video' && !Object.keys(A.videos).length) ? h('div.note', {}, 'Import an MP4 or WebM video, an animated GIF, or many numbered pictures: Scratch plays it as the costumes of a sprite, 10 a second.') : (cat === 'picture2' && !Object.keys(A.images).length) ? h('div.note', {}, 'Import a PNG or JPG for the screens and the sky.') : (cat === 'mesh' && !Object.keys(A.meshes).length) ? h('div.note', {}, 'Import an .obj file, together with its .mtl for colors.') : cat === 'prefab' && !Object.keys(A.prefabs).length ? h('div.note', {}, 'Right-click an object and choose Make a prefab. Change one copy, and all the others change.') : cat === 'sound' && !Object.keys(A.sounds).length ? h('div.note', {}, 'Import .wav or .mp3 files, then use play("name") in a script.') : null));
 }
 function tabs() {
@@ -490,7 +536,7 @@ function build() {
   const e = ed = { bottomTab: 'content' };
   e.pname = h('span.pname'); e.toolbar = h('div.toolbar', { role: 'toolbar' }); e.tabs = h('div.tabs'); e.viewBox = h('div.view'); e.playbox = h('div.playbox', { hidden: true }); const cm = h('div.cm');
   e.codeBox = h('div.code', { hidden: true }, cm, h('div.api', {}, API.filter(([g]) => sector() || !g.startsWith('Rooms')).map(([g, list]) => h('div', {}, h('h4', {}, g), list.map(a => h('button', { title: 'Copy', onclick: () => { const v = e.code.view, x = (a[1] || a[0]).replace(/\$\{([^{}]*)\}/g, '$1').replace(/\t/g, '  '); v.dispatch(v.state.replaceSelection(x)); v.focus(); } }, h('code', {}, a[0]), a[2] ? h('small', {}, a[2]) : null))))));
-  e.outliner = h('div.list', { role: 'listbox', 'aria-label': 'Outliner', ondragover: x => { if (x.dataTransfer.types.includes('atera-objects')) x.preventDefault(); }, ondrop: x => { const d = x.dataTransfer.getData('atera-objects'); if (d) { x.preventDefault(); const ids = JSON.parse(d); attachTo(S.scene.objects.filter(q => ids.includes(q.id)), null); } } }); e.count = h('span.dim'); e.details = h('div.details'); e.bottom = h('div.panel.grow', { style: 'min-height:0' }); e.status = h('div.status');
+  e.outliner = h('div.list', { role: 'listbox', 'aria-label': 'Outliner' }); e.count = h('span.dim'); e.details = h('div.details'); e.bottom = h('div.panel.grow', { style: 'min-height:0' }); e.status = h('div.status');
   e.contentTab = h('button.tab', { onclick: () => { e.bottomTab = 'content'; bottom(); } }, 'Content Browser'); e.logTab = h('button.tab', { onclick: showLog }, 'Output Log'); e.animTab = h('button.tab', { hidden: sector(), onclick: () => { e.bottomTab = 'anim'; bottom(); } }, 'Animation');
   e.page = h('div.page', { hidden: true }); const stage = h('div.stage', {}, e.viewBox, e.playbox, e.codeBox, e.page);
   const root = h('div.ed', {}, h('div.menubar', { role: 'menubar' }, h('img', { src: '/icon.svg', alt: '' }), Object.entries(MENUS).map(([n, f]) => h('button', { onclick: x => { const r = x.currentTarget.getBoundingClientRect(); menu(r.left, r.bottom + 2, f()); } }, n)), e.pname), e.toolbar,
@@ -501,14 +547,7 @@ function build() {
   if (sector()) { e.view = shared.map ||= new MapView(); e.view.actions = objectMenuItems; e.view.wall = -1; e.view.cancel(); e.viewBox.append(e.view.host, e.view.hint = h('div.overlay')); }
   else { e.view = shared.view ||= new Viewport(h('div', { style: 'position:absolute;inset:0' })); e.viewBox.append(e.view.host); e.view.onPose = posed; e.view.host.oncontextmenu = null; e.viewBox.append(h('div.overlay', {}, 'Right mouse + WASD to fly')); }
   e.code = new CodeEditor(cm, (n, src) => { S.scene.assets.scripts[n] = src; commit('code' + n, 'code'); });
-  const over = x => { if (x.dataTransfer.types.includes('atera')) { x.preventDefault(); stage.classList.add('drop'); } };
-  stage.addEventListener('dragover', over); stage.addEventListener('dragleave', () => stage.classList.remove('drop'));
-  stage.addEventListener('drop', x => {
-    stage.classList.remove('drop'); const raw = x.dataTransfer.getData('atera'); if (!raw || S.tab !== 'viewport') return; x.preventDefault(); const { k, n } = JSON.parse(raw);
-    if (k === 'script') { const id = e.view.hit(x)?.id; const o = S.scene.objects.find(y => y.id === id); if (!o) return toast('Drop the script on an object', true); if (!o.scripts?.some(s => s.asset === n)) (o.scripts ||= []).push({ asset: n, props: {} }); S.sel = o.id; commit(); emit('select'); } else if (k === 'prefab') addPrefab(n, e.view.hit(x)?.point); else if (k === 'picture') addThing(n, e.view.hit(x).point); else if (k === 'texture' && !sector()) { const id = e.view.hit(x)?.id, o = S.scene.objects.find(y => y.id === id); if (!o || o.mesh === 'empty') return toast('Drop the texture on an object', true); o.texture = n; S.sel = o.id; commit(); emit('select'); } else if (k === 'texture') { const q = e.view.hit(x).room; if (!q) return toast('Drop the texture on a room', true); q.wall = n; S.sel = q.id; commit(); emit('select'); } else add(n, e.view.hit(x)?.point);
-  });
-  root.addEventListener('dragover', x => { if (x.dataTransfer.types.includes('Files')) x.preventDefault(); });
-  root.addEventListener('drop', async x => { if (!x.dataTransfer.files.length) return; x.preventDefault(); importList(await Promise.all([...x.dataTransfer.files].map(async f => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) })))); });
+  land(e.viewBox, onStage); land(e.details, onDetails); land(e.outliner, onOutliner); land(e.bottom, onContent); land(e.codeBox, onCode); give.import = async (list, as) => importList(await bytesOf(list), as);
   toolbar();
 }
 const shared = {};
