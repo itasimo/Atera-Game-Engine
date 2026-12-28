@@ -1,5 +1,6 @@
 import { h, icon, menu, dialog, ask, toast, num } from './dom.js';
-import { S, on, emit, commit, undo, redo, openScene, select, selected, newId, uniqueName } from './state.js';
+import { S, on, emit, commit, undo, redo, openScene, select, selected, newId, uniqueName, levels, levelAt, openLevel, addLevel, levelData, renameLevel, moveLevel, removeLevel, everywhere } from './state.js';
+import * as autosave from './autosave.js';
 import { Viewport } from './viewport.js';
 import { CodeEditor } from './code.js';
 import { API } from '../lang/api.js';
@@ -36,10 +37,11 @@ function home() {
   const name = h('input', { value: 'My Game', id: 'pn' }), tpl = h('select', { id: 'pt', onchange: () => { homeStart[homeType] = tpl.value; } }, T.start.map(([k, l]) => h('option', { value: k }, l))); tpl.value = homeStart[homeType];
   const create = () => { const s = T.start.find(([k]) => k === tpl.value)[2](); s.name = name.value.trim() || 'My Game'; open(s); };
   const rec = files.desktop ? files.recents() : [];
+  const lost = h('div'); autosave.kept().then(k => { if (k) lost.replaceChildren(h('h4', {}, 'Not saved'), h('button.recent', { title: 'What was open when Atera closed', onclick: () => { open(k.scene, k.path); S.dirty = true; emit('dirty'); } }, k.name + ', ' + new Date(k.at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })), h('button.btn', { onclick: () => { autosave.drop(); lost.replaceChildren(); } }, 'Discard')); });
   app.replaceChildren(h('div.home', {},
     h('aside', {}, h('div.brand', {}, h('img', { src: '/icon.svg', alt: '' }), 'Atera'),
       h('button.btn', { onclick: openFile }, icon('folder'), 'Open project…'),
-      rec.length ? h('h4', {}, 'Recent') : null, rec.map(r => h('button.recent', { title: r.path, onclick: () => openPath(r.path) }, r.name))),
+      rec.length ? h('h4', {}, 'Recent') : null, rec.map(r => h('button.recent', { title: r.path, onclick: () => openPath(r.path) }, r.name)), lost),
     h('main', {}, h('h1', {}, 'New project'),
       h('div.types', {}, Object.entries(TYPES).map(([k, t]) => h('button.type' + (k === homeType ? '.on' : ''), { 'aria-pressed': String(k === homeType), onclick: () => { homeType = k; home(); } }, h('img', { src: t.img, alt: t.alt }), h('div', {}, h('b', {}, t.label), h('span', {}, t.text))))),
       h('div.setup', {}, h('label', { htmlFor: 'pn' }, 'Project name', name), h('label', { htmlFor: 'pt' }, 'Start from', tpl), h('button.btn.primary', { onclick: create }, 'Create')))));
@@ -56,14 +58,18 @@ function load(text, path) { let s; try { s = JSON.parse(text); } catch { return 
 async function saveProject(as) {
   try {
     const p = await files.save(JSON.stringify(S.scene), S.scene.name, 'atera', 'Atera project', as === true ? null : S.path); if (!p) return false;
-    if (files.desktop) { S.path = p; files.remember(p, S.scene.name); } S.dirty = false; emit('dirty'); toast('Project saved'); return true;
+    if (files.desktop) { S.path = p; files.remember(p, S.scene.name); } S.dirty = false; forgetCopy(); emit('dirty'); toast('Project saved'); return true;
   } catch (e) { toast('Could not save: ' + (e.message || e), true); return false; }
 }
 async function leave() {
   if (!S.dirty || !ed) return true;
   const r = await dialog('Save changes first?', h('p', {}, `"${S.scene.name}" has changes that are not saved.`), ['Cancel', "Don't save", 'Save']);
-  return r === 'Save' ? saveProject() : r === "Don't save";
+  if (r === "Don't save") await forgetCopy(); return r === 'Save' ? saveProject() : r === "Don't save";
 }
+// a few seconds after a change, and at most every 20 if the changes go on
+let copyTimer = 0, copyAt = 0;
+const forgetCopy = () => { clearTimeout(copyTimer); copyTimer = 0; return autosave.drop().catch(() => {}); };
+const keepCopy = () => { if (!S.dirty || !ed) return; clearTimeout(copyTimer); copyTimer = setTimeout(() => { copyTimer = 0; copyAt = Date.now(); if (S.dirty && ed) autosave.keep(S.scene, S.path).catch(e => console.warn('No automatic copy', e)); }, Math.max(0, Math.min(4000, copyAt + 20000 - Date.now()))); };
 const goHome = async () => { if (await leave()) { S.dirty = false; home(); } };
 async function exportGame() {
   const r = await compile(); if (!r) { showLog(); return toast('Fix the errors in the Output Log first', true); }
@@ -76,8 +82,8 @@ const worker = new Worker(new URL('./build.worker.js', import.meta.url), { type:
 worker.onmessage = ({ data }) => { waiting.get(data.id)?.(data); waiting.delete(data.id); };
 worker.onerror = e => { console.error(e); for (const [id, f] of waiting) f({ id, problems: [{ message: 'The compiler stopped: ' + (e.message || 'unknown error') }], result: null }); waiting.clear(); };
 /** Build the game in the background. Returns null when there are errors. */
-async function compile(quick) {
-  const id = ++buildId, me = ed, d = await new Promise(ok => { waiting.set(id, ok); worker.postMessage({ id, scene: S.scene, quick }); });
+async function compile(quick, first = 1) {
+  const id = ++buildId, me = ed, d = await new Promise(ok => { waiting.set(id, ok); worker.postMessage({ id, scene: S.scene, quick, first }); });
   if (id !== buildId || ed !== me) return d.result; // a newer build is on its way: let that one update the screen
   problems = d.problems; const r = d.result; for (const p of problems) if (p.crash) console.error(p.crash);
   ed.code.diagnose(problems.find(p => p.unit === ed.code.name)); ed.stats = r?.stats; ed.view.setBaked(r?.baked); ed.size = r?.data.length;
@@ -88,7 +94,7 @@ async function compile(quick) {
 let compileTimer; const later = () => { clearTimeout(compileTimer); compileTimer = setTimeout(() => { if (!ed || player) return; if (waiting.size) later(); else compile(true); }, 450); };
 async function play() {
   if (player || starting) return stop();
-  starting = true; toolbar(); const r = await compile(); if (!starting) return; if (!r) { stop(); showLog(); return toast('Fix the errors in the Output Log first', true); }
+  starting = true; toolbar(); const r = await compile(false, levelAt() + 1); if (!starting) return; if (!r) { stop(); showLog(); return toast('Fix the errors in the Output Log first', true); }
   const canvas = h('canvas', { width: 480, height: 360 }); const meter = h('div.meter', {}, 'Loading…');
   const watches = h('div.watches'); ed.playbox.replaceChildren(h('div.screen', {}, canvas, watches), meter); ed.playbox.hidden = false; ed.view.paused = true; setTab('viewport'); toolbar();
   const p = new Player(canvas, watches);
@@ -223,17 +229,17 @@ async function newScript(attach) {
 function openScript(n) { if (!S.open.includes(n)) S.open.push(n); setTab(n); }
 function closeScript(n) { S.open = S.open.filter(x => x !== n); if (S.tab === n) setTab('viewport'); else tabs(); }
 async function deleteAsset(kind, n) {
-  if (kind === 'textures') { for (const q of S.scene.map?.rooms || []) if (q.wall === n) q.wall = NEW_ROOM.wall; for (const o of S.scene.objects) if (o.texture === n) delete o.texture; }
-  if (kind === 'images') for (const o of S.scene.objects) if (o.picture === n) o.picture = 'none';
-  const used = S.scene.objects.filter(o => kind === 'meshes' ? o.mesh === n : kind === 'scripts' && (o.scripts || []).some(s => s.asset === n));
+  const { objects, rooms } = everywhere(), used = objects.filter(o => kind === 'meshes' ? o.mesh === n : kind === 'scripts' && (o.scripts || []).some(s => s.asset === n));
   if (used.length && await dialog(`Delete ${n}?`, h('p', {}, `It is used by ${used.length} object${used.length > 1 ? 's' : ''}. ${kind === 'meshes' ? 'They will become cubes.' : 'It will be removed from them.'}`), ['Cancel', 'Delete']) !== 'Delete') return;
   for (const o of used) if (kind === 'meshes') o.mesh = 'cube'; else o.scripts = o.scripts.filter(s => s.asset !== n);
+  if (kind === 'textures') { for (const q of rooms) if (q.wall === n) q.wall = NEW_ROOM.wall; for (const o of objects) if (o.texture === n) delete o.texture; }
+  if (kind === 'images') for (const o of objects) if (o.picture === n) o.picture = 'none';
   delete S.scene.assets[kind][n]; S.open = S.open.filter(x => x !== n); if (S.tab === n) setTab('viewport'); commit(null, 'assets'); emit('scene');
 }
 async function renameAsset(kind, n) {
   let v = await ask('Rename', n.replace(/\.as$/, '')); if (!v) return; if (kind === 'scripts') v = v.replace(/\.as$/, '') + '.as'; const A = S.scene.assets[kind];
   if (v === n) return; if (v in A || PRIMITIVES[v] || v === 'empty' || PATTERNS[v] || (sector() && (PICTURES[v] || v === 'button'))) return toast('That name is already used', true);
-  A[v] = A[n]; delete A[n]; if (kind === 'textures') { for (const q of S.scene.map?.rooms || []) if (q.wall === n) q.wall = v; for (const o of S.scene.objects) if (o.texture === n) o.texture = v; } if (kind === 'images') for (const o of S.scene.objects) if (o.picture === n) o.picture = v; for (const o of S.scene.objects) { if (kind === 'meshes' && o.mesh === n) o.mesh = v; if (kind === 'scripts') (o.scripts || []).forEach(s => { if (s.asset === n) s.asset = v; }); }
+  const { objects, rooms } = everywhere(); A[v] = A[n]; delete A[n]; if (kind === 'textures') { for (const q of rooms) if (q.wall === n) q.wall = v; for (const o of objects) if (o.texture === n) o.texture = v; } if (kind === 'images') for (const o of objects) if (o.picture === n) o.picture = v; for (const o of objects) { if (kind === 'meshes' && o.mesh === n) o.mesh = v; if (kind === 'scripts') (o.scripts || []).forEach(s => { if (s.asset === n) s.asset = v; }); }
   S.open = S.open.map(x => x === n ? v : x); if (S.tab === n) setTab(v); commit(null, 'assets'); emit('scene');
 }
 
@@ -329,11 +335,24 @@ function toolbar() {
   if (!ed) return; const busy = player || starting;
   const tool = (k, i, l, key) => h('button.tb' + (S.tool === k ? '.on' : ''), { title: `${l} (${key})`, 'aria-label': l, onclick: () => setTool(k) }, icon(i));
   ed.toolbar.replaceChildren(h('button.tb', { title: 'Save (Ctrl+S)', 'aria-label': 'Save', onclick: () => saveProject() }, icon('save')), h('span.sep'),
-    h('button.tb', { onclick: e => { const r = e.currentTarget.getBoundingClientRect(); menu(r.left, r.bottom + 4, addItems()); } }, icon('plus'), 'Add'), h('span.sep'),
+    h('button.tb', { onclick: e => { const r = e.currentTarget.getBoundingClientRect(); menu(r.left, r.bottom + 4, addItems()); } }, icon('plus'), 'Add'), h('button.tb', { title: 'Levels of the game', onclick: e => { const r = e.currentTarget.getBoundingClientRect(); menu(r.left, r.bottom + 4, levelItems()); } }, icon('levels'), h('span.lvl', {}, levels()[levelAt()].name), icon('down', 12)), h('span.sep'),
     sector() ? h('div.seg', {}, tool('translate', 'move', 'Select and move', 'W'), tool('room', 'rect', 'Draw a room', 'R'), tool('poly', 'poly', 'Draw a room corner by corner', 'C'), tool('portal', 'portal', 'Join two walls with a portal', 'P')) : h('div.seg', {}, tool('translate', 'move', 'Move', 'W'), tool('rotate', 'rotate', 'Rotate', 'E'), tool('scale', 'scale', 'Scale', 'R')),
     h('button.tb' + (S.snap ? '.on' : ''), { title: 'Snap to grid', 'aria-label': 'Snap to grid', 'aria-pressed': S.snap, onclick: () => { S.snap = !S.snap; emit('tool'); toolbar(); } }, icon('magnet')), h('span.sep'),
     h('button.tb.play' + (busy ? '.on' : ''), { title: busy ? 'Stop (Esc)' : 'Play (Alt+P)', onclick: play }, icon(busy ? 'stop' : 'play'), busy ? 'Stop' : 'Play'), h('span.grow'),
     h('button.tb', { onclick: () => select(null) }, icon('gear'), 'World Settings'), h('button.btn.primary', { onclick: exportGame }, icon('export'), 'Export to Scratch'));
+}
+function levelItems() {
+  const all = levels(), at = levelAt(), free = n => { let i = all.length + 1; while (all.some(l => l.name === n)) n = 'Level ' + i++; return n; };
+  const name = async (title, v) => { const n = (await ask(title, v))?.trim(); if (!n) return null; if (all.some((l, i) => l.name === n && !(title === 'Rename level' && i === at))) { toast('That name is already used', true); return null; } return n; };
+  const blank = () => { const g = TYPES[S.scene.type].start.at(-1)[2](); return { objects: g.objects, settings: g.settings, ...(g.map && { map: g.map }) }; };
+  // the scripts and pictures of the blank level are needed too
+  const fresh = () => { const g = TYPES[S.scene.type].start.at(-1)[2](); for (const k in g.assets) for (const n in g.assets[k]) S.scene.assets[k][n] ??= g.assets[k][n]; return blank(); };
+  return [{ title: 'Levels' }, ...all.map((l, i) => ({ label: `${i + 1}. ${l.name}`, icon: i === at ? 'check' : null, run: () => openLevel(i) })), '-',
+    { label: 'New level…', icon: 'plus', run: async () => { const n = await name('New level', free('Level ' + (all.length + 1))); if (n) addLevel(n, fresh()); } },
+    { label: 'Duplicate this level…', run: async () => { const n = await name('New level', free(all[at].name + ' copy')); if (n) addLevel(n, levelData()); } },
+    { label: 'Rename this level…', run: async () => { const n = await name('Rename level', all[at].name); if (n) renameLevel(n); } },
+    { label: 'Move earlier', off: at === 0, run: () => moveLevel(-1) }, { label: 'Move later', off: at === all.length - 1, run: () => moveLevel(1) }, '-',
+    { label: 'Delete this level', off: all.length < 2, run: async () => { if (await dialog(`Delete ${all[at].name}?`, h('p', {}, 'Its objects are removed. You can undo this.'), ['Cancel', 'Delete']) === 'Delete') removeLevel(); } }];
 }
 const setTool = k => { S.tool = k; if (sector()) ed.view.cancel(); emit('tool'); toolbar(); };
 function status() {
@@ -386,7 +405,8 @@ on('scene', () => { if (!ed) return; outliner(); if (!ed.details.contains(docume
 on('select', () => { if (ed) { outliner(); details(); if (sector() && ed.bottomTab === 'content') bottom(); } });
 on('transform', () => { const o = selected(); if (o) for (const [f, k] of live) f.refresh(o[k]); });
 on('assets', () => { if (!ed) return; if (S.tab !== 'viewport') { if (S.scene.assets.scripts[S.tab] == null) setTab('viewport'); else ed.code.open(S.tab, S.scene.assets.scripts[S.tab]); } tabs(); bottom(); details(); later(); });
-on('code', later); on('dirty', title);
+on('code', later); on('dirty', () => { title(); keepCopy(); });
+on('level', () => { if (!ed) return; stop(); toolbar(); if (sector()) { ed.view.cancel(); ed.view.wall = -1; } requestAnimationFrame(() => ed?.view.opened?.()); });
 addEventListener('keydown', e => {
   if (!ed || document.querySelector('dialog')) return; const typing = e.target.closest?.('input,textarea,select,.cm-editor'); const k = e.key.toLowerCase(), c = e.ctrlKey || e.metaKey;
   const go = f => { e.preventDefault(); f(); };

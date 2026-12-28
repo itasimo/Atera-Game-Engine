@@ -49,9 +49,13 @@ export function meshOf(scene, name) {
   return m;
 }
 
+/** What was calculated last for each level: an unchanged one is not done again. */
+const KEEP = 12, caches = { lit: new Map(), seen: new Map(), reach: new Map() };
+const cached = (name, key, make) => { const m = caches[name], v = m.has(key) ? m.get(key) : make(); m.delete(key); m.set(key, v); if (m.size > KEEP) m.delete(m.keys().next().value); return v; };
+
 export class Baker {
-  constructor(scene, { hide = true } = {}) {
-    this.scene = scene; this.hide = hide; this.records = [];
+  constructor(scene, { hide = true, before = 0 } = {}) {
+    this.scene = scene; this.hide = hide; this.before = before; this.records = []; // before: how many costumes the levels before this one have
     const s = scene.settings || {};
     this.set = Object.fromEntries(Object.entries(DEFAULT_SETTINGS).map(([k, v]) => [k, { ...v, ...s[k] }]));
     this.mats = new Map(); this.index = new Map(); this.litAt = new Map(); this.view = [];
@@ -90,11 +94,11 @@ export class Baker {
     for (const s of statics) if (s.o.visible !== false && !s.o.glow && s.o.castShadow !== false && s.verts.length) light.occluder(s.verts, s.world, s.closed);
     const tile = o => o.tex ? o.tex.size * (o.textureSize || 1) : 0;
     const key = JSON.stringify([sun, bake, lights, statics.map(s => [tile(s.o), s.o.castShadow, s.o.glow, s.o.visible, s.verts, s.faces.map(f => f.v)])]);
-    if (Baker.last?.key !== key) {
+    this.last = cached('lit', key, () => {
       const trees = lightTrees(light, statics.map(s => ({ verts: s.verts, tile: tile(s.o), faces: s.faces.map(f => ({ ...f, glow: s.o.glow })) })), bake.faces);
-      Baker.last = { key, trees, verts: statics.map(s => s.verts), probes: null };
-    }
-    statics.forEach((s, i) => { s.trees = Baker.last.trees[i]; s.verts = Baker.last.verts[i]; });
+      return { trees, verts: statics.map(s => s.verts), probes: null };
+    }); this.lastKey = key;
+    statics.forEach((s, i) => { s.trees = this.last.trees[i]; s.verts = this.last.verts[i]; });
     return light;
   }
   /** Brightness → position in a ramp. */
@@ -110,7 +114,7 @@ export class Baker {
     if (!box.length || !(this.set.bake.shadows || light.lights.length)) return none;
     const lo = [1, 1, 1].map((_, k) => Math.min(...box.map(s => Math.min(...s.verts.map(v => v[k]))))), hi = [1, 1, 1].map((_, k) => Math.max(...box.map(s => Math.max(...s.verts.map(v => v[k])))));
     hi[1] += 1.5; let cell = 1, n; do { n = lo.map((v, k) => Math.max(1, Math.ceil((hi[k] - v) / cell))); if (n[0] * n[1] * n[2] <= 2500) break; cell *= 1.08; } while (true);
-    if (!Baker.last.probes) {
+    if (!this.last.probes) {
       const P = []; for (let y = 0; y < n[1]; y++) for (let z = 0; z < n[2]; z++) for (let x = 0; x < n[0]; x++) {
         const p = [x, y, z].map((v, k) => lo[k] + (v + 0.5) * cell); if (light.inside(p)) { P.push(null); continue; }
         const v = light.probe(p).map(b => this.level(b)), d = [0, 1, 2].map(k => (v[2 * k] - v[2 * k + 1]) / 2), mean = v.reduce((a, b) => a + b) / 6;
@@ -120,9 +124,9 @@ export class Baker {
       for (let pass = 0; pass < 6 && P.includes(null); pass++) { // cells inside walls copy a neighbour
         const old = P.slice(); old.forEach((v, i) => { if (v) return; const x = i % n[0], z = Math.floor(i / n[0]) % n[2], y = Math.floor(i / n[0] / n[2]); for (const [dx, dy, dz] of [[0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0]]) { const a = x + dx, b = y + dy, c = z + dz; if (a < 0 || b < 0 || c < 0 || a >= n[0] || b >= n[1] || c >= n[2]) continue; const q = old[(b * n[2] + c) * n[0] + a]; if (q) { P[i] = q; return; } } });
       }
-      Baker.last.probes = P.map(p => p || [0, ...sun.map(v => v * this.half)]);
+      this.last.probes = P.map(p => p || [0, ...sun.map(v => v * this.half)]);
     }
-    const P = Baker.last.probes, free = [0, ...sun.map(v => v * this.half)];
+    const P = this.last.probes, free = [0, ...sun.map(v => v * this.half)];
     if (P.every(p => p.every((v, k) => Math.abs(v - free[k]) < 0.3))) return none; // open air everywhere
     const R2 = v => Math.round(v * 100) / 100; for (const p of P) { L.pO.push(R2(p[0])); L.pX.push(R2(p[1])); L.pY.push(R2(p[2])); L.pZ.push(R2(p[3])); }
     return { PROBES: 1, PNX: n[0], PNY: n[1], PNZ: n[2], PX0: lo[0], PY0: lo[1], PZ0: lo[2], PCELL: cell };
@@ -134,8 +138,7 @@ export class Baker {
     if (!this.hide || !this.set.bake.occlusion) return none;
     const walls = statics.filter(s => s.o.visible !== false && s.verts.length);
     const key = JSON.stringify([walls.map(s => [s.verts, s.world.map(f => f.v), s.o.doubleSided]), this.records.map(r => [r.id, r.layer, r.faces?.map(f => f.v), r.units?.faces.map(f => f.v)])]);
-    if (Baker.lastSeen?.key !== key) Baker.lastSeen = { key, pvs: visibility(walls.map(s => ({ verts: s.verts, faces: s.world, twoSided: s.o.doubleSided })), this.records, p => light.inside(p)) };
-    const v = Baker.lastSeen.pvs; this.pvs = v; if (!v) return none;
+    const v = cached('seen', key, () => visibility(walls.map(s => ({ verts: s.verts, faces: s.world, twoSided: s.o.doubleSided })), this.records, p => light.inside(p))); this.pvs = v; if (!v) return none;
     // for each group of cells: is there anything to draw below each entry of the tree, and in each place of tIds?
     const M = L.tA.length, W = L.tIds.length, flags = new Map(), from = [], byId = new Map(this.records.map(r => [r.id, r]));
     // for the objects: which of their faces can be seen from there, as a place in vset (0: none of them)
@@ -181,9 +184,8 @@ export class Baker {
       L.dL.push(this.lamps[k] + 1); L.dR2.push(l.range ** 2); L.dFall.push(200 / l.range ** 2); L.dPow.push(1 / l.range); L.dCone.push(l.type === 'spot' ? c : -2); L.dConeK.push(1 / (c1 - c || 1e-6)); L.dTan.push(R3(Math.tan(l.angle * Math.PI / 360)));
     });
     if (!faces.length) return { ...none, DYN: ls.length };
-    const range = Math.max(...ls.map(l => l.range)), shadows = this.set.bake.shadows && ls.some(l => l.shadows), key = JSON.stringify([Baker.last.key, faces, range, shadows]);
-    if (Baker.lastReach?.key !== key) Baker.lastReach = { key, r: reach(faces, light, range, shadows) };
-    const r = Baker.lastReach.r; L.litAt = r.at; L.litN = r.count; L.litF = r.list; L.litOAt = r.objAt; L.litON = r.objCount; L.litO = r.objs;
+    const range = Math.max(...ls.map(l => l.range)), shadows = this.set.bake.shadows && ls.some(l => l.shadows), key = JSON.stringify([this.lastKey, faces, range, shadows]);
+    const r = cached('reach', key, () => reach(faces, light, range, shadows)); L.litAt = r.at; L.litN = r.count; L.litF = r.list; L.litOAt = r.objAt; L.litON = r.objCount; L.litO = r.objs;
     return { DYN: ls.length, GX: r.n[0], GY: r.n[1], GZ: r.n[2], GX0: r.lo[0], GY0: r.lo[1], GZ0: r.lo[2], GCELL: r.cell, PIECE: this.piece() };
   }
 
@@ -346,7 +348,7 @@ export class Baker {
     L.oHot = new Array(NDRAW).fill(0); L.oPow = L.iX.map((_, i) => objs[i]?.light ? objs[i].light.intensity ?? DEFAULT_LIGHT.intensity : 0); L.iPow = L.oPow.slice();
     L.oLC = L.iX.map((_, i) => this.lamps.includes(i) ? this.lampColor(objs[i].light.color || DEFAULT_LIGHT.color) : 0); L.iLC = L.oLC.slice();
     const span = Math.hypot(...[L.iX, L.iY, L.iZ].map(a => a.reduce((m, v) => Math.max(m, v), -1e9) - a.reduce((m, v) => Math.min(m, v), 1e9)));
-    const imp = impostors(distant.filter(f => f.d < Math.min(this.set.camera.far, span) * 0.8 && f.R > 0)); this.costumes = imp.costumes; this.pictures = imp.costumes.length; L.impAt = imp.table; L.oImp = new Array(NDRAW).fill(0); L.oImpD = new Array(NDRAW).fill(0); L.oImpB = new Array(NDRAW).fill(0);
+    const imp = impostors(distant.filter(f => f.d < Math.min(this.set.camera.far, span) * 0.8 && f.R > 0)); this.costumes = imp.costumes; this.pictures = imp.costumes.length; L.impAt = imp.table.map(c => c + this.before); L.oImp = new Array(NDRAW).fill(0); L.oImpD = new Array(NDRAW).fill(0); L.oImpB = new Array(NDRAW).fill(0);
     for (const f of distant) if (f.dyn && imp.at.has(f.id)) { L.oImp[f.id - 1] = imp.at.get(f.id) + 1; L.oImpD[f.id - 1] = R3(f.unit || f.d); L.oImpB[f.id - 1] = f.dyn && !f.glow ? 2.5 : 0; }
     L.tPack = new Array(L.tIds.length).fill(0); L.tOne = L.tPack.slice(); L.tRow = L.tPack.slice(); for (const k of ['kX', 'kY', 'kZ', 'kR', 'kD', 'kImp', 'kN']) L[k] = [];
     const place = new Map(L.tIds.map((id, i) => [id, i])), kept = f => imp.at.has(f.id) && L.kImp.push(imp.at.get(f.id) + 1) && ['X', 'Y', 'Z'].forEach((a, k) => L['k' + a].push(R3(f.pos[k]))) === undefined && L.kR.push(R3(f.R)) && L.kD.push(R3(f.d)) && L.kN.push(f.ids?.length || 1);
@@ -355,7 +357,7 @@ export class Baker {
     this.packs = together.filter(f => imp.at.has(f.id));
     for (const [k, i] of [['oPO', 0], ['oPX', 1], ['oPY', 2], ['oPZ', 3]]) L[k] = L.iX.map(() => i ? sun[i - 1] * this.half : 0);
     const NV = L.vx.length, NF = L.fa.length, round = L.oRound.filter(Boolean).length, SV = 400 + imp.at.size + round, SF = 250 + imp.at.size + round;
-    const ROUND0 = 1 + this.costumes.length; if (round) this.costumes.push(...roundShadows()); L.oUnder = new Array(round ? NDRAW : 0).fill(0); for (const k of ['oUX', 'oUY', 'oUZ', 'oUA', 'oUB', 'oUC']) L[k] = L.oUnder.slice();
+    const ROUND0 = 1 + this.before + this.costumes.length; if (round) this.costumes.push(...roundShadows()); L.oUnder = new Array(round ? NDRAW : 0).fill(0); for (const k of ['oUX', 'oUY', 'oUZ', 'oUA', 'oUB', 'oUC']) L[k] = L.oUnder.slice();
     const zeros = n => new Array(n).fill(0);
     L.sx = zeros(NV + SV); L.sy = zeros(NV + SV); L.cz = zeros(NV + SV);
     for (const k of ['fa', 'fb', 'fc', 'fd', 'shade']) L[k].push(...zeros(SF));
@@ -382,7 +384,7 @@ export class Baker {
     if (this.set.sky.enabled) { // from the horizon up: one stamp
       const { top, horizon } = this.set.sky; this.costumes.push(svgAsset('sky', `<svg version="1.1" width="500" height="900" viewBox="0 0 500 900" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="540" x2="0" y2="900"><stop offset="0" stop-color="${top}"/><stop offset="1" stop-color="${horizon}"/></linearGradient></defs><rect width="500" height="900" fill="url(#g)"/></svg>`, 250, 900));
     }
-    const SKYC = 1 + this.costumes.length;
+    const SKYC = 1 + this.before + this.costumes.length;
     this.consts = {
       NOBJ: NDRAW, ...this.solidCells(), NV, NF, VMAX: NV + SV, FMAX: NF + SF, NB, NEAR, SAFE_NEAR,
       DEPTH1, DEPTH3: DEPTH1 / 3, DEPTH4: DEPTH1 / 4, GROUPS: L.pQ0.length ? 1 : 0,

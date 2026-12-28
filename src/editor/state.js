@@ -7,20 +7,23 @@ export const S = { scene: null, sel: null, path: null, dirty: false, tool: 'tran
 export const selected = () => S.scene?.objects.find(o => o.id === S.sel) || null;
 
 let past = [], future = [], lastKey = null, lastAt = 0;
-const snap = () => ({ core: JSON.stringify({ name: S.scene.name, objects: S.scene.objects, settings: S.scene.settings, map: S.scene.map, scripts: S.scene.assets.scripts }), textures: { ...S.scene.assets.textures }, images: { ...S.scene.assets.images }, meshes: { ...S.scene.assets.meshes }, sounds: { ...S.scene.assets.sounds } });
+const others = () => S.scene.levels?.map((l, i) => i === S.scene.level ? { ...l, data: null } : { ...l }) || null; // the data of a level that is not open is never changed, only replaced
+const sameLevels = (a, b) => a.level === b.level && a.levels?.length === b.levels?.length && (a.levels || []).every((l, i) => l.name === b.levels[i].name && l.id === b.levels[i].id && l.data === b.levels[i].data);
+const snap = () => ({ levels: others(), level: S.scene.level, core: JSON.stringify({ name: S.scene.name, objects: S.scene.objects, settings: S.scene.settings, map: S.scene.map, scripts: S.scene.assets.scripts }), textures: { ...S.scene.assets.textures }, images: { ...S.scene.assets.images }, meshes: { ...S.scene.assets.meshes }, sounds: { ...S.scene.assets.sounds } });
 let now = null;
 const restore = s => {
   const c = JSON.parse(s.core);
   Object.assign(S.scene, { name: c.name, objects: c.objects, settings: c.settings, ...(c.map && { map: c.map }) });
+  if (!c.map) delete S.scene.map; const moved = s.level !== S.scene.level; if (s.levels) { S.scene.levels = s.levels.map(l => ({ ...l })); S.scene.level = s.level; } else { delete S.scene.levels; delete S.scene.level; }
   S.scene.assets = { scripts: c.scripts, meshes: { ...s.meshes }, sounds: { ...s.sounds }, textures: { ...s.textures }, images: { ...s.images } };
   now = s; if (!selected()) S.sel = null;
-  S.dirty = true; emit('scene'); emit('select'); emit('assets'); emit('dirty');
+  S.dirty = true; if (moved) emit('level'); emit('scene'); emit('select'); emit('assets'); emit('dirty');
 };
 /** Record a change. Edits with the same key in quick succession become one undo step. */
 export function commit(key = null, what = 'scene') {
   const t = Date.now();
   const s = snap();
-  if (s.core === now.core && ['textures', 'images'].every(k => Object.keys(s[k]).join() === Object.keys(now[k]).join() && Object.keys(s[k]).every(n => s[k][n] === now[k][n])) && Object.keys(s.meshes).join() === Object.keys(now.meshes).join() && Object.keys(s.sounds).join() === Object.keys(now.sounds).join()) return;
+  if (s.core === now.core && sameLevels(s, now) && ['textures', 'images'].every(k => Object.keys(s[k]).join() === Object.keys(now[k]).join() && Object.keys(s[k]).every(n => s[k][n] === now[k][n])) && Object.keys(s.meshes).join() === Object.keys(now.meshes).join() && Object.keys(s.sounds).join() === Object.keys(now.sounds).join()) return;
   if (!(key && key === lastKey && t - lastAt < 800)) { past.push(now); if (past.length > 100) past.shift(); }
   now = s; future = []; lastKey = key; lastAt = t; S.dirty = true;
   emit(what); emit('dirty');
@@ -34,6 +37,34 @@ export function openScene(scene, path = null) {
   scene.objects.forEach(o => { o.id ||= newId(); });
   past = []; future = []; now = snap();
   emit('open'); emit('scene'); emit('select'); emit('assets'); emit('dirty');
+}
+// ---------------------------------------------------------------- levels
+// The open level is the scene itself; the others wait in scene.levels[i].data.
+const DATA = ['objects', 'settings', 'map'], pickData = () => Object.fromEntries(DATA.filter(k => S.scene[k]).map(k => [k, S.scene[k]]));
+export const levels = () => S.scene.levels || [{ id: 'l1', name: 'Level 1', data: null }];
+export const levelAt = () => S.scene.level ?? 0;
+const put = data => { for (const k of DATA) if (data[k]) S.scene[k] = structuredClone(data[k]); else delete S.scene[k]; S.sel = null; };
+const changed = () => { commit(null, 'level'); emit('scene'); emit('select'); };
+export function openLevel(i) {
+  const { scene } = S; if (i === levelAt() || !scene.levels?.[i]) return;
+  scene.levels[scene.level] = { ...scene.levels[scene.level], data: pickData() }; const { data } = scene.levels[i]; scene.levels[i] = { ...scene.levels[i], data: null }; scene.level = i; put(data); changed();
+}
+/** A new level after the open one, and opens it. */
+export function addLevel(name, data) {
+  const { scene } = S; scene.levels ||= levels().map(l => ({ ...l })); scene.level ??= 0; const i = scene.level + 1;
+  scene.levels[scene.level] = { ...scene.levels[scene.level], data: pickData() }; scene.levels.splice(i, 0, { id: 'l' + newId(), name, data: null }); scene.level = i; put(data); changed();
+}
+export const levelData = () => structuredClone(pickData());
+export function renameLevel(name) { const { scene } = S; scene.levels ||= levels().map(l => ({ ...l })); scene.level ??= 0; scene.levels[scene.level] = { ...scene.levels[scene.level], name }; changed(); }
+export function moveLevel(by) { const { scene } = S, to = levelAt() + by; if (!scene.levels?.[to]) return; const [l] = scene.levels.splice(scene.level, 1); scene.levels.splice(to, 0, l); scene.level = to; changed(); }
+export function removeLevel() {
+  const { scene } = S; if (!(scene.levels?.length > 1)) return; scene.levels.splice(scene.level, 1); const i = Math.min(scene.level, scene.levels.length - 1), { data } = scene.levels[i];
+  scene.levels[i] = { ...scene.levels[i], data: null }; scene.level = i; put(data); changed();
+}
+/** Objects and rooms of all levels, to change them: the ones of the other levels are copied first, so that undo still works. */
+export function everywhere() {
+  const { scene } = S, list = [scene]; scene.levels?.forEach((l, i) => { if (i !== scene.level) { scene.levels[i] = { ...l, data: structuredClone(l.data) }; list.push(scene.levels[i].data); } });
+  return { objects: list.flatMap(d => d.objects), rooms: list.flatMap(d => d.map?.rooms || []) };
 }
 export const newId = () => 'o' + Math.random().toString(36).slice(2, 9);
 export const select = id => { if (S.sel !== id) { S.sel = id; emit('select'); } };

@@ -26,7 +26,7 @@ export class Viewport {
     t.addEventListener('dragging-changed', e => { this.dragging = e.value; if (!e.value) this.applyGizmo(true); });
     t.addEventListener('objectChange', () => this.applyGizmo(false));
     this.controls(); new ResizeObserver(() => this.resize()).observe(host);
-    on('open', () => { for (const id of [...this.baked.keys()]) this.dropBaked(id); const c = this.settings().camera; this.pos.set(c.x - 7, c.y + 6, -(c.z - 4)); this.yaw = 25; this.pitch = -24; this.geo.clear(); });
+    on('open level', () => { for (const id of [...this.baked.keys()]) this.dropBaked(id); const c = this.settings().camera; this.pos.set(c.x - 7, c.y + 6, -(c.z - 4)); this.yaw = 25; this.pitch = -24; this.geo.clear(); });
     on('scene', () => this.sync()); on('select', () => this.pick()); on('tool', () => this.tool());
     this.tool(); this.resize(); this.loop();
   }

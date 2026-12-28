@@ -64,6 +64,14 @@ Put one Bullet in the scene, with its own script: `spawn` makes copies of it.
 - *Copies* (Details > Gameplay, shown for objects that a script spawns) is how many can be in the game together, 10 if not changed and 100 at most. When all are in use `spawn` does nothing and gives 0.
 - An object that is spawned is not in the game at the beginning, unless *There at the start* is on. `$Bullet` is always the first copy. Lamps cannot be spawned.
 
+## Levels
+A project can have several levels: the menu with the name of the level, in the toolbar, adds and opens them. Each one has its own objects, map and World Settings. Scripts, textures, meshes and sounds belong to the project, so all levels can use them.
+
+- `loadLevel("Cave")`, or `loadLevel(2)`, goes there at the end of the frame. `nextLevel()` goes to the next one (after the last, to the first) and `restartLevel()` begins this one again. `level` is the number of this level and `levels` how many there are.
+- `game.*` is kept from one level to the other: points, lives, keys. Everything else begins again. `restart()` begins the whole game again, from the first level.
+- Only the current level is in the lists that the engine works with, so a game with many levels is as fast as one with that level alone. They all count for the 5 MB that Scratch accepts.
+- Scripts are checked in every level: `$Door` has to exist wherever the script is used.
+
 ## Walking and collisions
 `self.slide(dx, dy, dz)` moves an object, stops it against everything *Solid*, and is true if it hit something. Call it with a small downward movement also when standing, as in the examples: that is how `self.grounded` is known.
 

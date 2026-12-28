@@ -15,9 +15,10 @@ const rgb = h => [1, 3, 5].map(k => parseInt(h.slice(k, k + 2), 16)), pack = c =
 const wrong = m => { throw Object.assign(new Error(m), { unit: 'map' }); };
 
 export class SectorBaker {
-  constructor(scene) {
+  constructor(scene, { shared = { costumes: [], pics: new Map(), picH: [1], picN: [1], picFps: [0] } } = {}) {
+    this.shared = shared;
     const s = scene.settings || {}; this.scene = scene; this.set = Object.fromEntries(Object.entries(SECTOR_SETTINGS).map(([k, v]) => [k, { ...v, ...s[k] }]));
-    this.costumes = []; this.colors = new Map(); this.mats = new Map(); this.lamps = []; this.view = []; this.records = []; this.sunHalf = [0, 1, 0]; this.mid = 0; this.pictures = 0; this.nearFaces = 0;
+    this.costumes = shared.costumes; this.colors = new Map(); this.mats = new Map(); this.lamps = []; this.view = []; this.records = []; this.sunHalf = [0, 1, 0]; this.mid = 0; this.pictures = 0; this.nearFaces = 0;
   }
   /** Where the shades of a color begin in the ramp. */
   color(hex) { const k = hex.toLowerCase(); if (!this.colors.has(k)) this.colors.set(k, this.colors.size * SHADES); return this.colors.get(k); }
@@ -99,7 +100,7 @@ export class SectorBaker {
     L.stack = new Array(nodes.length + 4 + views).fill(0);
     const ROWS = 360 / ROWH; L.rowL = new Array(ROWS + 2).fill(0); L.rowR = new Array(ROWS + 2).fill(0);
     // things
-    list('iX', 'iY', 'iZ', 'iRX', 'iRY', 'iRZ', 'iSX', 'iSY', 'iSZ', 'iVis', 'iLive', 'iPic', 'iOn', 'butO', 'oFlat', 'oGlow', 'picN', 'picFps', 'picH', 'solidO', 'hX', 'hY', 'hZ', 'cX', 'cY', 'cZ'); const pics = this.pics = new Map(); L.picH.push(1); L.picN.push(1); L.picFps.push(0);
+    list('iX', 'iY', 'iZ', 'iRX', 'iRY', 'iRZ', 'iSX', 'iSY', 'iSZ', 'iVis', 'iLive', 'iPic', 'iOn', 'butO', 'oFlat', 'oGlow', 'solidO', 'hX', 'hY', 'hZ', 'cX', 'cY', 'cZ'); const { pics, picH, picN, picFps } = this.shared; Object.assign(L, { picH, picN, picFps });
     this.picture = name => {
       if (!name || name === 'none') return 0; if (pics.has(name)) return pics.get(name); const own = scene.assets?.images?.[name];
       const cs = own ? (own.frames || [own.data]).map((d, i) => ({ name: 'thing ' + name + (i ? ' ' + (i + 1) : ''), data: Uint8Array.from(atob(d), x => x.charCodeAt(0)), format: own.format, res: 1, cx: own.w / 2, cy: own.h })) : pictureOf(name) && Array.from({ length: PICTURES[name].frames || 1 }, (_, i) => pictureOf(name, i)); if (!cs) return -1;

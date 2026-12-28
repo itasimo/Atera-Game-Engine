@@ -74,7 +74,7 @@ export class Compiler {
   // ---------------------------------------------------------------- analysis
   /** unit: {name, src, prefix, runtime, consts, self} */
   addUnit(unit) {
-    this.unit = unit;
+    this.unit = unit; if (unit.api) this.api = unit.api;
     try {
       unit.ast = unit.parse ? unit.parse(unit.src) : parse(unit.src, { ecmaVersion: 'latest', sourceType: 'module', locations: true });
     } catch (e) {
@@ -241,6 +241,7 @@ export class Compiler {
     for (let pass = 0, changed = true; changed && pass < 20; pass++) {
       changed = false;
       for (const u of this.units) {
+        if (u.api) this.api = u.api;
         for (const [b, e, elem, ret, ofList] of u.assigns) {
           const key = elem ? 'elem' : ret ? 'ret' : 't';
           if (b.kind === 'list' && key === 't') continue;
@@ -956,7 +957,7 @@ export class Compiler {
   context(def, base) { return { def, base, ntemps: 0, freeTemps: [], locals: new Set() }; }
   /** Compile the top-level statements of a unit; returns statements to run at startup. */
   lowerInit(unit) {
-    this.unit = unit;
+    this.unit = unit; if (unit.api) this.api = unit.api;
     this.fn = this.context(null, unit.prefix + 'init');
     this.loop = null;
     const [, out] = this.capture(() => this.stmts(unit.ast.body.filter(n => n.type !== 'FunctionDeclaration')));
@@ -964,7 +965,7 @@ export class Compiler {
   }
   lowerFn(f) {
     f.done = true;
-    this.unit = f.unit;
+    this.unit = f.unit; if (f.unit.api) this.api = f.unit.api;
     this.fn = this.context(f, f.base);
     this.loop = null;
     const [, out] = this.capture(() => {

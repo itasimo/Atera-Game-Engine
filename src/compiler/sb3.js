@@ -69,7 +69,7 @@ export function buildProject(program, assets, meta = {}) {
   const comment = meta.comment ? { c1: { blockId: null, x: -520, y: 0, width: 420, height: 260, minimized: false, text: meta.comment } } : {};
   const json = {
     targets: [
-      target({ isStage: true, name: 'Stage', variables: stageVars, lists: stageLists, broadcasts: Object.fromEntries((program.messages || []).map(m => ['m ' + m, m])), layerOrder: 0, tempo: 60, videoTransparency: 50, videoState: 'off', textToSpeechLanguage: null, costumes: [costume(assets.backdrop)] }),
+      target({ isStage: true, name: 'Stage', variables: stageVars, lists: stageLists, broadcasts: Object.fromEntries((program.messages || []).map(m => ['m ' + m, m])), layerOrder: 0, tempo: 60, videoTransparency: 50, videoState: 'off', textToSpeechLanguage: null, costumes: [assets.backdrop].flat().map(costume) }),
       // the editor of Scratch opens the first sprite and draws all its blocks, which takes many seconds for a whole engine:
       // the small ones first. What runs and is drawn first depends on layerOrder, not on this
       ...others.map((s, k) => target({ isStage: false, name: s.name, layerOrder: 2 + k, visible: false, x: 0, y: 0, size: 100, direction: 90, draggable: false, rotationStyle: 'all around', variables: s.variables, blocks: s.blocks, comments: k ? {} : comment, costumes: s.costumes.map(costume) })),

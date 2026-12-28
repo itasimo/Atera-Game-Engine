@@ -121,6 +121,7 @@ const MENUS = {
   KEY_OPTION: ['sensing_keyoptions', 'KEY_OPTION'],
   SOUND_MENU: ['sound_sounds_menu', 'SOUND_MENU'],
   COSTUME: ['looks_costume', 'COSTUME'],
+  BACKDROP: ['looks_backdrops', 'BACKDROP'],
   CLONE_OPTION: ['control_create_clone_of_menu', 'CLONE_OPTION'],
   COLOR_PARAM: ['pen_menu_colorParam', 'colorParam']
 };

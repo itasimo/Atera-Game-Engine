@@ -31,6 +31,7 @@ export class MapView {
   floorAt(x, z) { const r = S.scene.map.rooms[roomAt(S.scene.map.rooms, x, z)]; return r ? +r.floor || 0 : 0; }
   dropPoint() { const { x, z } = { x: this.snap(this.cx), z: this.snap(this.cz) }; return [x, this.floorAt(x, z), z]; }
   hit(e) { const [x, z] = this.at(e), o = this.thingAt([x, z]), r = S.scene.map.rooms[roomAt(S.scene.map.rooms, x, z)]; return { id: o?.id, room: r, point: [this.snap(x), this.floorAt(x, z), this.snap(z)] }; }
+  opened() { this.focus(); }
   focus() { const o = selected(), r = selectedRoom(), pts = o ? [[o.x - 3, o.z - 3], [o.x + 3, o.z + 3]] : r ? r.points : S.scene.map.rooms.flatMap(r => r.points); if (!pts.length) { this.cx = this.cz = 0; this.k = 26; return this.draw(); }
     const X = pts.map(p => p[0]), Z = pts.map(p => p[1]), w = this.host.clientWidth || 800, H = this.host.clientHeight || 500; this.cx = (Math.min(...X) + Math.max(...X)) / 2; this.cz = (Math.min(...Z) + Math.max(...Z)) / 2; this.k = Math.max(3, Math.min(60, Math.min((w - 90) / (Math.max(...X) - Math.min(...X) + 0.1), (H - 90) / (Math.max(...Z) - Math.min(...Z) + 0.1)))); this.draw(); }
   snap(v) { const s = S.snap ? 0.5 : 0.05; return Math.round(v / s) * s; }

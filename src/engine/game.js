@@ -11,6 +11,7 @@ import { withCopies } from './spawn.js';
 import runtime from './runtime.js';
 import { SectorBaker } from '../sector/bake.js';
 import sectorRuntime from '../sector/runtime.js';
+import { levelsOf, levelNames, linkConsts, linkLists, listsIn, byLevel } from './levels.js';
 
 export { CompileError };
 const pen = (op, i) => B.stack('pen_' + op, i);
@@ -107,7 +108,7 @@ function makeApi(scene, baker, S) {
     runtime: { calls: intrinsics },
     user: {
       values: {
-        dt: V('dt', 'num', { readonly: true }), time: V('time', 'num', { readonly: true }), fps: V('fps', 'num', { readonly: true }),
+        dt: V('dt', 'num', { readonly: true }), time: V('time', 'num', { readonly: true }), fps: V('fps', 'num', { readonly: true }), level: V('level', 'num', { readonly: true }), levels: { const: S.titles.length },
         'camera.x': V('camX'), 'camera.y': V('camY'), 'camera.z': V('camZ'), 'camera.yaw': V('camYaw'), 'camera.pitch': V('camPitch'), 'camera.fov': V('camFov'), 'camera.far': V('camFar'),
         'camera.rx': V('camPitch'), 'camera.ry': V('camYaw'),
         'mouse.x': mouse('sensing_mousex'), 'mouse.y': mouse('sensing_mousey'), 'mouse.down': mouse('sensing_mousedown', 'bool'),
@@ -179,6 +180,15 @@ function makeApi(scene, baker, S) {
         stopSounds: { fn: cx => { cx.emit(B.stack('sound_stopallsounds')); } },
         log: { fn: (cx, a) => { cx.list('console'); cx.emit(B.push('console', cx.expr(a[0]))); } },
         restart: { fn: cx => { cx.emit(B.set('restart', 1)); } },
+        // the level changes at the end of the frame
+        loadLevel: { fn: (cx, a, n) => {
+          if (a.length !== 1) cx.fail('loadLevel() needs the name of the level, or its number', n); let v = cx.expr(a[0]);
+          if (typeof v === 'string' && isNaN(v)) { const i = S.titles.indexOf(v); if (i < 0) cx.fail(`There is no level called "${v}". Levels: ${S.titles.join(', ')}`, n); v = i + 1; }
+          else if (B.isLit(v) && !(+v >= 1 && +v <= S.titles.length)) cx.fail(`There is no level ${v}: this game has ${S.titles.length}`, n);
+          cx.emit(B.set('go', v));
+        } },
+        nextLevel: { fn: cx => { cx.emit(S.titles.length > 1 ? B.set('go', B.add(B.mod(B.V('level'), S.titles.length), 1)) : B.set('go', 1)); } },
+        restartLevel: { fn: cx => { cx.emit(B.set('go', B.V('level'))); } },
         ...(rooms && { room: { type: 'num', fn: (cx, a, n) => { const name = str(cx, a[0], 'The name of the room'), i = rooms.findIndex(r => r.name === name); if (i < 0) cx.fail(`There is no room called "${name}" in the map`, n); return i + 1; } },
           portal: { type: 'num', fn: (cx, a, n) => { const name = str(cx, a[0], 'The name of the portal'), i = (scene.map.portals || []).findIndex(p => p.name === name); if (i < 0) cx.fail(`There is no portal called "${name}" in the map`, n); return i + 1; } } })
       },
@@ -249,38 +259,47 @@ function expandEvents(unit, scene, self, S) {
   ast.body.push(...extra.body);
 }
 
-function compileOnce(scene, promoted, hide, { pools, mortal }) {
-  const S = { mortal, pools: new Map(), pool: [], promoted, request: new Set(), listed: new Set(), movingRooms: new Set(), keys: new Set(), messages: new Map(), anyMoved: false, hud: new Hud() };
-  for (const [name, ids] of pools) { S.pools.set(name, { first: S.pool.length, ids }); S.pool.push(...ids); }
-  const sector = scene.type === 'sector', baker = sector ? new SectorBaker(scene).bake() : new Baker(scene, { hide }).bake(promoted);
-  const api = makeApi(scene, baker, S);
-  const cx = new Compiler();
+/**
+ * Bake and compile levels together: one engine, and the scripts and data of each.
+ * @param list [{ scene, promoted: objects that scripts turned out to move, pools, mortal }]
+ */
+function compileOnce(list, hide, { titles, first = 1 }) {
+  const hud = new Hud(), keys = new Set(), sector = list[0].scene.type === 'sector'; let shared, before = 0; const cx = new Compiler();
+  const levels = list.map(({ scene, promoted, pools, mortal }) => {
+    const S = { mortal, pools: new Map(), pool: [], promoted, request: new Set(), listed: new Set(), movingRooms: new Set(), keys, messages: new Map(), anyMoved: false, hud, titles };
+    for (const [name, ids] of pools) { S.pools.set(name, { first: S.pool.length, ids }); S.pool.push(...ids); }
+    const baker = sector ? new SectorBaker(scene, { shared }).bake() : new Baker(scene, { hide, before }).bake(promoted);
+    if (sector) shared = baker.shared; else before += baker.costumes.length;
+    const cam = baker.set.camera; baker.lists.pool = S.pool;
+    ['sunX', 'sunY', 'sunZ'].forEach((k, i) => { baker.consts[k] = baker.sunHalf[i]; });
+    Object.assign(baker.consts, { 'first camX': cam.x, 'first camY': cam.y, 'first camZ': cam.z, 'first camYaw': cam.yaw, 'first camPitch': cam.pitch, 'first camFov': cam.fov, 'first camFar': cam.far });
+    return { scene, S, baker, pools, mortal };
+  });
+  const { fixed, vary } = linkConsts(levels.map(l => l.baker.consts)), many = levels.length > 1, level = B.V('level'), S = levels[0].S;
   // engine
-  cx.api = { values: {}, calls: api.runtime.calls, props: {}, methods: {} };
-  for (const k in baker.consts) cx.globalConst(k, baker.consts[k]);
-  for (const k in baker.lists) cx.globalList(k, baker.lists[k]);
-  for (const k of LATE) cx.globalList(k, []);
-  cx.globalList('pool', S.pool);
-  const { hud } = S, hudLists = hud.lists(); for (const [k, v] of Object.entries(hud.consts())) cx.globalConst(k, v);
+  for (const l of levels) l.api = makeApi(l.scene, l.baker, l.S);
+  cx.variable('level', first); cx.variable('go', 0);
+  for (const k in fixed) cx.globalConst(k, fixed[k]);
+  for (const k in vary) cx.globalVar(k, vary[k][first - 1]);
+  for (const l of levels) for (const k in l.baker.lists) if (!cx.lists.has(k)) cx.globalList(k, []);
+  for (const k of LATE) if (!cx.lists.has(k)) cx.globalList(k, []);
+  const hudLists = hud.lists(); for (const [k, v] of Object.entries(hud.consts())) cx.globalConst(k, v);
   for (const k in hudLists) cx.globalList(k, hudLists[k], k === 'hudT' ? 'str' : 'num');
   const font = buildFont();
   cx.globalList('glyphs', font.glyphs, 'str'); cx.globalList('glyphAt', font.at); cx.globalList('strokeX', font.x); cx.globalList('strokeY', font.y);
-  const cam = baker.set.camera;
-  const camera = { camX: cam.x, camY: cam.y, camZ: cam.z, camYaw: cam.yaw, camPitch: cam.pitch, camFov: cam.fov, camFar: cam.far };
-  for (const k in camera) cx.globalVar(k, camera[k]);
+  const camera = {}; for (const k of ['camX', 'camY', 'camZ', 'camYaw', 'camPitch', 'camFov', 'camFar']) { camera[k] = 'first ' + k in fixed ? fixed['first ' + k] : B.V('first ' + k); cx.globalVar(k, levels[first - 1].baker.consts['first ' + k]); }
   for (const k of ['dt', 'time', 'fps', 'restart']) cx.globalVar(k, 0); cx.globalVar('detail', 1); cx.globalVar('grain', 1); cx.globalVar('load', 0); cx.globalVar('took', 0); cx.globalVar('before', 0); cx.globalVar('found', 0); cx.globalVar('hurry', 1); cx.globalVar('yawWas', 0);
-  ['sunX', 'sunY', 'sunZ'].forEach((k, i) => cx.globalConst(k, baker.sunHalf[i]));
-  const engine = cx.addUnit({ name: 'engine', prefix: '', src: sector ? sectorRuntime : runtime, runtime: true });
+  const engine = cx.addUnit({ name: 'engine', prefix: '', src: sector ? sectorRuntime : runtime, runtime: true, api: { values: {}, calls: levels[0].api.runtime.calls, props: {}, methods: {} } });
 
   // scripts: one specialised copy per object, so `self` is a compile-time constant
-  const units = [];
-  cx.api = { ...cx.api, ...api.user };
+  for (const [at, l] of levels.entries()) {
+  const { scene, S, api } = l, units = l.units = [];
   scene.objects.forEach((o, i) => (o.scripts || []).forEach(s => {
     const src = scene.assets?.scripts?.[s.asset];
     if (src === undefined) throw new CompileError(`Script "${s.asset}" does not exist`, o.name);
     const self = i + 1;
     units.push(cx.addUnit({
-      name: s.asset, object: o.name, self, prefix: `${o.name}.`, consts: { self: { value: self, type: 'num' } }, src,
+      name: s.asset, object: o.name, self, prefix: `${at ? titles[at] + '/' : ''}${o.name}.`, api: { values: api.user.values, calls: { ...api.runtime.calls, ...api.user.calls }, props: api.user.props, methods: api.user.methods }, consts: { self: { value: self, type: 'num' } }, src,
       parse: text => {
         const ast = parseAteraScript(text);
         for (const d of ast.body) if (d.type === 'VariableDeclaration' && d.declarations[0].prop) {
@@ -291,10 +310,12 @@ function compileOnce(scene, promoted, hide, { pools, mortal }) {
       expand: u => expandEvents(u, scene, self, S)
     }));
   }));
-  cx.api = { values: { ...api.user.values }, calls: { ...api.runtime.calls, ...api.user.calls }, props: api.user.props, methods: api.user.methods };
+  }
   cx.inferTypes();
 
   const engineInit = cx.lowerInit(engine);
+  for (const l of levels) {
+  const { scene, units, pools, mortal } = l;
   // copies made by spawn() set their variables and run "on start" when they appear, the others when the game begins
   const copies = new Set([...pools.values()].flat()), born = [];
   const inits = units.filter(u => !copies.has(u.self)).flatMap(u => cx.lowerInit(u));
@@ -309,7 +330,9 @@ function compileOnce(scene, promoted, hide, { pools, mortal }) {
     for (const [i, calls] of by) if (mortal.has(i)) out.push(B.ifElse(B.eq(at('oLive', i), 1), calls)); else out.push(...calls); return out;
   };
   const starts = [...invoke('$start', units.filter(u => !copies.has(u.self))), ...born.filter(([i, c]) => c.length && !scene.objects[i - 1].unborn).flatMap(([, c]) => c)], ticks = invoke('$tick'), guis = invoke('$gui');
-  const bornNow = born.length ? [B.ifElse(B.eq(B.V(cx.slot(cx.globals.get('born'))), 1), [B.set(cx.slot(cx.globals.get('born')), 0), ...born.map(([i, c]) => B.ifElse(B.eq(at('oLive', i), 2), [B.setItem('oLive', i, 1), ...c]))])] : [];
+  l.starts = starts; l.ticks = ticks; l.guis = guis; l.inits = inits;
+  l.bornNow = born.length ? [B.ifElse(B.eq(B.V(cx.slot(cx.globals.get('born'))), 1), [B.set(cx.slot(cx.globals.get('born')), 0), ...born.map(([i, c]) => B.ifElse(B.eq(at('oLive', i), 2), [B.setItem('oLive', i, 1), ...c]))])] : [];
+  }
   const reset = cx.invoke(engine, 'reset'), render = cx.invoke(engine, 'render');
   cx.lowerFunctions();
   // only now it is known if something is shown on screen
@@ -317,22 +340,25 @@ function compileOnce(scene, promoted, hide, { pools, mortal }) {
   cx.lowerFunctions();
 
   const days = B.reporter('sensing_dayssince2000', {}, {});
-  const shared = [...cx.globals.values()].filter(b => b.name.startsWith('game.') && b.v).map(b => B.set(b.v, b.t === 'str' ? '' : 0));
-  const keyNow = [...S.keys].flatMap(k => [B.set('key was ' + k, B.V('key ' + k)), B.set('key ' + k, B.add(B.reporter('sensing_keypressed', { KEY_OPTION: k }, {}), 0))]);
+  const S_ = levels[0], loader = { code: 'load level', params: [], ids: [] };
+  const shared_ = [...cx.globals.values()].filter(b => b.name.startsWith('game.') && b.v).map(b => B.set(b.v, b.t === 'str' ? '' : 0));
+  const keyNow = [...keys].flatMap(k => [B.set('key was ' + k, B.V('key ' + k)), B.set('key ' + k, B.add(B.reporter('sensing_keypressed', { KEY_OPTION: k }, {}), 0))]);
   cx.variable('clock');
   // load: ms of the faster of the last two frames, so that one hiccup of the browser changes nothing. Late: at once to about what is needed,
   // in proportion. Early: back a little at a time, faster if there is a lot of room. Textures are the first thing to become simpler, down to none at all (8), and the last to come back
-  const V = B.V, most = baker.consts.NSEC ? 3 : 2.4, tex = baker.consts.TEX, up = (v, max) => [B.set(v, B.mul(V(v), B.div(V('load'), 26))), B.ifElse(B.gt(V(v), max), [B.set(v, max)])], down = (v, by) => [B.set(v, B.mul(V(v), B.sub(1, B.mul(B.sub(26, V('load')), by)))), B.ifElse(B.lt(V(v), 1), [B.set(v, 1)])];
+  const V = B.V, most = sector ? 3 : 2.4, tex = 'TEX' in vary ? B.eq(V('TEX'), 1) : fixed.TEX, up = (v, max) => [B.set(v, B.mul(V(v), B.div(V('load'), 26))), B.ifElse(B.gt(V(v), max), [B.set(v, max)])], down = (v, by) => [B.set(v, B.mul(V(v), B.sub(1, B.mul(B.sub(26, V('load')), by)))), B.ifElse(B.lt(V(v), 1), [B.set(v, 1)])];
   const simpler = up('detail', most), richer = down('detail', 0.004);
-  const slower = tex ? [B.ifElse(B.lt(V('grain'), 8), up('grain', 8), simpler)] : simpler, faster = tex ? [B.ifElse(B.gt(V('detail'), 1), richer, down('grain', 0.005))] : richer;
+  const when = (a, b) => typeof tex === 'object' ? [B.ifElse(tex, a, b)] : tex ? a : b;
+  const slower = when([B.ifElse(B.lt(V('grain'), 8), up('grain', 8), simpler)], simpler), faster = when([B.ifElse(B.gt(V('detail'), 1), richer, down('grain', 0.005))], richer);
+  const each = f => byLevel(level, levels.map(f)), adapt = levels.some(l => l.baker.consts.ADAPT);
   const frame = [
     B.set('dt', B.mul(B.sub(days, B.V('clock')), 86400)), B.set('clock', days),
     B.ifElse(B.gt(B.V('dt'), 0.1), [B.set('dt', 0.1)]),
     B.change('time', B.V('dt')),
     B.set('fps', B.add(B.mul(B.V('fps'), 0.9), B.div(0.1, B.add(B.V('dt'), 0.0001)))),
-    ...keyNow, ...ticks, ...bornNow, ...render, ...guis, ...hudEnd,
+    ...keyNow, ...each(l => [...l.ticks, ...l.bornNow]), ...render, ...each(l => l.guis), ...hudEnd,
     // how long this frame took, in ms: Scratch allows 33
-    ...(baker.consts.ADAPT ? [B.set('took', B.mul(B.sub(days, B.V('clock')), 86400000)), B.set('load', B.V('took')), B.ifElse(B.lt(B.V('before'), B.V('took')), [B.set('load', B.V('before'))]),
+    ...(adapt ? [B.set('took', B.mul(B.sub(days, B.V('clock')), 86400000)), B.set('load', B.V('took')), B.ifElse(B.lt(B.V('before'), B.V('took')), [B.set('load', B.V('before'))]),
       
       // while the camera turns fast the next frame can be very different, and details are seen less: keep some time aside
       B.set('hurry', 1), B.ifElse(B.gt(B.reporter('operator_mathop', { NUM: B.sub(B.V('camYaw'), B.V('yawWas')) }, { OPERATOR: 'abs' }), 1.5), [B.set('hurry', 1.1), B.set('load', B.mul(B.V('load'), 1.1))]), B.set('yawWas', B.V('camYaw')),
@@ -343,46 +369,63 @@ function compileOnce(scene, promoted, hide, { pools, mortal }) {
     B.stack('looks_switchcostumeto', { COSTUME: 'blank' }),
     B.stack('looks_setsizeto', { SIZE: B.reporter('operator_divide', { NUM1: 1, NUM2: 0 }, {}) }), // infinite size: no stage fencing
     B.stack('pen_penUp'),
-    B.set('fps', 30), ...(shown ? [B.set('hudMade', 0)] : []),
+    B.set('fps', 30), ...(shown ? [B.set('hudMade', 0)] : []), ...(many ? [B.set('loaded', 0)] : []),
     B.forever([
-      ...Object.entries(camera).map(([k, v]) => B.set(k, v)), B.set('time', 0), B.set('restart', 0), B.set('clock', days),
-      ...[...S.keys].map(k => B.set('key ' + k, 1)),
-      ...(cx.lists.has('console') ? [B.clearList('console')] : []),
-      ...engineInit, ...hudReset, ...reset, ...shared, ...inits, ...starts,
-      B.until(B.eq(B.V('restart'), 1), frame)
+      B.set('time', 0), B.set('restart', 0), ...(cx.lists.has('console') ? [B.clearList('console')] : []), ...shared_, B.set('level', first),
+      B.until(B.eq(B.V('restart'), 1), [
+        ...(many ? [B.ifElse(B.not(B.eq(B.V('loaded'), level)), [B.set('loaded', level), B.stack('looks_switchbackdropto', { BACKDROP: level }), B.call(loader, [])])] : []),
+        B.set('go', 0), ...Object.entries(camera).map(([k, v]) => B.set(k, v)), B.set('clock', days), ...[...keys].map(k => B.set('key ' + k, 1)),
+        ...engineInit, ...hudReset, ...reset, ...each(l => [...l.inits, ...l.starts]),
+        B.until(B.not(B.eq(B.add(B.V('restart'), B.V('go')), 0)), frame),
+        B.ifElse(B.not(B.eq(B.V('go'), 0)), [B.set('level', B.V('go'))])
+      ])
     ])
   ];
-  Object.assign(baker.finish());
-  for (const k of LATE) cx.lists.set(k, baker.lists[k]);
-  return { cx, baker, main, S };
+  for (const l of levels) l.baker.finish();
+  if (many) {
+    cx.variable('loaded'); for (const v of ['load row', 'load from', 'load i']) cx.variable(v);
+    const { lists, load } = linkLists(levels.map(l => l.baker.lists), listsIn([main, ...cx.procs.map(p => p.body)]), level);
+    for (const k in lists) cx.lists.set(k, lists[k]);
+    cx.procs.push({ proc: loader, body: [...Object.entries(vary).map(([k, v]) => B.set(k, B.item('load consts ' + k, level))), ...load] });
+    for (const k in vary) cx.lists.set('load consts ' + k, vary[k]);
+  } else for (const k in S_.baker.lists) cx.lists.set(k, S_.baker.lists[k]);
+  return { cx, levels, main, hud };
 }
 
-/** Compile a scene. Returns { json, files, blockCount, stats }. `quick` skips the search for hidden objects. */
-export function buildGame(scene, { quick = false } = {}) {
+/** Objects that scripts turn out to move, hide or recolor are promoted to movable, then the level is compiled again. */
+function settle(scene, titles) {
   if (!scene.objects.length) scene = { ...scene, objects: [{ name: 'Empty', mesh: 'empty' }] };
-  if (scene.type === 'sector') { scene = { ...scene, objects: scene.objects.map(o => ({ ...o, mobility: 'movable' })) }; quick = true; }
-  const real = scene.objects.length, all = withCopies(scene); scene = all.scene;
-  // Static objects that scripts turn out to move, hide or recolor are promoted to movable, then everything is compiled again.
-  const promoted = new Set(); let r;
+  if (scene.type === 'sector') scene = { ...scene, objects: scene.objects.map(o => ({ ...o, mobility: 'movable' })) };
+  const real = scene.objects.length, all = withCopies(scene), promoted = new Set(); let r; scene = all.scene;
   for (let i = 0; i < 4; i++) {
-    r = compileOnce(scene, promoted, false, all);
-    const more = new Set([...r.S.request, ...(r.S.anyMoved ? r.S.listed : [])].filter(o => !promoted.has(o) && !realTime(scene.objects[o - 1])));
-    if (!more.size) break;
+    r = compileOnce([{ ...all, promoted }], false, { titles }); const { S } = r.levels[0];
+    const more = [...S.request, ...(S.anyMoved ? S.listed : [])].filter(o => !promoted.has(o) && !realTime(scene.objects[o - 1]));
+    if (!more.length) break;
     more.forEach(o => promoted.add(o));
   }
-  if (r.S.movingRooms.size) r = compileOnce({ ...scene, movingRooms: [...r.S.movingRooms] }, promoted, false, all);
-  if (!quick) r = compileOnce(scene, promoted, true, all);
-  const { cx, baker, main } = r;
-  const sky = baker.set.sky;
-  const backdrop = svgAsset('sky', `<svg version="1.1" width="480" height="360" viewBox="0 0 480 360" xmlns="http://www.w3.org/2000/svg"><rect width="480" height="360" fill="${sky.horizon}"/></svg>`, 240, 180);
+  const { movingRooms } = r.levels[0].S, moves = movingRooms.size > 0; if (moves) scene = { ...scene, movingRooms: [...movingRooms] };
+  return { ...all, scene, promoted, real, r: moves ? null : r };
+}
+/**
+ * Compile a project, with all its levels. Returns { json, files, blockCount, stats }. `quick` skips the search for hidden objects,
+ * `first` is the number of the level where the game begins.
+ */
+export function buildGame(project, { quick = false, first = 1 } = {}) {
+  const titles = levelNames(project), scenes = levelsOf(project), sector = project.type === 'sector';
+  const list = scenes.map((s, i) => { try { return settle(s, titles); } catch (e) { if (scenes.length > 1) e.level = i; throw e; } });
+  const r = list.length === 1 && list[0].r && (quick || sector) ? list[0].r : compileOnce(list, !quick && !sector, { titles, first }), { cx, levels, main, hud } = r;
+  const bakers = levels.map(l => l.baker), sum = f => bakers.reduce((n, b) => n + f(b), 0);
+  const backdrop = bakers.map(({ set: { sky } }, i) => svgAsset(i ? 'sky ' + (i + 1) : 'sky', `<svg version="1.1" width="480" height="360" viewBox="0 0 480 360" xmlns="http://www.w3.org/2000/svg"><rect width="480" height="360" fill="${sky.horizon}"/></svg>`, 240, 180));
   const blank = svgAsset('blank', '<svg version="1.1" width="0" height="0" viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"></svg>');
-  const sounds = Object.entries(scene.assets?.sounds || {}).map(([name, s]) => ({ name, data: Uint8Array.from(atob(s.data), c => c.charCodeAt(0)), format: s.format, rate: s.rate, samples: s.samples }));
-  const p = buildProject({ vars: cx.vars, lists: cx.lists, procs: cx.procs, scripts: [{ op: 'event_whenflagclicked', body: main }], ...r.S.hud.program() }, { costumes: [blank, ...baker.costumes], sounds, backdrop },
-    { spriteName: 'Game', comment: `${scene.name || 'Game'}\n\nMade with Atera Game Engine.\nThe blocks are generated: edit the game in Atera and export it again.\n\nThe engine is in the sprite "Game". It has thousands of blocks: when you select it, Scratch stops answering for up to a minute.` });
-  p.stats = { blocks: p.blockCount, faces: baker.nearFaces, lodFaces: baker.consts.NF - baker.nearFaces, vertices: baker.consts.NV, objects: real, copies: scene.objects.length - real, materials: baker.mats.size, promoted: [...promoted].map(i => scene.objects[i - 1].name), hidden: baker.pvs ? 1 - baker.pvs.drawn : 0 };
+  const sounds = Object.entries(project.assets?.sounds || {}).map(([name, s]) => ({ name, data: Uint8Array.from(atob(s.data), c => c.charCodeAt(0)), format: s.format, rate: s.rate, samples: s.samples }));
+  const costumes = sector ? bakers[0].costumes : bakers.flatMap((b, i) => i ? b.costumes.map(c => ({ ...c, name: `${titles[i]}/${c.name}` })) : b.costumes); // Scratch refuses two that are identical
+  const p = buildProject({ vars: cx.vars, lists: cx.lists, procs: cx.procs, scripts: [{ op: 'event_whenflagclicked', body: main }], ...hud.program() }, { costumes: [blank, ...costumes], sounds, backdrop },
+    { spriteName: 'Game', comment: `${project.name || 'Game'}\n\nMade with Atera Game Engine.\nThe blocks are generated: edit the game in Atera and export it again.\n\nThe engine is in the sprite "Game". It has thousands of blocks: when you select it, Scratch stops answering for up to a minute.` });
+  const at = Math.min(project.level ?? 0, bakers.length - 1), baker = bakers[at];
+  p.stats = { blocks: p.blockCount, faces: sum(b => b.nearFaces), lodFaces: sum(b => b.consts.NF - b.nearFaces), vertices: sum(b => b.consts.NV), objects: list.reduce((n, l) => n + l.real, 0), copies: list.reduce((n, l) => n + l.scene.objects.length - l.real, 0), materials: sum(b => b.mats.size), promoted: list.flatMap(l => [...l.promoted].map(i => l.scene.objects[i - 1].name)), hidden: baker.pvs ? 1 - baker.pvs.drawn : 0, levels: levels.length };
   p.pvs = baker.pvs; p.records = baker.records;
-  p.baked = baker.view;
-  p.stats.warnings = [...(baker.warnings || [])]; p.stats.stamps = baker.pictures; p.stats.lamps = baker.lamps.map(i => scene.objects[i].name);
+  p.baked = baker.view; // of the level that is open in the editor
+  p.stats.warnings = bakers.flatMap((b, i) => (b.warnings || []).map(w => levels.length > 1 ? `${titles[i]}: ${w}` : w)); p.stats.stamps = sector ? bakers[0].pictures : sum(b => b.pictures); p.stats.lamps = levels.flatMap(l => l.baker.lamps.map(i => l.scene.objects[i].name));
   return p;
 }
 export const exportSb3 = (scene, opt) => { const p = buildGame(scene, opt); return { data: packSb3(p), stats: p.stats, baked: p.baked }; };
