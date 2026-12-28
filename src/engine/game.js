@@ -154,7 +154,7 @@ function makeApi(scene, baker, S) {
     runtime: { calls: intrinsics },
     user: {
       values: {
-        dt: V('dt', 'num', { readonly: true }), time: V('time', 'num', { readonly: true }), fps: V('fps', 'num', { readonly: true }), level: V('level', 'num', { readonly: true }), levels: { const: S.titles.length },
+        dt: V('dt', 'num', { readonly: true }), $now: V('time'), time: V('time', 'num', { readonly: true }), fps: V('fps', 'num', { readonly: true }), level: V('level', 'num', { readonly: true }), levels: { const: S.titles.length },
         'camera.x': V('camX'), 'camera.y': V('camY'), 'camera.z': V('camZ'), 'camera.yaw': V('camYaw'), 'camera.pitch': V('camPitch'), 'camera.fov': V('camFov'), 'camera.far': V('camFar'),
         'camera.rx': V('camPitch'), 'camera.ry': V('camYaw'),
         'mouse.x': mouse('sensing_mousex'), 'mouse.y': mouse('sensing_mousey'), 'mouse.down': { type: 'bool', get: () => { const d = B.reporter('sensing_mousedown', {}, {}); return S.touch ? B.and(d, B.eq(B.V('touch hit'), 0)) : d; } }, username: mouse('sensing_username', 'str'),
@@ -166,10 +166,13 @@ function makeApi(scene, baker, S) {
           fn(cx, a, n) {
             const m = str(cx, a[0], 'The message name'); const hs = S.messages.get(m);
             if (!hs) cx.fail(`Nobody listens to "${m}": add on message "${m}" { ... } to a script`, n);
-            for (const h of hs) { const f = h.unit.scope.get(h.fn); f.used = true; const c = [B.call(cx.procOf(f), [])], away = Z.of[h.unit.self - 1], dies = S.mortal.has(h.unit.self) ? B.eq(at('oLive', h.unit.self), 1) : null, here = away ? B.eq(at('zOn', away), 1) : null, live = dies && here ? B.and(dies, here) : dies || here; if (live) cx.emit(B.ifElse(h.state ? B.and(live, B.eq(B.V(cx.slot(h.unit.scope.get('$state'))), h.state)) : live, c)); else if (h.state) cx.emit(B.ifElse(B.eq(B.V(cx.slot(h.unit.scope.get('$state'))), h.state), c)); else cx.emit(c[0]); }
+            const vals = a.slice(1, 1 + Math.max(...hs.map(h => h.unit.scope.get(h.fn).params.length))).map(x => ir(cx.spill(cx.expr(x))));
+            for (const h of hs) { const f = h.unit.scope.get(h.fn), args = f.params.map((_, k) => vals[k] || ir(0)), [, c] = cx.capture(() => cx.callFn(f, args, false, n)), away = Z.of[h.unit.self - 1], dies = S.mortal.has(h.unit.self) ? B.eq(at('oLive', h.unit.self), 1) : null, here = away ? B.eq(at('zOn', away), 1) : null, live = dies && here ? B.and(dies, here) : dies || here; if (live) cx.emit(B.ifElse(h.state ? B.and(live, B.eq(B.V(cx.slot(h.unit.scope.get('$state'))), h.state)) : live, c)); else if (h.state) cx.emit(B.ifElse(B.eq(B.V(cx.slot(h.unit.scope.get('$state'))), h.state), c)); else for (const s of c) cx.emit(s); }
           }
         },
         all: { type: 'arr', fn: (cx, a, n) => { const tag = str(cx, a[0], 'The tag'); const ids = idsOf(scene, tag); if (!ids.length) cx.fail(`No object has the tag or name "${tag}"`, n); ids.forEach(i => S.listed.add(i)); const dies = ids.some(i => S.mortal.has(i)), leaves = ids.some(i => Z.of[i - 1]); if (dies || leaves) ids.only = o => { const a = B.eq(at('oLive', o), 1); return dies && leaves ? B.and(a, loaded(o)) : dies ? a : loaded(o); }; return ids; } },
+        // is it in the game now?
+        $here: { type: 'bool', fn: (cx, a) => { const o = one(cx, a[0]), live = S.mortal.size ? B.eq(at('oLive', o), 1) : true; return zoned ? B.and(live, loaded(o)) : live; } },
         count: { type: 'num', fn: (cx, a, n) => {
           const tag = str(cx, a[0], 'The tag'), ids = idsOf(scene, tag); if (!ids.length) cx.fail(`No object has the tag or name "${tag}"`, n);
           const t = cx.temp(), k = cx.temp(), l = cx.list(cx.unique('ids.' + tag), ids); cx.emit(B.set(t, 0)); cx.emit(B.forEach(k, ids.length, [B.change(t, at('oVis', at(l, B.V(k))))])); return B.V(t);
@@ -179,7 +182,8 @@ function makeApi(scene, baker, S) {
           if (!o) cx.fail(`There is no object called "${name}" in the scene`, n); if (o.light) cx.fail('Lamps cannot be spawned', n);
           if (![1, 4, 5].includes(a.length)) cx.fail('spawn() needs a name and, if you want, a position and a direction: spawn("Bullet", self.pos, self.yaw)', n);
           const { first, ids } = S.pools.get(name), i = ids[0];
-          return copies.fn(cx, [ir(first), ir(ids.length), ...(a.length > 1 ? a.slice(1, 4) : ['iX', 'iY', 'iZ'].map(l => ir(at(l, i)))), a[4] || ir(at('iRY', i))], n, want);
+          const made = copies.fn(cx, [ir(first), ir(ids.length), ...(a.length > 1 ? a.slice(1, 4) : ['iX', 'iY', 'iZ'].map(l => ir(at(l, i)))), a[4] || ir(at('iRY', i))], n, want || S.early.has(name)), early = S.early.get(name); if (!early) return made;
+          const id = cx.spillAlways(made); cx.emit(B.call(early, [id])); return id;
         } },
         key: { type: 'bool', fn: (cx, a) => { const k = keyOf(cx, a); return held(S.touch, k); } },
         ...saveApi(rt, ir),
@@ -294,15 +298,18 @@ const walk = (n, f) => { if (!n || typeof n !== 'object') return; if (n.type) f(
 
 /** Turn the event handlers of a script into $start / $tick / $gui functions appended to its tree. */
 function expandEvents(unit, scene, self, S) {
-  const { ast } = unit; const { handlers, states, timers } = ast;
+  const { ast } = unit; const { handlers, states, timers, waits } = ast;
   const exprs = {}; let src = '', start = '', tick = '', gui = '';
   const guard = (h, code) => h.state ? `if ($state == ${states.indexOf(h.state) + 1}) { ${code} }\n` : code + '\n';
   if (states.length) {
     const on = (type, v) => handlers.filter(h => h.type === type).map(h => `if (${v} == ${states.indexOf(h.state) + 1}) ${h.fn}();`).join(' ');
-    src += `let $state = 1;\nfunction $go(s) { ${on('leave', '$state')} $state = s; ${on('enter', 's')} }\n`;
+    // what was waiting when the state was left does not go on when it comes back
+    const forget = waits.filter(w => w.state).map(w => `if (s == ${states.indexOf(w.state) + 1}) ${w.pc} = 0;`).join(' ');
+    src += `let $state = 1;\nfunction $go(s) { ${on('leave', '$state')} $state = s; ${forget} ${on('enter', 's')} }\n`;
     start += '$go(1);\n';
   }
-  for (const t of timers) tick += `if (${t.v} > 0) { ${t.v} -= dt; if (${t.v} <= 0) ${t.fn}(); }\n`;
+  for (const w of waits) tick += guard(w, `if (${w.pc} > 0) { ${w.time} -= dt; if (${w.time} <= 0) ${w.fn}(); }`);
+  for (const t of timers) tick += t.again ? `if (${t.v}.length > 0) { let i = 0; while (i < ${t.v}.length) { if (${t.v}[i] <= $now) { ${t.v}.splice(i, 1); ${t.fn}(); } else i++; } }\n` : `if (${t.v} > 0) { ${t.v} -= dt; if (${t.v} <= 0) ${t.fn}(); }\n`;
   handlers.forEach((h, k) => {
     if (h.type === 'start') start += guard(h, `${h.fn}();`);
     if (h.type === 'gui') gui += guard(h, `${h.fn}();`);
@@ -343,7 +350,7 @@ function compileOnce(list, hide, { titles, first = 1, controls, ui, skies, voice
   const hud = new Hud(), keys = new Set(), sector = list[0].scene.type === 'sector', uses = {}; let shared, before = skies.costumes.length; const cx = new Compiler(), pictures = new Pictures(), heard = []; uses.voice = name => { let i = heard.indexOf(name); if (i < 0) i = heard.push(name) - 1; return i + 1; };
   const hues = uses.hues = huesIn(list.map(l => l.scene));
   const levels = list.map(({ scene, promoted, pools, mortal, trees }, i) => {
-    const S = { mortal, pools: new Map(), pool: [], promoted, request: new Set(), listed: new Set(), movingRooms: new Set(), keys, messages: new Map(), anyMoved: false, hud, titles, touch, ui, skies, uses, voices }, at = list.length > 1 ? i : only;
+    const S = { mortal, early: new Map(), pools: new Map(), pool: [], promoted, request: new Set(), listed: new Set(), movingRooms: new Set(), keys, messages: new Map(), anyMoved: false, hud, titles, touch, ui, skies, uses, voices }, at = list.length > 1 ? i : only;
     for (const [name, ids] of pools) { S.pools.set(name, { first: S.pool.length, ids }); S.pool.push(...ids); }
     const baker = sector ? new SectorBaker(scene, { skies, at, shared, inPool: new Set(S.pool) }).bake() : new Baker(scene, { skies, at, hide, before, pictures, inPool: new Set([...S.pool, ...[...trees.values()].flat()]) }).bake(promoted); baker.consts.LIVES = mortal.size ? 1 : 0;
     baker.consts.NSCREEN = ui.list.length; for (const [k, l] of [['motion', 'oMove'], ['colors', 'oTint']]) baker.lists[l] = scene.objects.some(o => o[k]) ? scene.objects.map(() => 0) : [];
@@ -395,19 +402,30 @@ function compileOnce(list, hide, { titles, first = 1, controls, ui, skies, voice
     }));
   }));
   }
+  // what scripts know of each other: variables of other objects and values sent with a message
+  for (const l of levels) {
+    const { scene, units, S, pools, trees } = l, nameOf = i => scene.objects[i - 1].name;
+    cx.link(units, { size: scene.objects.length, nameOf, idOf: (n, u) => n.type === 'Identifier' && n.name === 'self' ? u.self : n.type === 'CallExpression' && n.callee.name === '$ref' ? scene.objects.findIndex(o => o.name === n.arguments[0].value) + 1 || cx.fail(`There is no object called "${n.arguments[0].value}" in the scene`, n) : 0 });
+    for (const u of units) for (const [n, fn] of u.sends || []) for (const h of S.messages.get(n.arguments[0].value) || []) { const f = h.unit.scope.get(h.fn); fn?.callees.add(f); u.calls.push([f, { arguments: n.arguments.slice(1) }]); }
+    // copies whose variables can be set by who spawns them get their first values at once, and not at the end of the frame
+    for (const [name, ids] of pools) if (units.some(u => (ids.includes(u.self) || ids.some(i => trees.get(i)?.includes(u.self))) && [...u.scope.values()].some(b => b.outer))) S.early.set(name, { code: cx.unique(`ƒ ${name}.first values`) + ' %s', params: ['id'], ids: ['p0'] });
+  }
   cx.inferTypes();
 
   const engineInit = cx.lowerInit(engine);
   for (const l of levels) {
   const { scene, units, pools, mortal, trees } = l;
   // copies made by spawn() set their variables and run "on start" when they appear, the others when the game begins
-  const roots = [...pools.values()].flat(), copies = new Set([...roots, ...roots.flatMap(i => trees.get(i) || [])]), born = [];
+  const roots = [...pools.values()].flat(), copies = new Set([...roots, ...roots.flatMap(i => trees.get(i) || [])]), born = [], firsts = new Map();
   const inits = units.filter(u => !copies.has(u.self)).flatMap(u => cx.lowerInit(u));
   for (const i of roots) {
     const own = units.filter(u => u.self === i || trees.get(i)?.includes(u.self)); if (!own.length) { born.push([i, []]); continue; }
-    const body = [...own.flatMap(u => cx.lowerInit(u)), ...own.filter(u => u.has.start).flatMap(u => cx.invoke(u, '$start'))];
-    const proc = { code: cx.unique(`ƒ ${scene.objects[i - 1].name}.born`), params: [], ids: [] }; cx.procs.push({ proc, body }); born.push([i, [B.call(proc, [])]]);
+    const early = l.S.early.get([...pools].find(([, ids]) => ids.includes(i))[0]), first = own.flatMap(u => cx.lowerInit(u));
+    if (early) { if (!firsts.has(early)) firsts.set(early, []); firsts.get(early).push(B.ifElse(B.eq(B.ARG('id'), i), first)); }
+    const body = [...(early ? [] : first), ...own.filter(u => u.has.start).flatMap(u => cx.invoke(u, '$start'))];
+    const proc = { code: cx.unique(`ƒ ${scene.objects[i - 1].name}.born`), params: [], ids: [] }; cx.procs.push({ proc, body }); born.push([i, [B.call(proc, [])], early ? [B.call(early, [i])] : []]);
   }
+  for (const [proc, body] of firsts) cx.procs.push({ proc, body });
   // scripts of an object that is not in the game do not run
   const invoke = (name, list = units) => {
     const out = [], by = new Map(); for (const u of list) if (u.has[name.slice(1)]) { if (!by.has(u.self)) by.set(u.self, []); by.get(u.self).push(...cx.invoke(u, name)); }
@@ -416,7 +434,7 @@ function compileOnce(list, hide, { titles, first = 1, controls, ui, skies, voice
     for (const [i, calls] of by) if (mortal.has(i)) to(i).push(B.ifElse(B.eq(at('oLive', i), 1), calls)); else to(i).push(...calls);
     return out.map(s => s.g ? B.ifElse(B.eq(at('zOn', s.z), 1), s.g) : s);
   };
-  const own = units.filter(u => !u.always), over = units.filter(u => u.always), starts = [...invoke('$start', units.filter(u => !copies.has(u.self))), ...born.filter(([i, c]) => c.length && !scene.objects[i - 1].unborn).flatMap(([, c]) => c)], ticks = invoke('$tick', own), guis = invoke('$gui', own); l.uiTicks = invoke('$tick', over); l.uiGuis = invoke('$gui', over);
+  const own = units.filter(u => !u.always), over = units.filter(u => u.always), starts = [...invoke('$start', units.filter(u => !copies.has(u.self))), ...born.filter(([i, c]) => c.length && !scene.objects[i - 1].unborn).flatMap(([, c, v]) => [...v, ...c])], ticks = invoke('$tick', own), guis = invoke('$gui', own); l.uiTicks = invoke('$tick', over); l.uiGuis = invoke('$gui', over);
   l.starts = starts; l.ticks = ticks; l.guis = guis; l.inits = inits;
   l.bornNow = born.length ? [B.ifElse(B.eq(B.V(cx.slot(cx.globals.get('born'))), 1), [B.set(cx.slot(cx.globals.get('born')), 0), ...born.map(([i, c]) => B.ifElse(B.eq(at('oLive', i), 2), [B.setItem('oLive', i, 1), ...c]))])] : [];
   }

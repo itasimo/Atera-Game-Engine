@@ -17,7 +17,9 @@ for (const [group, list] of API) for (const [name, snippet] of list) test(`${gro
     try { assert.ok(buildGame(s).stats.blocks > 100); } catch (x) { x.message += '\n' + s.assets.scripts['T.as']; throw x; }
     return;
   }
-  if (group === 'Events') src = name === 'after' ? `on start {\n${code.replace('{  }', '{ self.x = 1 }')}\n}` : code;
+  if (name === 'a variable') src = 'var hp = 3\non start { for c in all("Cube") { c.hp -= 1 } log(self.hp) }';
+  else if (name === 'wait' || name === 'match' || name === '++ and --') src = `on start {\n${code}\n}`;
+  else if (group === 'Events') src = name === 'after' ? `on start {\n${code.replace('{  }', '{ self.x = 1 }')}\n}` : code;
   else if (name === 'send') src = `on message "hi" { self.x = 1 }\non start { ${code} }`;
   else if (name === 'become') src = `state Idle { on update { self.x += 1 } }\non start { ${code} }`;
   else if (name === 'all') src = `on start { for c in ${code} { c.x = 1 } }`;

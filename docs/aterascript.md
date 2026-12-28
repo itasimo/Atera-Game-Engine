@@ -31,9 +31,81 @@ Numbers, `"text with {expressions}"`, `true`/`false`, `#ff8800` colors, `(x, y, 
 `$Player` or `$"Block A"` refers to an object of the scene. Vectors work with `.pos`, `.rot`, `.size` and `camera.pos`: `self.pos += (0, 1, 0) * dt`.
 
 ## Control flow
-`if / else`, `while`, `repeat 5 { }`, `for i in 0..10 { }` (0 to 9), `for i in 1..=10 { }`, `for c in all("Coin") { }`, `break`, `continue`, `return`, `fn name(a, b) { }`, `and`, `or`, `not`.
+`if / else`, `while`, `repeat 5 { }`, `for i in 0..10 { }` (0 to 9), `for i in 1..=10 { }`, `for c in all("Coin") { }`, `break`, `continue`, `return`, `and`, `or`, `not`, `a ? b : c`.
+
+`x++` and `x--` add or take 1, and so do `++x` and `--x`. Alone they are the same. Inside something else, `++x` changes it first and gives the new value, `x++` gives the value it had before: with `x = 5`, `log(++x)` writes 6 and `log(x++)` writes 5. They work on variables, items of a list and properties: `game.score++`, `bag[i]--`, `self.y++`.
+
+`match` chooses among several cases, and runs only the first that fits:
+
+```
+match game.level {
+  1 { spawn("Bat") }
+  2, 3 { spawn("Wolf") }       // one of these
+  4..10 { spawn("Dragon") }    // from 4 to 9; 4..=10 has 10 too
+  else { log("The end") }
+}
+```
+
+The values can be numbers, texts or any expression. A `break` in a case leaves the loop around the `match`.
+
+## Functions
+```
+fn double(n) { return n * 2 }
+fn between(a, b, t = 0.5) { return a + (b - a) * t }
+
+on update { self.pos = between($A.pos, $B.pos) }
+```
+Parameters and results can be numbers, texts, objects or vectors. There is nothing to write for vectors: it is known from how the function is used. For this, the same parameter has to be a vector in every call, or in none, and so does what `return` gives.
+
+## Variables of other objects
+What a script declares outside of events with `var`, `prop` or `const` can be read and changed from any other script, as if it was a property of the object:
+
+```
+// Enemy.as
+prop hp = 3
+on update { if hp <= 0 { self.destroy() } }
+
+// Bullet.as
+on touch "Enemy" { other.hp -= 1; self.destroy() }
+
+// Anywhere
+log($Player.speed)
+for e in all("Enemy") { e.hp = 10 }
+var b = spawn("Bullet", self.pos); b.power = 5
+```
+
+- An object without that variable gives 0, when only the game knows which object it is. With `$Name` it is an error, that you see while you write.
+- Lists work with an object that is written directly: `$Player.bag.push(3)`, `$Player.bag[0]`. A vector is read one component at a time: `$Player.home.x`.
+- If the engine has a property with the same name, like `scale`, that is what you get.
+- `$Player.speed` is as fast as a variable of the script itself. `other.hp` is kept in a list, which costs about the same as `other.x`: changing it 1200 times in a frame took 2.5 ms, and 1.8 ms for a variable of the script itself.
+
+## Messages
+`send "open"` runs every `on message "open"` at once. Values can follow, and are given names by who listens:
+
+```
+send "hit", 5, self
+
+on message "hit" (damage, who) { health -= damage; self.lookAt(who.pos) }
+```
+Who listens can use fewer of them, or none. A value that was not sent is 0. A vector counts as three values: `send "at", self.pos` and `on message "at" (x, y, z)`.
 
 ## Time and states
+```
+on touch "Player" {
+  self.color = #ff3333
+  wait 0.2
+  self.color = #ffffff
+  repeat 3 { self.y++; wait 0.5 }
+}
+```
+`wait 0.2` stops there and goes on after that time, while the rest of the game continues. Its variables, and `other`, are still there. It can be inside `if`, `match` and loops. `wait 0` is until the next frame.
+
+- `on update` and `every` do not begin again while they are waiting. The other events do, from the start, and what was left of the time before is lost.
+- In a state, what was waiting stops when the state changes.
+- While it waits it costs next to nothing: 60 objects that wait, 0.4 ms of the 33 of a frame.
+- It cannot be used in `fn`, `on gui` and `on leave`.
+- `after 0.5 { }` does not stop: it does that later, and what follows it goes on at once. In a loop each one counts; if the same event happens again its time begins again.
+
 ```
 every 2 { game.wave += 1 }
 

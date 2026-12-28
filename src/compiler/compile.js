@@ -39,6 +39,8 @@ const jumps = (n, kind) => {
   if (n.type === 'SwitchStatement' && kind === 'Break') return false;
   return children(n).some(c => jumps(c, kind));
 };
+/** x++ inside: the value before it has to be read first */
+const steps = n => some(n, x => x.type === 'UpdateExpression');
 const dotted = n => n.type === 'Identifier' ? n.name
   : n.type === 'MemberExpression' && !n.computed ? (dotted(n.object) && dotted(n.object) + '.' + n.property.name) : null;
 
@@ -91,13 +93,13 @@ export class Compiler {
     this.units.push(unit);
     return unit;
   }
-  declareVar(id, scope, unit, fn, init, isConst) {
+  declareVar(id, scope, unit, fn, init, isConst, list = false) {
     if (id.type !== 'Identifier') this.fail('Destructuring is not supported: declare one variable at a time', id);
     if (scope.has(id.name) && !scope.get(id.name).external) this.fail(`"${id.name}" is already declared in this block`, id);
     if (unit.runtime && !fn && scope.get(id.name)?.kind === 'list') this.fail(`"${id.name}" is already a list of the engine`, id);
     const base = unit.prefix + (fn ? fn.name + '.' : '') + id.name;
     const b = { kind: 'var', name: id.name, base, isConst, t: null, init, fn };
-    const isArr = init && (init.type === 'ArrayExpression' || this.arrayInit(init));
+    const isArr = list || init && (init.type === 'ArrayExpression' || this.arrayInit(init));
     if (isArr) { b.kind = 'list'; b.t = 'arr'; b.elem = null; }
     scope.set(id.name, b);
     id._b = b;
@@ -146,6 +148,12 @@ export class Compiler {
     if (f.node.body.type === 'BlockStatement') this.scan(f.node.body, inner, unit, f);
     else { this.scan(f.node.body, inner, unit, f); unit.assigns.push([f, f.node.body, false, true]); }
   }
+  /** A variable of an event that goes on after a wait: it is declared in the script, and this gives it its value. */
+  keep(d, chain, unit) {
+    const b = d.id._b = this.lookup(d.id.name, chain); b.assigned = true;
+    if (b.kind !== 'list') { if (d.init) unit.assigns.push([b, d.init]); return; }
+    b.mutated = true; if (d.init.type === 'ArrayExpression') for (const e of d.init.elements) unit.assigns.push([b, e, true]);
+  }
   lookup(name, chain) { for (let k = chain.length - 1; k >= 0; k--) if (chain[k].has(name)) return chain[k].get(name); return null; }
 
   scan(n, chain, unit, fn) {
@@ -161,7 +169,9 @@ export class Compiler {
             if (fn || scope !== unit.scope) this.fail('Functions can only be declared at the top level of the script', d);
             this.declareFn(d.init, d.id.name, scope, unit); continue;
           }
+          if (d.bare) { this.declareVar(d.id, scope, unit, fn, null, n.kind === 'const', d.list); continue; }
           go(d.init);
+          if (d.kept) { this.keep(d, chain, unit); continue; }
           this.declareVar(d.id, scope, unit, fn, d.init, n.kind === 'const');
         }
         return;
@@ -179,7 +189,13 @@ export class Compiler {
         if (b) { n._b = b; b.uses = (b.uses || 0) + 1; }
         return;
       }
-      case 'MemberExpression': go(n.object); if (n.computed) go(n.property); return;
+      case 'MemberExpression': {
+        const o = n.object; if (unit.self && !n.computed && o.type === 'MemberExpression' && !o.computed && 'xyz'.includes(n.property.name)) o._axis = n;
+        go(o); if (n.computed) go(n.property);
+        // not something of the engine: a variable in the script of an object, found when all the scripts are known
+        if (unit.self && !n.computed && !n._called && !this.api.props[n.property.name] && n.property.name !== 'length' && !(o.type === 'Identifier' && !o._b) && o._b?.kind !== 'list') (unit.far ||= []).push(n);
+        return;
+      }
       case 'Property': go(n.value); return;
       case 'CallExpression': {
         const c = n.callee;
@@ -195,35 +211,21 @@ export class Compiler {
           go(cb.body, s);
           return;
         }
+        if (c.type === 'MemberExpression') c._called = true;
+        if (c.name === '$send') (unit.sends ||= []).push([n, fn]);
         go(c); n.arguments.forEach(a => go(a));
         if (c.type === 'Identifier' && c._b?.kind === 'fn') { unit.calls.push([c._b, n]); fn?.callees.add(c._b); if (!fn) (unit.initCalls ||= new Set()).add(c._b); }
-        if (c.type === 'MemberExpression' && c.object._b?.kind === 'list') {
-          c.object._b.mutated ||= !['includes', 'indexOf', 'join'].includes(c.property.name);
-          if (['push', 'unshift'].includes(c.property.name)) for (const a of n.arguments) unit.assigns.push([c.object._b, a, true]);
-          if (c.property.name === 'fill') unit.assigns.push([c.object._b, n.arguments[0], true]);
-        }
+        this.note(n, unit);
         const direct = this.api.calls[dotted(c)];
         if (direct?.uses) for (const u of direct.uses) fn?.callees.add(this.globals.get(u));
         return;
       }
       case 'AssignmentExpression': {
         go(n.left); go(n.right);
-        const l = n.left;
-        if (l.type === 'Identifier' && l._b) {
-          if (l._b.isConst) this.fail(`"${l.name}" is a constant and cannot be changed`, n);
-          l._b.assigned = true;
-          unit.assigns.push([l._b, n.operator === '=' ? n.right : n]);
-          (l._b.writers ||= []).push(n);
-        }
-        if (l.type === 'MemberExpression' && l.object._b?.kind === 'list') { l.object._b.mutated = true; if (l.computed) unit.assigns.push([l.object._b, n.right, true]); }
-        return;
+        this.note(n, unit); return;
       }
       case 'UpdateExpression': {
-        go(n.argument);
-        const b = n.argument._b;
-        if (b) { if (b.isConst) this.fail(`"${b.name}" is a constant and cannot be changed`, n); b.assigned = true; unit.assigns.push([b, n]); }
-        if (n.argument.type === 'MemberExpression' && n.argument.object._b?.kind === 'list') n.argument.object._b.mutated = true;
-        return;
+        go(n.argument); this.note(n, unit); return;
       }
       case 'ReturnStatement':
         if (n.argument) { go(n.argument); if (fn) unit.assigns.push([fn, n.argument, false, true]); }
@@ -236,6 +238,55 @@ export class Compiler {
       case 'AwaitExpression': this.fail('await is not supported', n); break;
       case 'ExportNamedDeclaration': return go(n.declaration);
       default: for (const c of children(n)) go(c);
+    }
+  }
+  /** What an instruction changes. */
+  note(n, unit) {
+    const call = n.type === 'CallExpression', l = call ? n.callee : n.type === 'UpdateExpression' ? n.argument : n.left;
+    if (l.type === 'MemberExpression' && !l._field) (unit.marks ||= []).push(n);
+    const L = l.type === 'MemberExpression' && l.object._b?.kind === 'list' ? l.object._b : null;
+    if (call) {
+      if (!L) return; const m = l.property.name;
+      L.mutated ||= !['includes', 'indexOf', 'join'].includes(m);
+      if (m === 'push' || m === 'unshift') for (const a of n.arguments) unit.assigns.push([L, a, true]);
+      if (m === 'fill') unit.assigns.push([L, n.arguments[0], true]);
+      return;
+    }
+    for (const b of l._field ? l._field.all : l.type === 'Identifier' && l._b ? [l._b] : []) {
+      if (b.isConst) this.fail(`"${b.name}" is a constant and cannot be changed`, n);
+      b.assigned = true; unit.assigns.push([b, n.type === 'AssignmentExpression' && n.operator === '=' ? n.right : n]);
+    }
+    if (L) { L.mutated = true; if (l.computed && n.right) unit.assigns.push([L, n.right, true]); }
+  }
+  /**
+   * Variables of other objects: `$Player.speed`, `other.hp`. When the object is known they are read where they are. When only the
+   * game knows it, that variable goes in a list with a place for each object.
+   * @param units the scripts of a level  @param idOf the number of the object that an expression always is, or 0
+   */
+  link(units, { size, idOf, nameOf }) {
+    const names = new Map(), fields = new Map(), scope = u => u.scope;
+    const find = name => { if (!names.has(name)) { const m = new Map(); for (const u of units) { const b = scope(u).get(name); if (b && !b.external && b.kind !== 'fn') m.set(u.self, [...(m.get(u.self) || []), b]); } names.set(name, m); } return names.get(name); };
+    const single = (list, id, n) => { if (list.length > 1) this.fail(`Two scripts of "${nameOf(id)}" have a variable called "${n.property.name}": change one of the names`, n); return list[0]; };
+    for (const u of units) {
+      this.unit = u; if (u.api) this.api = u.api;
+      for (let n of u.far || []) {
+        let name = n.property.name; const axis = n._axis && `${name}$${n._axis.property.name}`;
+        if (axis && find(axis).size) { const o = n._axis; o.object = n.object; o.property = { ...n.property, name: axis }; n = o; name = axis; }
+        const m = find(name), id = idOf(n.object, u);
+        if (!m.size) this.fail(find(name + '$x').size ? `"${name}" is a vector: read it one component at a time, .${name}.x` : `Unknown property ".${name}", and no script has a variable with this name`, n);
+        if (id) {
+          const mine = id === u.self && scope(u).get(name), list = m.get(id); if (!list) this.fail(`Unknown property ".${name}": the scripts of "${nameOf(id)}" have no variable with this name`, n);
+          const b = mine && !mine.external ? mine : single(list, id, n); if (b !== mine) b.outer = true; b.uses = (b.uses || 0) + 1;
+          delete n.object; delete n.property; n.type = 'Identifier'; n.name = name; n._b = b;
+        } else {
+          if (!fields.has(name)) {
+            const all = [...m].map(([i, l]) => single(l, i, n)); if (all.some(b => b.kind === 'list')) this.fail(`"${name}" is a list: it can only be used from an object that is written directly, like $Player.${name}`, n);
+            const list = this.list(this.unique(name + ' of each object'), Array(size).fill(0)); [...m.keys()].forEach((i, k) => { all[k].cell = { list, id: i }; all[k].outer = true; }); fields.set(name, { list, all });
+          }
+          n._field = fields.get(name);
+        }
+      }
+      for (const n of u.marks?.splice(0) || []) this.note(n, u);
     }
   }
   inferTypes() {
@@ -276,6 +327,7 @@ export class Compiler {
         return 'num';
       case 'SequenceExpression': return this.typeOf(n.expressions.at(-1));
       case 'MemberExpression': {
+        if (n._field) return n._field.all.reduce((t, b) => merge(t, b.t), null);
         const v = this.api.values[dotted(n)];
         if (v && !n.object._b) return v.type || 'num';
         if (n.computed) return n.object._b?.kind === 'list' ? n.object._b.elem : this.typeOf(n.object) === 'str' ? 'str' : 'num';
@@ -383,6 +435,7 @@ export class Compiler {
       }
       case 'AssignmentExpression': { this.assign(n); return this.expr(n.left); }
       case 'UpdateExpression': {
+        n = { ...n, argument: this.stable(n.argument) };
         if (n.prefix) { this.update(n); return this.expr(n.argument); }
         const old = this.spillAlways(this.expr(n.argument)); this.update(n); return old;
       }
@@ -392,6 +445,15 @@ export class Compiler {
       case 'ObjectExpression': this.fail('Object literals are not supported: use separate variables, lists or game.<name>', n); break;
       default: this.fail(`${n.type} is not supported`, n);
     }
+  }
+  /** The same place, without doing twice what is in it: a[i++]++ */
+  stable(n) {
+    if (n.type !== 'MemberExpression') return n;
+    return { ...n, object: this.listOf(n.object) ? n.object : this.fixed(n.object), property: n.computed ? this.fixed(n.property) : n.property };
+  }
+  fixed(n) {
+    const acts = x => x.type === 'UpdateExpression' || x.type === 'AssignmentExpression' || (x.type === 'CallExpression' && !['$ref', 'room', 'portal'].includes(x.callee.name) && x.callee.property?.name !== 'part');
+    return n && !this.unit.runtime && some(n, acts) ? { type: '_', ir: this.spill(this.expr(n)) } : n;
   }
   spillAlways(e) { const t = this.temp(); this.emit(B.set(t, e)); return B.V(t); }
   readVar(n) {
@@ -407,6 +469,8 @@ export class Compiler {
     if (b.kind === 'list') this.fail(`"${b.name}" is a list: use ${b.name}[i], ${b.name}.length or a list method`, n);
     if (b.sub !== undefined) return b.sub;
     if (b.constVal !== undefined) return b.constVal;
+    if (b.outer && !b.assigned && b.init?.type === 'Literal') return b.init.value;
+    if (b.cell) return B.item(b.cell.list, b.cell.id);
     if (b.kind === 'param' && !b.v) return B.ARG(b.name);
     return B.V(this.slot(b));
   }
@@ -491,7 +555,7 @@ export class Compiler {
     }
     if (n.computed) { const [s, i] = this.many([n.object, n.property]); return B.letter(s, B.add(i, 1)); }
     if (n.property.name === 'length') return B.strlen(this.expr(n.object));
-    const p = this.api.props[n.property.name];
+    const p = n._field || this.api.props[n.property.name];
     if (!p) this.fail(`Unknown property ".${n.property.name}"`, n);
     return p.get ? p.get(this, this.expr(n.object)) : B.item(p.list, this.expr(n.object));
   }
@@ -508,8 +572,9 @@ export class Compiler {
       if (!b) this.fail(`"${l.name}" is not defined: declare it with let`, l);
       if (b.kind === 'list') this.fail(`Cannot replace the whole list "${b.name}": use ${b.name}.length = 0 and push()`, n);
       if (b.kind === 'fn' || b.constVal !== undefined || b.sub !== undefined) this.fail(`"${b.name}" cannot be changed`, n);
+      if (b.cell) { const { list, id } = b.cell; return this.emit(B.setItem(list, id, ['+', '-', '*', '/', '%'].includes(op) ? this.arith(op, B.item(list, id), l, n.right, n) : value())); }
       const name = this.slot(b);
-      if ((op === '+' || op === '-') && !this.isStr(l) && !this.isStr(n.right)) { const v = this.expr(n.right); return this.emit(B.change(name, op === '-' ? B.neg(v) : v)); }
+      if ((op === '+' || op === '-') && !this.isStr(l) && !this.isStr(n.right) && !steps(n.right)) { const v = this.expr(n.right); return this.emit(B.change(name, op === '-' ? B.neg(v) : v)); }
       return this.emit(B.set(name, value()));
     }
     if (l.type !== 'MemberExpression') this.fail('Cannot assign to this', l);
@@ -530,7 +595,7 @@ export class Compiler {
       }
       if (path.startsWith('game.')) {
         const b = this.shared(l.property.name), name = this.slot(b);
-        if (op === '+' && !this.isStr(l) && !this.isStr(n.right)) return this.emit(B.change(name, this.expr(n.right)));
+        if (op === '+' && !this.isStr(l) && !this.isStr(n.right) && !steps(n.right)) return this.emit(B.change(name, this.expr(n.right)));
         return this.emit(B.set(name, value()));
       }
     }
@@ -547,7 +612,7 @@ export class Compiler {
       return this.emit(B.setItem(L.list, i, this.arith(op, old.ir, l, n.right, n)));
     }
     if (l.computed) this.fail('Cannot assign to a single character of a string', n);
-    const p = this.api.props[l.property.name];
+    const p = l._field || this.api.props[l.property.name];
     if (!p) this.fail(`Unknown property ".${l.property.name}"`, l);
     if (p.readonly) this.fail(`".${l.property.name}" is read-only`, n);
     if (p.setNode) { if (op) this.fail(`".${l.property.name}" can only be set with =`, n); return p.setNode(this, this.expr(l.object), n.right, n); }
@@ -574,6 +639,8 @@ export class Compiler {
     this.fail(`Operator "${op}=" is not supported here`, n);
   }
   update(n) {
+    if (this.isStr(n.argument)) this.fail(`"${n.operator}" needs a number, and this is a text`, n);
+    if (n.argument.type === 'MemberExpression') n = { ...n, argument: this.stable(n.argument) };
     this.assign({ type: 'AssignmentExpression', operator: n.operator === '++' ? '+=' : '-=', left: n.argument, right: { type: 'Literal', value: 1 }, loc: n.loc });
   }
 
@@ -614,7 +681,7 @@ export class Compiler {
       if (L) return this.listMethod(L, m, n.arguments, n, wantValue);
       if (m === 'forEach') { this.forEachApi(n); return ''; }
       const meth = this.api.methods[m];
-      if (meth) return meth.fn(this, c.object, n.arguments, n, wantValue) ?? '';
+      if (meth) return meth.fn(this, this.fixed(c.object), n.arguments, n, wantValue) ?? '';
       if (m === 'toFixed') {
         const [v, d] = this.many([c.object, n.arguments[0] || { type: 'Literal', value: 0 }]);
         const k = B.isLit(d) ? 10 ** d : B.mathop('10 ^', d);
@@ -885,7 +952,7 @@ export class Compiler {
     if (B.isLit(c) && !B.litBool(c) && !pre.length) return;
     this.out.push(...pre);
     let flag;
-    const [, b] = this.capture(() => { flag = this.loopBody(body, update); if (pre.length) { const [c2, p2] = this.capture(() => this.test(test)); this.out.push(...p2); this._c2 = c2; } });
+    const [, b] = this.capture(() => { flag = this.loopBody(body, update); if (pre.length) { const [c2, p2] = this.capture(() => this.test(test)); if (flag) this.emit(B.ifElse(B.not(B.eq(B.V(flag), 1)), p2)); else this.out.push(...p2); this._c2 = c2; } });
     let end = B.not(c);
     if (pre.length && JSON.stringify(this._c2) !== JSON.stringify(c)) { // the condition lives in temps: normalise into one variable
       const t = this.temp();
@@ -935,10 +1002,12 @@ export class Compiler {
   }
   declare(d) {
     const b = d.id._b;
+    if (d.bare) return;
     if (b.kind === 'list') return this.declareList(b, d.init);
     b.constVal = undefined;
     const v = d.init ? this.expr(d.init) : '';
-    if (B.isLit(v) && !b.assigned && d.init) { b.constVal = v; return; }
+    if (B.isLit(v) && !b.assigned && d.init) { b.constVal = v; if (!b.cell && !b.outer) return; }
+    if (b.cell) return this.emit(B.setItem(b.cell.list, b.cell.id, v));
     this.emit(B.set(this.slot(b), v));
   }
   declareList(b, init) {
