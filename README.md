@@ -110,7 +110,9 @@ On scratch.mit.edu, in an unshared project (Chrome, same PC), with all nine read
 | Polygon 3D | 30 | 11.0 ms | 16.8 ms | 3 or 4 in 1,000 |
 | Sector 3D, one room | 30 | 18.3 ms | 20.9 ms | none of 910 |
 
-**Fewer on a slow computer.** Rooms leave less time to particles than Polygon 3D does. So a Sector 3D game with emitters times the computer when it starts: five times the same 2,700 dots, never seen, in the first six or so frames, and the best time counts. That says how many particles fit in a frame, all the emitters together. Above that, each one draws one in two, three or four, a bit bigger, and the walls keep their detail. On the PC of these measures nine emitters draw one in two, while three (fire, smoke and magic) stay whole.
+**Fewer on a slow computer.** A game with emitters times the computer when it starts: five times the same 2,700 dots, never seen, in the first six or so frames, and the best time counts. That says how many particles fit in a frame, all the emitters together. Above that, each one draws one in two, three or four, a bit bigger, and the rest of the scene keeps its detail.
+
+In Sector 3D the test alone decides, because rooms take about the same time everywhere. On the PC of these measures nine emitters draw one in two, while three (fire, smoke and magic) stay whole.
 
 The same nine in Sector 3D on scratch.mit.edu. In the last two rows the pen was made slower on purpose, to imitate slower computers:
 
@@ -119,6 +121,18 @@ The same nine in Sector 3D on scratch.mit.edu. In the last two rows the pen was 
 | 1 | one in two | 18.3 ms, 20.9 | 23.5 ms, 26.9 |
 | 2 times | one in four | 19.8 ms, 22.7 | 26.0 ms, 30.1, and coarser walls |
 | 2.9 times | one in four | 21.9 ms, 24.5 | 26.4 ms, 29.3, and coarser walls |
+
+Scenes of Polygon 3D take from 1 to over 20 ms, so there the test gives the price of one particle on this computer, and the game subtracts what the rest of the scene really takes. A light scene keeps all of them even on a slow computer. On scratch.mit.edu, camera still, 30 FPS in all of these:
+
+| Polygon 3D | Drawn | Median | If all are drawn |
+|---|---|---|---|
+| The Camp with nine more emitters | one in three | 23.2 to 24.1 ms | 26.5 to 29.8 ms, with the simplest meshes |
+| The same, pen made slower (test: 1.5 times) | one in four | 24.5 ms | 29.1 ms, with the simplest meshes |
+| Nine emitters on a floor | all | 10.7 ms | the same |
+| The same, pen made slower (test: 1.9 times) | all | 13.0 ms | the same |
+| The same, slower still (test: 3.2 times) | one in two | 9.8 ms | 16.3 ms |
+
+The last row is more careful than it needs to be: only the pen was slow, and the test counts all the computer as slow.
 
 It is part of *Keep 30 FPS*: with that off, there is no test and all the particles are drawn.
 

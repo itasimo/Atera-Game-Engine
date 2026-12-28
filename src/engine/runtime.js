@@ -914,6 +914,7 @@ function render() {
   if (ATT) attached();
   if (DYN) lamps();
   if (PARTS) partsTick();
+  if (PARTS && ADAPT) crowd();
   // camera matrix, rows already multiplied by the focal length
   F = 240 / $tan(camFov / 2);
   const cp = $cos(camPitch), sp = $sin(camPitch), cy = $cos(camYaw), sy_ = $sin(camYaw);

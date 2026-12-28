@@ -98,10 +98,11 @@ export function particleLists(L, objects, moves, look) {
 }
 
 /** The part that runs in Scratch. Sector 3D looks up and down by moving the picture, so there the height does not mix with the rest. */
-// The test at the start of Sector 3D: how many dots, the ms they take on the PC of the measures on scratch.mit.edu (12 to 13), and the ms per frame left to particles:
-// SPEED_FREE less what the rooms take, never under SPEED_LEAST
-const SPEED = { SPEED_DOTS: 2700, SPEED_MS: 13, SPEED_LEAST: 3, SPEED_FREE: 14, SPEED_ROOMS: 6 };
-export const particleRuntime = sector => fill(sector).replace(/SPEED_\w+/g, k => SPEED[k]);
+// The test at the start: how many dots, the ms they take on the PC of the measures on scratch.mit.edu (12 to 13), and the ms per frame left to particles:
+// SPEED_FREE less what the rest of the scene takes, never under SPEED_LEAST. In Sector 3D rooms take about the same everywhere, so the test alone says it.
+// Scenes of Polygon 3D take from 1 to 25 ms: there the test gives the price of a particle, and the rest is what the frames take without them
+const SPEED = { SPEED_DOTS: 2700, SPEED_MS: 13, SPEED_LEAST: 3 }, REST = sector => sector ? { SPEED_FREE: 14, SPEED_SCENE: 6 } : { SPEED_FREE: 24, SPEED_SCENE: 6 };
+export const particleRuntime = sector => fill(sector).replace(/SPEED_\w+/g, k => ({ ...SPEED, ...REST(sector) })[k]);
 const fill = sector => {
   const px = i => `p1 * $at(ptX, ${i}) + p3 * $at(ptZ, ${i})`, py = i => sector ? `p5 * $at(ptY, ${i})` : `p4 * $at(ptX, ${i}) + p5 * $at(ptY, ${i}) + p6 * $at(ptZ, ${i})`, pz = i => `p7 * $at(ptX, ${i}) + ${sector ? '' : `p8 * $at(ptY, ${i}) + `}p9 * $at(ptZ, ${i})`;
   const tx = i => `(TURNS ? ${px(i)} + p2 * $at(ptY, ${i}) : ${px(i)})`, far = (i, k) => [`atX + ${px(i).replace(/p(\d)/g, 'q$1')}${k ? ` + q2 * $at(ptY, ${i})` : ''}`, `atY + ${py(i).replace(/p(\d)/g, 'q$1')}`];
@@ -109,12 +110,13 @@ const fill = sector => {
   const both = body => TURNSPLIT(body), TURNSPLIT = f => `if (TURNS && p2 != 0) { ${f(true)} } else { ${f(false)} }`;
   return String.raw`
 let painted = 0, now30 = 0, p1 = 0, p2 = 0, p3 = 0, p4 = 0, p5 = 0, p6 = 0, p7 = 0, p8 = 0, p9 = 0, q1 = 0, q2 = 0, q3 = 0, q4 = 0, q5 = 0, q6 = 0;
-let baseX = 0, baseY = 0, baseZ = 0, addX = 0, addY = 0, addZ = 0, atX = 0, atY = 0, goX = 0, goY = 0, close_ = 0, fresh_ = 0, big_ = 0, clear_ = 1, thin = 1, wish = 0, sparse = 1, allowed = 1e9, level_ = 0, deep = 0, vX = 0, vY = 0, vZ = 0;
+let baseX = 0, baseY = 0, baseZ = 0, addX = 0, addY = 0, addZ = 0, atX = 0, atY = 0, goX = 0, goY = 0, close_ = 0, fresh_ = 0, big_ = 0, clear_ = 1, thin = 1, wish = 0, spent = 0, rest_ = 0, sparse = 1, allowed = 1e9, level_ = 0, deep = 0, vX = 0, vY = 0, vZ = 0;
 function partsReset() {
-  ${sector ? '// ms left by the rooms, which take longer too on a slow computer; a dot takes about 0.0165\n  if (ADAPT) { allowed = Math.max(SPEED_LEAST, SPEED_FREE - SPEED_ROOMS * pace) / (0.0165 * Math.max(pace, 0.2)); wish = 0; sparse = 1; }' : ''}
+  // ms left by the rest of the scene, which takes longer too on a slow computer; a dot takes about 0.0165
+  if (ADAPT) { allowed = Math.max(SPEED_LEAST, SPEED_FREE - SPEED_SCENE * pace) / (0.0165 * Math.max(pace, 0.2)); wish = 0; sparse = 1;${sector ? '' : ' spent = 0; rest_ = SPEED_SCENE * pace;'} }
   for (let i = 1; i <= NOBJ; i++) { $put(oPtV, i, $at(iVis, i)); $put(oPtC, i, -1); $put(oPtA0, i, -1e9); $put(oPtB0, i, -2e9); if ($at(oPt, i) > 0) partsBegin(i, 0); }
 }
-${sector ? `/** How fast this computer is: the time of some fixed work like the one of the particles. 1 is the PC of the measures, 2 one that takes twice as long. The best of some tries. */
+/** How fast this computer is: the time of some fixed work like the one of the particles. 1 is the PC of the measures, 2 one that takes twice as long. The best of some tries. */
 function speedTest() {
   const from = $ms();
   let i = 0;
@@ -127,10 +129,13 @@ function speedTest() {
 /** Once per frame: as many particles as this computer can draw. Above that every emitter keeps one in two, three or four, a bit bigger. */
 function crowd() {
   "inline";
+  ${sector ? '' : `const price = 0.0165 * Math.max(pace, 0.2);
+  if (load > 0) rest_ += (Math.max(load - spent * price, 0) - rest_) * 0.1;
+  allowed = Math.max(SPEED_LEAST, SPEED_FREE - rest_) / price; spent = 0;`}
   if (wish > allowed * sparse) { if (sparse < 4) sparse += 1; }
-  else if (sparse > 1) if (wish < allowed * (sparse - 1) * 0.8) sparse -= 1;
+  else if (sparse > 1) if (wish < allowed * (sparse - 1) * ${sector ? 0.8 : 0.9}) sparse -= 1;
   wish = 0;
-}` : ''}
+}
 /** The first particles of an emitter that appears. */
 function partsBegin(o, at) {
   const e = $at(oPt, o);
@@ -203,10 +208,11 @@ function particles(o, far_, dim) {
   // small on the screen: fewer and bigger ones
   const wide = (TRAILS ? R + $at(oPtE, o) : R) * F / (far_ * detail);
   if (wide < 45) if ($at(ptN, e) > 9) { thin = 2; big_ *= 1.4; if (wide < 18) { thin = 4; big_ *= 1.4; } }
-  ${sector ? `if (ADAPT) {
+  if (ADAPT) {
     if ($at(ptShape, e) == 0) wish += $at(ptN, e) / thin; else wish += $at(ptN, e) / thin * 2;
     if (sparse > 1) if ($at(ptN, e) > 9) { const was = thin; thin = Math.min(4, thin * sparse); big_ *= Math.sqrt(thin / was); }
-  }` : ''}
+    ${sector ? '' : 'if ($at(ptShape, e) == 0) spent += $at(ptN, e) / thin; else spent += $at(ptN, e) / thin * 2;'}
+  }
   spot($at(oX, o), $at(oY, o), $at(oZ, o)); baseX = vX; baseY = vY; baseZ = vZ; addX = 0; addY = 0; addZ = 0; goX = 0; goY = 0;
   $up();
   if ($at(ptD, e) > 0) {

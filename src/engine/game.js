@@ -446,8 +446,8 @@ function compileOnce(list, hide, { titles, first = 1, controls, ui, skies, voice
   l.starts = starts; l.ticks = ticks; l.guis = guis; l.inits = inits;
   l.bornNow = born.length ? [B.ifElse(B.eq(B.V(cx.slot(cx.globals.get('born'))), 1), [B.set(cx.slot(cx.globals.get('born')), 0), ...born.map(([i, c]) => B.ifElse(B.eq(at('oLive', i), 2), [B.setItem('oLive', i, 1), ...c]))])] : [];
   }
-  // Sector 3D with particles: at the start the game sees how fast this computer is
-  const tests = sector && levels.some(l => l.baker.consts.PARTS && l.baker.consts.ADAPT) ? cx.invoke(engine, 'speedTest') : [], reset = cx.invoke(engine, 'reset'), render = cx.invoke(engine, 'render');
+  // with particles: at the start the game sees how fast this computer is
+  const tests = levels.some(l => l.baker.consts.PARTS && l.baker.consts.ADAPT) ? cx.invoke(engine, 'speedTest') : [], reset = cx.invoke(engine, 'reset'), render = cx.invoke(engine, 'render');
   cx.lowerFunctions();
   const film = uses.film || ui.intro > 0, stops = ui.list.length > 0 || film || uses.halt, E = n => B.V(cx.slot(cx.globals.get(n))), first_ = stops ? cx.invoke(engine, 'screensAt', [1]) : [], begins = stops ? cx.invoke(engine, 'screensAt', [2]) : [], looks = [...(uses.camera ? cx.invoke(engine, 'cameraFrom') : []), ...(voices ? cx.invoke(engine, 'hear') : []), ...(hues.length ? cx.invoke(engine, 'hues') : [])];
   const loads = ui.loading.some(l => l.k), screenTo = k => cx.invoke(engine, 'screenTop', [k]), loadK = B.V('load screen'), showLoad = loads ? screenTo(loadK) : [], hideLoad = loads ? screenTo(0) : [];

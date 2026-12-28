@@ -67,7 +67,14 @@ test('particles: Sector 3D times the computer at the start, and a slow one gets 
   const all = names => { const g = scene(names.map((k, i) => emitter({ ...preset(k), ...(k === 'explosion' && { every: 1 }) }, { name: k, x: i - 4, y: 1 })), -9, true); Object.assign(g.map.rooms[0], { floor: 0, ceiling: 5 }); return g; }, names = Object.keys(PARTICLES), got = async (g, slow) => { const r = await measure(g, 3, 60, slow); return { n: r.dots.filter(d => !d.line).length, pace: val(r, 'pace'), sparse: val(r, 'sparse'), detail: val(r, 'detail') }; };
   const fast = await got(all(names), 0.4), slow = await got(all(names), 1.5), few = await got(all(['fire']), 1), off = await got(all(names), 0), none = (await got(all([]), 0)).n;
   assert.ok(Math.abs(slow.pace / fast.pace - 3.75) < 0.5, `${fast.pace} ${slow.pace}`); assert.equal(+fast.sparse, 1); assert.ok(slow.sparse >= 3); assert.ok(slow.n - none < (fast.n - none) * 0.5, `${slow.n} ${fast.n}`); const rooms = await got(all([]), 1.5); assert.ok(slow.detail < +rooms.detail + 0.25, `the walls: ${slow.detail} ${rooms.detail}`); assert.equal(+few.sparse, 1); assert.equal(+off.sparse, 1);
-  // Polygon 3D, and a game without emitters, do not wait for a test
+  // a game without emitters does not wait for a test
   const tested = async g => val(await measure(g, 1, 8, 2), 'pace') > 1; // no test: no such variable
-  assert.equal(await tested(all(['fire'])), true); assert.equal(await tested(scene([emitter(P())])), false); assert.equal(await tested(all([])), false);
+  assert.equal(await tested(all(['fire'])), true); assert.equal(await tested(all([])), false); assert.equal(await tested(scene([box('Box', [0, 0, 0], [1, 1, 1])])), false);
+});
+test('particles: Polygon 3D draws fewer only when the scene leaves no time for them', async () => {
+  const names = Object.keys(PARTICLES), em = names.map((k, i) => emitter({ ...preset(k), ...(k === 'explosion' && { every: 1 }) }, { name: k, x: i - 4, y: 1 }));
+  const trees = Array.from({ length: 60 }, (_, i) => box('Box' + i, [(i % 17 - 8) * 1.1, 0.4 + (i % 3) * 0.2, 3 + Math.floor(i / 17) * 1.1], [0.6, 0.8, 0.6], { mobility: 'movable' }));
+  const got = async (list, slow) => { const g = scene(list, -9); g.settings.render = { ...g.settings.render, stamps: false, lod: 0 }; const r = await measure(g, 3, 90, slow); return { pace: val(r, 'pace'), sparse: +val(r, 'sparse'), rest: val(r, 'rest_') }; };
+  const light = await got(em, 1.4), full = await got([...em, ...trees], 1.4), quick = await got([...em, ...trees], 0.3);
+  assert.ok(light.pace > 1.5); assert.equal(light.sparse, 1, 'an empty scene has time for all of them'); assert.ok(full.rest > light.rest + 8, `${full.rest} ${light.rest}`); assert.ok(full.sparse >= 2, JSON.stringify(full)); assert.equal(quick.sparse, 1, JSON.stringify(quick));
 });
