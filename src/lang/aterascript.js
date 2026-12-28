@@ -60,7 +60,7 @@ export function tokenize(src) {
 }
 
 const AXES = ['x', 'y', 'z'];
-const VEC = { pos: ['x', 'y', 'z'], rot: ['rx', 'ry', 'rz'], size: ['sx', 'sy', 'sz'] };
+const VEC = { pos: ['x', 'y', 'z'], rot: ['rx', 'ry', 'rz'], size: ['sx', 'sy', 'sz'], localPos: ['lx', 'ly', 'lz'], localRot: ['lrx', 'lry', 'lrz'] };
 const BIN = { or: 1, '||': 1, and: 2, '&&': 2, '==': 3, '!=': 3, '<': 4, '>': 4, '<=': 4, '>=': 4, '+': 6, '-': 6, '*': 7, '/': 7, '%': 7, '**': 9 };
 const clone = n => Array.isArray(n) ? n.map(clone) : n && typeof n === 'object' ? Object.fromEntries(Object.entries(n).map(([k, v]) => [k, k === 'loc' ? v : clone(v)])) : n;
 const hasCall = n => n && typeof n === 'object' && (n.type === 'CallExpression' || Object.values(n).some(v => typeof v === 'object' && hasCall(v)));

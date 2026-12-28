@@ -39,6 +39,7 @@ export const PRIMITIVES = {
   cylinder: { label: 'Cylinder', make: () => lathe([[H, -H], [H, H]], 8) },
   cone: { label: 'Cone', make: () => lathe([[H, -H], [0, H]], 8) },
   pyramid: { label: 'Pyramid', make: () => lathe([[H * Math.SQRT2, -H], [0, H]], 4) },
+  limb: { label: 'Limb (turns from its top)', make: () => { const m = box(); return { ...m, verts: m.verts.map(([x, y, z]) => [x, y - H, z]) }; } },
   // the slope goes through the origin, so outward() cannot tell its front: it is written the right way round
   wedge: { label: 'Ramp', make: () => solid([[-H, -H, -H], [H, -H, -H], [-H, -H, H], [H, -H, H], [-H, H, H], [H, H, H]], [[0, 1, 3, 2], [2, 3, 5, 4], [4, 5, 1, 0], [0, 2, 4], [1, 3, 5]]) }
 };

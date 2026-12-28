@@ -7,6 +7,7 @@ import { visibility } from './visibility.js';
 import { bury, tree, hull } from './order.js';
 import { svgAsset } from '../compiler/sb3.js';
 import { impostors, packs, roundShadows, FLATS, VIEWS, TILTS } from './impostor.js';
+import { attachLists } from './attach.js';
 import { zonesOf, zoneLists } from './zones.js';
 import { reach, FALL, INV } from './moving.js';
 import { solidColor } from '../sector/textures.js';
@@ -297,7 +298,7 @@ export class Baker {
       add('iX', pos[0]); add('iY', pos[1]); add('iZ', pos[2]);
       add('iRX', o.rx || 0); add('iRY', o.ry || 0); add('iRZ', o.rz || 0);
       add('iSX', scale[0]); add('iSY', scale[1]); add('iSZ', scale[2]);
-      add('iVis', o.visible === false ? 0 : 1); add('iLive', o.unborn ? 0 : 1);
+      add('iVis', o.visible === false ? 0 : 1); add('iLive', o.unborn ? 0 : o.waits ? -1 : 1);
       add('oDyn', dyn ? 1 : 0);
       add('oRound', this.set.render.round && dyn && (o.mobility === 'movable' || promoted.has(idx + 1)) && near.length && !o.light && !o.glow && o.castShadow !== false && (o.layer ?? 1) > 0 ? 1 : 0);
       add('oLayer', (o.layer ?? 1) + 1); add('oHull', !o.doubleSided && hull(verts, near, 0.01) ? 1 : 0);
@@ -376,6 +377,8 @@ export class Baker {
     for (const [a, b] of [['oX', 'iX'], ['oY', 'iY'], ['oZ', 'iZ'], ['oRX', 'iRX'], ['oRY', 'iRY'], ['oRZ', 'iRZ'], ['oSX', 'iSX'], ['oSY', 'iSY'], ['oSZ', 'iSZ'], ['oVis', 'iVis'], ['oLive', 'iLive']]) L[a] = (L[b] ||= []).slice();
     L.oMat = zeros(NDRAW); L.oGround = zeros(NDRAW);
 
+    const A_ = this.attach = attachLists(L, this.scene, i => objs[i].mobility === 'movable' || promoted.has(i + 1));
+
     // depth buckets are logarithmic: constant relative precision near and far
     const far = this.set.camera.far, zmax = Math.max(far * 1.3, far + 2 * Math.max(0, ...L.oR.map((r, i) => r * Math.max(1, L.oDyn[i] ? Math.max(L.iSX[i], L.iSY[i], L.iSZ[i]) : 1))));
     const Bk = (NB - 1) / Math.log(zmax / SAFE_NEAR), A = 1 + Bk * Math.log(zmax);
@@ -397,7 +400,7 @@ export class Baker {
     this.consts = {
       NOBJ: NDRAW, ...this.solidCells(), NV, NF, VMAX: NV + SV, FMAX: NF + SF, NB, NEAR, SAFE_NEAR,
       DEPTH1, DEPTH3: DEPTH1 / 3, DEPTH4: DEPTH1 / 4, GROUPS: L.pQ0.length ? 1 : 0,
-      ...zoned, LAYERS: layers, GROUPED: L.tR.some(r => r > 0) ? 1 : 0, MOVERS: L.mov.length, FOG: this.fogs > 1 ? 1 : 0, FOGZ,
+      ...zoned, ...A_.consts, LAYERS: layers, GROUPED: L.tR.some(r => r > 0) ? 1 : 0, MOVERS: L.mov.length, FOG: this.fogs > 1 ? 1 : 0, FOGZ,
       ...probes, ...pvs, ...moving, STAMPS: imp.at.size || round ? 1 : 0, ROUND: round ? 1 : 0, ROUND0, FLATS, PACKS: L.kN.length ? 1 : 0, TOGETHER: this.packs.length ? 1 : 0, ROWS: rows.length ? 1 : 0, SLOPES: L.qX.length ? 1 : 0, LIVE_STAMPS: distant.some(f => f.dyn && imp.at.has(f.id)) ? 1 : 0, VIEWS, TILT1: Math.tan((TILTS[0] + TILTS[1]) * Math.PI / 360) ** 2, TILT2: Math.tan((TILTS[1] + TILTS[2]) * Math.PI / 360) ** 2, TOP: LEVELS + 0.98 - this.mid, HALFL: this.half, FOGK: LEVELS * Math.max(1, this.fogs - 1), LODS: extra.length ? 1 : 0,
       SKY: this.set.sky.enabled ? 1 : 0, SKYC, ADAPT: this.set.render.adapt ? 1 : 0,
       TEX: tx.faces ? 1 : 0, ANIM: L.xN.some(n => n > 1) ? 1 : 0, LEVELS

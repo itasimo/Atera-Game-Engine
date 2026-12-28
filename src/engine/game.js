@@ -8,6 +8,7 @@ import { Baker, realTime } from './bake.js';
 import { buildFont } from './font.js';
 import { Hud } from './hud.js';
 import { withCopies } from './spawn.js';
+import { moveTogether, parentsOf, attaches, below } from './attach.js';
 import runtime from './runtime.js';
 import { SectorBaker } from '../sector/bake.js';
 import sectorRuntime from '../sector/runtime.js';
@@ -43,6 +44,17 @@ function makeApi(scene, baker, S) {
       return want && f.ret ? cx.spill(B.V(cx.retSlot(f))) : '';
     }
   });
+  // an attached object goes where the other one goes: scripts move it from there, not in the world
+  const par = rooms ? [] : parentsOf(scene.objects), loose = !rooms && attaches(scene), tied = loose || par.some(p => p >= 0), nameOf = o => scene.objects[o - 1]?.name;
+  const place = (cx, o, n) => { if (typeof o === 'number' && par[o - 1] >= 0 && !loose) cx.fail(`"${nameOf(o)}" is attached to "${nameOf(par[o - 1] + 1)}" and goes with it. Use localPos and localRot to move it from there`, n); move(cx, o); };
+  const local = list => ({ list, type: 'num', set(cx, o, v, n) { if (typeof o === 'number' && !(par[o - 1] >= 0) && !loose) cx.fail(`"${nameOf(o)}" is not attached to anything: use pos and rot`, n); move(cx, o); cx.emit(B.setItem(list, o, v)); } });
+  const clipOf = (cx, o, a, n) => { // the number of an animation of this object
+    const name = str(cx, a, 'The name of the animation'), has = i => scene.objects[i - 1]?.clips?.some(c => c.name === name), number = i => baker.attach.clips.get(i - 1)?.[name] || 0, all = scene.objects.map((q, i) => i + 1).filter(has);
+    if (typeof o === 'number' ? !has(o) : !all.length) { const own = (scene.objects[o - 1]?.clips || []).map(c => c.name); cx.fail(`${typeof o === 'number' ? `"${nameOf(o)}"` : 'Nothing in the scene'} has no animation called "${name}"${own.length ? ': ' + own.join(', ') : ''}`, n); }
+    for (const i of typeof o === 'number' ? [o] : all) for (const q of below(scene.objects, scene.objects[i - 1].id)) move(cx, scene.objects.indexOf(q) + 1);
+    return typeof o === 'number' ? number(o) : at(cx.list(cx.unique('clip.' + name), scene.objects.map((q, i) => number(i + 1))), o);
+  };
+  const call = (cx, name, es) => { const f = cx.globals.get(name); f.used = true; cx.emit(B.call(cx.procOf(f), es)); }, one = (cx, n) => { const v = cx.expr(n); return B.isLit(v) || v.op === 'var' ? v : cx.spill(v); };
   const { hud } = S, ir = e => ({ type: '_', ir: e });
   const texts = rt('hudText', null, { label: 'text', hint: 'text(value, x, y, size, color)', defaults: [14, '#ffffff'], color: [4] }), rects = rt('hudRect', null, { label: 'rect', hint: 'rect(x, y, width, height, color)', color: [4] });
   const bars = rt('hudBar', null, { label: 'bar', hint: 'bar(x, y, width, height, value 0..1, color, background)', defaults: ['#222222'], color: [5, 6] }), steps = rt('hudBarStep'), same = rt('hudSame'), moving = rt('hudMoving');
@@ -52,11 +64,12 @@ function makeApi(scene, baker, S) {
   const put = (cx, k, text, x, y, size) => ([x, y, size].every(B.isLit) ? same : moving).fn(cx, [k, text, x, y, size].map(ir), null, false);
   const method = (name, type, opt = {}) => {
     const r = rt(name, type, opt);
-    return { type, fn(cx, obj, args, n, want) { if (opt.moves) move(cx, cx.expr(obj)); return r.fn(cx, [obj, ...args], n, want); } };
+    return { type, fn(cx, obj, args, n, want) { if (opt.moves) place(cx, cx.expr(obj), n); return r.fn(cx, [obj, ...args], n, want); } };
   };
-  const prop = (list, opt = {}) => ({ list, type: opt.type || 'num', readonly: opt.readonly, set: opt.moves ? (cx, o, v) => { move(cx, o); cx.emit(B.setItem(list, o, v)); } : undefined });
+  const prop = (list, opt = {}) => ({ list, type: opt.type || 'num', readonly: opt.readonly, set: opt.moves ? (cx, o, v, n) => { (opt.moves === 2 ? place : move)(cx, o, n); cx.emit(B.setItem(list, o, v)); } : undefined });
   // an object of a zone can be away: then what scripts want is kept for when it comes back
   const Z = baker.zones, zoned = Z.list.length > 0, setVis = (cx, o, v) => {
+    if (tied && !(typeof o === 'number' && !loose && par[o - 1] < 0)) return call(cx, 'setShown', [o, v]);
     if (!zoned || (typeof o === 'number' && !Z.of[o - 1])) return cx.emit(B.setItem('oVis', o, v));
     const f = cx.globals.get('setVisible'); f.used = true; cx.emit(B.call(cx.procOf(f), [o, v]));
   };
@@ -85,7 +98,7 @@ function makeApi(scene, baker, S) {
   const intrinsics = {
     $at: { fn: (cx, a) => { const L = cx.listOf(a[0]); if (!L) cx.fail('Not a list: ' + a[0].name, a[0]); return at(L.list, cx.expr(a[1])); } },
     $put: { fn: (cx, a) => { const L = cx.listOf(a[0]); const [i, v] = cx.many([a[1], a[2]]); cx.emit(B.setItem(L.list, i, v)); } },
-    $sin: trig('sin'), $cos: trig('cos'), $tan: trig('tan'),
+    $sin: trig('sin'), $cos: trig('cos'), $tan: trig('tan'), $asin: trig('asin'),
     $atan2: { fn: (cx, a) => cx.atan2(a) },
     $goto: { fn: (cx, a) => { const [x, y] = cx.many(a); cx.emit(B.stack('motion_gotoxy', { X: x, Y: y })); } },
     $down: { fn: cx => { cx.emit(pen('penDown')); } }, $up: { fn: cx => { cx.emit(pen('penUp')); } }, $clear: { fn: cx => { cx.emit(pen('clear')); } },
@@ -202,8 +215,8 @@ function makeApi(scene, baker, S) {
           portal: { type: 'num', fn: (cx, a, n) => { const name = str(cx, a[0], 'The name of the portal'), i = (scene.map.portals || []).findIndex(p => p.name === name); if (i < 0) cx.fail(`There is no portal called "${name}" in the map`, n); return i + 1; } } })
       },
       props: {
-        x: prop('oX', { moves: 1 }), y: prop('oY', { moves: 1 }), z: prop('oZ', { moves: 1 }),
-        rx: prop('oRX', { moves: 1 }), ry: prop('oRY', { moves: 1 }), rz: prop('oRZ', { moves: 1 }), yaw: prop('oRY', { moves: 1 }), pitch: prop('oRX', { moves: 1 }), roll: prop('oRZ', { moves: 1 }),
+        x: prop('oX', { moves: 2 }), y: prop('oY', { moves: 2 }), z: prop('oZ', { moves: 2 }), ...(!rooms && { lx: local('lX'), ly: local('lY'), lz: local('lZ'), lrx: local('lRX'), lry: local('lRY'), lrz: local('lRZ') }),
+        rx: prop('oRX', { moves: 2 }), ry: prop('oRY', { moves: 2 }), rz: prop('oRZ', { moves: 2 }), yaw: prop('oRY', { moves: 2 }), pitch: prop('oRX', { moves: 2 }), roll: prop('oRZ', { moves: 2 }),
         sx: prop('oSX', { moves: 1 }), sy: prop('oSY', { moves: 1 }), sz: prop('oSZ', { moves: 1 }),
         scale: { type: 'num', list: 'oSX', set(cx, o, v) { move(cx, o); if (!B.isLit(v) && v.op !== 'var') v = cx.spill(v); for (const l of ['oSX', 'oSY', 'oSZ']) cx.emit(B.setItem(l, o, v)); } },
         intensity: prop('oPow', { moves: 1 }),
@@ -217,6 +230,18 @@ function makeApi(scene, baker, S) {
         forward: method('moveForward', null, { moves: 1, label: 'forward' }), right: method('moveRight', null, { moves: 1, label: 'right' }),
         slide: method('moveAndSlide', 'bool', { moves: 1, label: 'slide', hint: 'object.slide(dx, dy, dz)' }),
         lookAt: method('lookAt', null, { moves: 1, label: 'lookAt' }), distanceTo: method('distanceTo', 'num'), touches: method('touches', 'bool'), ...(rooms && { sees: method('sees', 'bool'), use: method('use', 'bool') }),
+        ...(!rooms && {
+          attach: { fn: (cx, o, a, n) => { if (a.length !== 1) cx.fail('attach() needs the object to attach it to: $Sword.attach($Hand)', n); const i = one(cx, o); move(cx, i); call(cx, 'attachTo', [i, cx.expr(a[0])]); } },
+          detach: { fn: (cx, o) => { const i = cx.expr(o); move(cx, i); call(cx, 'detach', [i]); } },
+          part: { type: 'num', fn: (cx, o, a, n) => {
+            const name = str(cx, a[0], 'The name of the part'), i = cx.expr(o), find = q => scene.objects.indexOf(below(scene.objects, q.id).find(c => c.name === name)) + 1;
+            if (typeof i === 'number') return find(scene.objects[i - 1]) || cx.fail(`Nothing called "${name}" is attached to "${nameOf(i)}"`, n);
+            const all = scene.objects.map(find); if (!all.some(Boolean)) cx.fail(`Nothing called "${name}" is attached to an object`, n); all.filter(Boolean).forEach(k => S.listed.add(k)); return at(cx.list(cx.unique('part.' + name), all), i);
+          } },
+          animate: { fn: (cx, o, a, n) => { if (a.length !== 1 && a.length !== 2) cx.fail('animate() needs the name of the animation and, if you want, its speed: self.animate("Walk", 1.5)', n); const i = one(cx, o); call(cx, 'playClip', [i, clipOf(cx, i, a[0], n), a[1] ? cx.expr(a[1]) : 1]); } },
+          stopAnimation: { fn: (cx, o) => { cx.emit(B.setItem('aClip', cx.expr(o), 0)); } },
+          animating: { type: 'bool', fn: (cx, o, a, n) => { const i = one(cx, o); return a.length ? B.eq(at('aClip', i), clipOf(cx, i, a[0], n)) : B.gt(at('aClip', i), 0); } }
+        }),
         destroy: { fn: (cx, o) => { let i = cx.expr(o); move(cx, i); if (!B.isLit(i) && i.op !== 'var') i = cx.spill(i); setVis(cx, i, 0); cx.emit(B.setItem('oLive', i, 0)); } },
         hide: { fn: (cx, o) => { move(cx, cx.expr(o)); setVis(cx, cx.expr(o), 0); } }, show: { fn: (cx, o) => { move(cx, cx.expr(o)); setVis(cx, cx.expr(o), 1); } }
       }
@@ -274,15 +299,15 @@ function expandEvents(unit, scene, self, S) {
  */
 function compileOnce(list, hide, { titles, first = 1 }) {
   const hud = new Hud(), keys = new Set(), sector = list[0].scene.type === 'sector'; let shared, before = 0; const cx = new Compiler();
-  const levels = list.map(({ scene, promoted, pools, mortal }) => {
+  const levels = list.map(({ scene, promoted, pools, mortal, trees }) => {
     const S = { mortal, pools: new Map(), pool: [], promoted, request: new Set(), listed: new Set(), movingRooms: new Set(), keys, messages: new Map(), anyMoved: false, hud, titles };
     for (const [name, ids] of pools) { S.pools.set(name, { first: S.pool.length, ids }); S.pool.push(...ids); }
-    const baker = sector ? new SectorBaker(scene, { shared, inPool: new Set(S.pool) }).bake() : new Baker(scene, { hide, before, inPool: new Set(S.pool) }).bake(promoted);
+    const baker = sector ? new SectorBaker(scene, { shared, inPool: new Set(S.pool) }).bake() : new Baker(scene, { hide, before, inPool: new Set([...S.pool, ...[...trees.values()].flat()]) }).bake(promoted); baker.consts.LIVES = mortal.size ? 1 : 0;
     if (sector) shared = baker.shared; else before += baker.costumes.length;
     const cam = baker.set.camera; baker.lists.pool = S.pool;
     ['sunX', 'sunY', 'sunZ'].forEach((k, i) => { baker.consts[k] = baker.sunHalf[i]; });
     Object.assign(baker.consts, { 'first camX': cam.x, 'first camY': cam.y, 'first camZ': cam.z, 'first camYaw': cam.yaw, 'first camPitch': cam.pitch, 'first camFov': cam.fov, 'first camFar': cam.far });
-    return { scene, S, baker, pools, mortal };
+    return { scene, S, baker, pools, mortal, trees };
   });
   const { fixed, vary } = linkConsts(levels.map(l => l.baker.consts)), many = levels.length > 1, level = B.V('level'), S = levels[0].S;
   // engine
@@ -324,12 +349,12 @@ function compileOnce(list, hide, { titles, first = 1 }) {
 
   const engineInit = cx.lowerInit(engine);
   for (const l of levels) {
-  const { scene, units, pools, mortal } = l;
+  const { scene, units, pools, mortal, trees } = l;
   // copies made by spawn() set their variables and run "on start" when they appear, the others when the game begins
-  const copies = new Set([...pools.values()].flat()), born = [];
+  const roots = [...pools.values()].flat(), copies = new Set([...roots, ...roots.flatMap(i => trees.get(i) || [])]), born = [];
   const inits = units.filter(u => !copies.has(u.self)).flatMap(u => cx.lowerInit(u));
-  for (const i of copies) {
-    const own = units.filter(u => u.self === i); if (!own.length) { born.push([i, []]); continue; }
+  for (const i of roots) {
+    const own = units.filter(u => u.self === i || trees.get(i)?.includes(u.self)); if (!own.length) { born.push([i, []]); continue; }
     const body = [...own.flatMap(u => cx.lowerInit(u)), ...own.filter(u => u.has.start).flatMap(u => cx.invoke(u, '$start'))];
     const proc = { code: cx.unique(`ƒ ${scene.objects[i - 1].name}.born`), params: [], ids: [] }; cx.procs.push({ proc, body }); born.push([i, [B.call(proc, [])]]);
   }
@@ -408,10 +433,12 @@ function compileOnce(list, hide, { titles, first = 1 }) {
 function settle(scene, titles) {
   if (!scene.objects.length) scene = { ...scene, objects: [{ name: 'Empty', mesh: 'empty' }] };
   if (scene.type === 'sector') scene = { ...scene, objects: scene.objects.map(o => ({ ...o, mobility: 'movable' })) };
+  else scene = moveTogether(scene);
   const real = scene.objects.length, all = withCopies(scene), promoted = new Set(); let r; scene = all.scene;
   for (let i = 0; i < 4; i++) {
     r = compileOnce([{ ...all, promoted }], false, { titles }); const { S } = r.levels[0];
     const more = [...S.request, ...(S.anyMoved ? S.listed : [])].filter(o => !promoted.has(o) && !realTime(scene.objects[o - 1]));
+    for (const o of more) for (const q of below(scene.objects, scene.objects[o - 1].id)) { const k = scene.objects.indexOf(q) + 1; if (!promoted.has(k) && !more.includes(k) && q.mobility !== 'movable') more.push(k); }
     if (!more.length) break;
     more.forEach(o => promoted.add(o));
   }

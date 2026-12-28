@@ -3,6 +3,8 @@
 // All the work is done when a zone changes. Putting it away hides its objects, takes its part out of the drawing tree and stops its
 // scripts, so in the other frames it costs one test for each group of scripts and nothing else.
 // In Polygon 3D a zone is a box in the scene, and has the objects whose centre is in it. In Sector 3D it is a name given to rooms.
+import { parentsOf } from './attach.js';
+
 export const NEW_ZONE = { loading: 'near' };
 
 /** @returns { list: [{ name, lo, hi, auto, on, near }], of: zone of each object, from 1, or 0 for the ones that are always there; rooms: the same for rooms } */
@@ -23,6 +25,8 @@ export function zonesOf(scene, far, inPool = new Set()) {
     if (sector) return 0; // by room, see SectorBaker
     const p = [o.x || 0, o.y || 0, o.z || 0]; return (small.find(k => p.every((v, a) => v >= list[k].lo[a] && v <= list[k].hi[a])) ?? -1) + 1;
   });
+  // what is attached to something goes with it
+  parentsOf(scene.objects).forEach((p, i, all) => { if (p >= 0 && !sector) { while (all[p] >= 0) p = all[p]; of[i] = of[p]; } });
   return { list, of, rooms, roams: scene.objects.map((o, i) => !!o.zone || roams(o, i)) };
 }
 

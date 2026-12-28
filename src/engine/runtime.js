@@ -12,8 +12,9 @@
 //      with logarithmic buckets (linked lists, depth read from a table)
 //   5. the queue is walked backwards, far → near, and faces are filled with concentric pen rings
 import { zoneRuntime } from './zones.js';
+import { attachRuntime } from './attach.js';
 
-export default zoneRuntime('$put(tOff, p, 1 - on);').replace(/function setCeiling[^]*$/, '') + String.raw`
+export default zoneRuntime('$put(tOff, p, 1 - on);').replace(/function setCeiling[^]*$/, '') + attachRuntime + String.raw`
 let F = 0, near = 0;
 let m1 = 0, m3 = 0, m4 = 0, m5 = 0, m6 = 0, m7 = 0, m8 = 0, m9 = 0;
 let a1 = 0, a2 = 0, a3 = 0, a4 = 0, a5 = 0, a6 = 0, a7 = 0, a8 = 0, a9 = 0, b1 = 0, b2 = 0, b3 = 0;
@@ -41,6 +42,7 @@ function reset() {
   for (let i = 1; i <= NB; i++) $put(bucket, i, 0);
   for (let i = 1; i <= tHas.length; i++) $put(tHas, i, 0);
   if (ZONES) { for (let i = 1; i <= tOff.length; i++) $put(tOff, i, 0); zoneReset(); }
+  if (ATT) attachReset();
   tick = 0; born = 0;
   lampKey = 'new';
 }
@@ -887,8 +889,10 @@ function piece(shape, z3, mid, fine, across, side, flat, Ux, Uy, Uz, Vx, Vy, Vz)
   }
 }
 
+let litBy = 0, litX = 0, litY = 0, litZ = 0, litO = 0;
 function render() {
   if (ZONES) zones();
+  if (ATT) attached();
   if (DYN) lamps();
   // camera matrix, rows already multiplied by the focal length
   F = 240 / $tan(camFov / 2);
@@ -909,6 +913,7 @@ function render() {
     if (ix >= 0) if (ix < VNX) if (iy >= 0) if (iy < VNY) if (iz >= 0) if (iz < VNZ) { row = $at(visRow, (iy * VNZ + iz) * VNX + ix + 1); rowIds = $at(visAt, (iy * VNZ + iz) * VNX + ix + 1); }
   }
   direct = 1; least = NB; most = 0;
+  if (ATT) litBy = 0;
   arrange(row, kx, ky);
   for (let k = 1; k <= nt; k++) {
     o = $at(todo, k);
@@ -935,7 +940,10 @@ function render() {
             const zq = ADAPT ? zc * detail : zc; // on a slow computer things count as farther than they are
             if (LODS) if (zq > $at(oFar1, o)) { g = $at(oLod, o); if (zq > $at(oFar2, o)) g += 1; }
             let flat = 0;
-            if (LIVE_STAMPS) if ($at(oDyn, o)) if ($at(oImp, o) > 0) if (zq > $at(oImpD, o) * R) if ($at(oMat, o) == 0) if ($at(oRX, o) == $at(iRX, o)) if ($at(oRZ, o) == $at(iRZ, o)) flat = 1;
+            if (LIVE_STAMPS) if ($at(oDyn, o)) if ($at(oImp, o) > 0) if (zq > $at(oImpD, o) * R) if ($at(oMat, o) == 0) {
+              if ($at(oRX, o) == $at(iRX, o) && $at(oRZ, o) == $at(iRZ, o)) flat = 1;
+              else if (ATT) if ($at(oPar, o) > 0) if (zq > $at(oImpD, o) * R * 1.5) flat = 1; // an arm this far away: nobody sees how it swings
+            }
             if (LIVE_STAMPS && flat == 1) {
               glo = 0; lx = 0; ly = 0; lz = 0;
               if (PROBES) { probe(o); glo = $at(oPO, o); }
@@ -958,9 +966,15 @@ function render() {
               b1 = m1 * px + m3 * pz; b2 = m4 * px + m5 * py + m6 * pz; b3 = zc;
               // eye and sun in object space: every face test becomes a single dot product
               ex = -(px * r1 + py * r4 + pz * r7) / s1; ey = -(px * r2 + py * r5 + pz * r8) / s2; ez = -(px * r3 + py * r6 + pz * r9) / s3;
-              if (PROBES) { probe(o); lx = $at(oPX, o); ly = $at(oPY, o); lz = $at(oPZ, o); glo = $at(oPO, o); }
-              else { lx = sunX; ly = sunY; lz = sunZ; glo = 0; }
-              if (DYN) lampsOn(o);
+              // the parts of one thing have the same light
+              let by = o;
+              if (ATT) if ($at(oPar, o) > 0) by = $at(oPar, o);
+              if (!ATT || !(by == litBy)) {
+                if (PROBES) { probe(by); lx = $at(oPX, by); ly = $at(oPY, by); lz = $at(oPZ, by); glo = $at(oPO, by); }
+                else { lx = sunX; ly = sunY; lz = sunZ; glo = 0; }
+                if (DYN) lampsOn(by);
+                if (ATT) { litBy = by; litX = lx; litY = ly; litZ = lz; litO = glo; }
+              } else { lx = litX; ly = litY; lz = litZ; glo = litO; }
               const wx = lx, wy = ly, wz = lz;
               lx = wx * r1 + wy * r4 + wz * r7; ly = wx * r2 + wy * r5 + wz * r8; lz = wx * r3 + wy * r6 + wz * r9;
               mat = $at(oMat, o);
@@ -1075,6 +1089,7 @@ function spawnCopy(first, n, x, y, z, yaw) {
   $put(oRX, o, $at(iRX, o)); $put(oRY, o, yaw); $put(oRZ, o, $at(iRZ, o));
   $put(oSX, o, $at(iSX, o)); $put(oSY, o, $at(iSY, o)); $put(oSZ, o, $at(iSZ, o));
   $put(oMat, o, 0); $put(oGround, o, 0); $put(oVis, o, 1); $put(oLive, o, 2);
+  if (NCLIP) $put(aClip, o, 0);
   born = 1;
   return o;
 }
