@@ -12,13 +12,14 @@ import { zoneRuntime } from '../engine/zones.js';
 import { skyRuntime } from '../engine/sky.js';
 import { uiRuntime } from '../engine/screens.js';
 import { soundRuntime } from '../engine/sound.js';
+import { hueRuntime } from '../engine/hues.js';
 
 /** Functions of the polygon engine that work here as they are. */
 const grab = name => { const L = base.split('\n'), i = L.findIndex(l => l.startsWith(`function ${name}(`)); return L.slice(i, L[i].endsWith('}') ? i + 1 : L.indexOf('}', i) + 1).join('\n'); };
 const hudVars = base.split('\n').find(l => l.startsWith('let hudN'));
 
 // a room that is put away is closed like a door: nothing looks or walks into it
-export default [zoneRuntime('if (on) $put(sC, p, $at(zC, p)); else { $put(zC, p, $at(sC, p)); $put(sC, p, $at(sF, p)); }', 'zDirty = 1;'), skyRuntime, uiRuntime, soundRuntime, String.raw`
+export default [zoneRuntime('if (on) $put(sC, p, $at(zC, p)); else { $put(zC, p, $at(sC, p)); $put(sC, p, $at(sF, p)); }', 'zDirty = 1;'), skyRuntime, uiRuntime, soundRuntime, hueRuntime('if (w == 1) $put(sFM, f, c); else if (w == 2) $put(sCM, f, c); else $put(sWM, f, c);'), String.raw`
 let eyeX = 0, eyeZ = 0; // the camera of the current view, never exactly on the border of a cell: from there nobody could tell which side is seen
 let F = 0, DIMF = 0, hor = 0, W = 3, wc = 0, ws = 0, cy = 0, sy_ = 0;
 let RH = 6, HALF = 3, ROWS = 60; // floors and ceilings: height of a row, in pixels
@@ -49,6 +50,7 @@ function reset() {
   if (ZONES) { zoneReset(); gather(); }
   if (SKY) skyReset();
   if (VOICES) soundReset();
+  if (HUES) hueReset();
   born = 0;
 }
 /** The cell at this point, or 0 inside solid rock. */

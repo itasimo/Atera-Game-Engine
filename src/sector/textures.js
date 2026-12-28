@@ -1,5 +1,6 @@
 // Pictures made by code, so a project needs no files to start: patterns for the walls and characters for the things.
 import { svgAsset } from '../compiler/sb3.js';
+import { stepsOf } from '../engine/hues.js';
 
 export const TEXELS = 32; // a pattern is 32 x 32
 const noise = (x, y) => { const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return s - Math.floor(s); };
@@ -54,14 +55,17 @@ export const PATTERNS = {
 };
 /** A texture by name, one of these or an imported one: { size, fps, own, frames: [(x, y) → brightness or color] }. Null if it is a single color. */
 const plains = new WeakMap(), parts = c => [1, 3, 5].map(k => parseInt(c.slice(k, k + 2), 16));
+/** The color of these pixels if they are all of one color, or nearly. */
+export function plainColor(px) {
+  const n = new Map(); for (const c of px) n.set(c, (n.get(c) || 0) + 1); const main = [...n].sort((a, b) => b[1] - a[1])[0][0], m = parts(main); return [...n.keys()].every(c => parts(c).every((v, k) => Math.abs(v - m[k]) <= 10)) ? main : null;
+}
 /** The color of an imported texture that is all of one color, or nearly (a JPG is never exact): the engine then uses a plain color, that costs nothing. */
 export function solidColor(assets, name) {
   const own = assets?.textures?.[name]; if (!own) return null; if (plains.has(own)) return plains.get(own);
-  const n = new Map(); for (const px of own.frames || [own.pixels]) for (const c of px) n.set(c, (n.get(c) || 0) + 1);
-  const main = [...n].sort((a, b) => b[1] - a[1])[0][0], m = parts(main), r = [...n.keys()].every(c => parts(c).every((v, k) => Math.abs(v - m[k]) <= 10)) ? main : null; plains.set(own, r); return r;
+  const r = own.colors ? new Set(own.colors).size > 1 ? null : own.colors[0] || '#c8c8c8' : plainColor((own.frames || [own.pixels]).flat()); plains.set(own, r); return r;
 }
 export function textureOf(assets, name, coarse = false) {
-  const own = assets?.textures?.[name]; if (own) return { own, size: own.size || 2, fps: own.fps || 8, frames: (own.frames || [own.pixels]).map(px => (x, y) => px[y * TEXELS + x]) };
+  const own = assets?.textures?.[name]; if (own?.colors) { const c = stepsOf(own); return { own, size: 2, fps: 30 / c.every, frames: c.list.map(h => () => h) }; } if (own) return { own, size: own.size || 2, fps: own.fps || 8, frames: (own.frames || [own.pixels]).map(px => (x, y) => px[y * TEXELS + x]) };
   const P = PATTERNS[name]; return P?.at ? { own: null, size: P.size, fps: P.fps || 0, frames: Array.from({ length: P.frames || 1 }, (_, k) => (x, y) => (coarse && P.coarse || P.at)(x, y, k)) } : null;
 }
 const svg = (name, w, h, body) => svgAsset(name, `<svg version="1.1" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" xmlns="http://www.w3.org/2000/svg">${body}</svg>`, w / 2, h);

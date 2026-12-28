@@ -1,5 +1,6 @@
 // Pictures of textures for the editor: small previews, and strips with all the frames for the 3D view.
 import { S } from './state.js';
+import { hueOf } from '../engine/hues.js';
 import { PATTERNS, TEXELS, textureOf } from '../sector/textures.js';
 
 const strips = new Map(), ids = new WeakMap(); let next = 0;
@@ -13,7 +14,9 @@ export function strip(name, hex, coarse = false) {
 }
 const urls = new Map();
 export function texUrl(name, hex) {
-  const s = strip(name, hex); if (urls.has(s.key)) return urls.get(s.key); const c = document.createElement('canvas'); c.width = c.height = TEXELS; c.getContext('2d').drawImage(s.canvas, 0, 0); const u = c.toDataURL(); urls.set(s.key, u); return u;
+  const s = strip(name, hex); if (urls.has(s.key)) return urls.get(s.key); const c = document.createElement('canvas'); c.width = c.height = TEXELS; const g = c.getContext('2d'), own = S.scene.assets.textures[name]; g.drawImage(s.canvas, 0, 0); own?.colors?.forEach((h, i, a) => { g.fillStyle = h; g.fillRect(Math.round(i * TEXELS / a.length), 0, TEXELS, TEXELS); }); const u = c.toDataURL(); urls.set(s.key, u); return u;
 }
 export const textures = () => [...Object.entries(PATTERNS).map(([k, p]) => [k, p.label + (p.frames ? ' (animated)' : '')]), ...Object.keys(S.scene.assets.textures).map(k => [k, k])];
-export const moving = name => (S.scene.assets.textures[name]?.frames || Array(PATTERNS[name]?.frames || 1)).length > 1;
+/** The ones that are a color that changes. */
+export const hueNames = () => Object.keys(S.scene.assets.textures).filter(n => hueOf(S.scene.assets, n));
+export const moving = name => !!hueOf(S.scene.assets, name) || (S.scene.assets.textures[name]?.frames || Array(PATTERNS[name]?.frames || 1)).length > 1;

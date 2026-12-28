@@ -29,7 +29,7 @@ for (const [group, list] of API) for (const [name, snippet] of list) test(`${gro
     src = `on update {\n  ${snippet && !/^(key|pressed|touches|distanceTo|random|clamp|lerp|sin|cos|tan|atan2|abs|floor|ceil|round|sqrt|zoneLoaded|screenShown|clicked|min|max|sign)/.test(name) ? e : /\.pos$|\.rot$|\.size$/.test(e) ? `var p = ${e}` : `log(${e.replace('()', '(1)')})`}\n}`;
   }
   src = src.replace(/(atan2|min|max)\((1?)\)/, '$1(1, 2)').replace(/(sin|cos|tan|abs|floor|ceil|round|sqrt|sign)\(\)/, '$1(1)');
-  const s = blankGame(); s.objects[1].scripts = [{ asset: 'T.as', props: {} }]; s.objects[1].mobility = 'movable';
+  const s = blankGame(); s.assets.textures = { Colors: { colors: ['#ff0000', '#0000ff'], every: 5 } }; s.objects[1].scripts = [{ asset: 'T.as', props: {} }]; s.objects[1].mobility = 'movable';
   s.objects.push({ ...s.objects[1], id: 'p', name: 'Player', tag: 'Coin', scripts: [] });
   if (group === 'Screens and videos') { s.screens = [{ name: 'Menu', items: [{ id: 'b', type: 'button', name: 'Play', x: 0, y: 0, w: 60, h: 20, text: 'Play', size: 12, fill: '#ff0000' }] }]; s.assets.videos = { Intro: { frames: ['', ''], format: 'jpg', w: 4, h: 3, fps: 10 } }; }
   if (/Sound$/.test(name)) s.objects[1].sound = { name: 'ding' };

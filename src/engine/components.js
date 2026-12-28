@@ -3,6 +3,7 @@
 // At export each one becomes a script of its object, in AteraScript, and from there on it is compiled like the others. So they work
 // in both types of project, zones and spawn() treat them as they treat scripts, and a game that does not use them has nothing more.
 import { parentsOf } from './attach.js';
+import { stepsOf } from './hues.js';
 
 export const NEW_MOTION = { type: 'path', start: 'auto', points: [[0, 0, 4]], speed: 2, mode: 'once', smooth: true, face: true, clip: 'auto' };
 export const NEW_TRIGGER = { who: 'Player', once: false, key: '', actions: [], leave: [] };
@@ -12,7 +13,7 @@ export const NEW_COLORS = { list: ['#ff5050', '#5080ff'], every: 15, smooth: fal
 export const ACTIONS = {
   message: ['Send a message', ['name']], motion: ['Start or stop a movement', ['target', 'on']], animate: ['Play an animation', ['target', 'clip']], colors: ['Start or stop colors', ['target', 'on']], show: ['Show or hide an object', ['target', 'on']],
   camera: ['Look through an object', ['target']], cameraBack: ['Give the camera back', []], sky: ['Change the sky', ['sky', 'seconds']], zone: ['Load or put away a zone', ['zone', 'on']], level: ['Go to a level', ['level']], next: ['Go to the next level', []], restart: ['Begin the level again', []],
-  screen: ['Show or hide a screen', ['screen', 'on']], video: ['Play a video', ['video']], sound: ['Play a sound', ['sound', 'from', 'range']], hum: ['Start or stop the sound of an object', ['target', 'on']], wait: ['Wait', ['seconds']], code: ['Run a line of code', ['code']]
+  screen: ['Show or hide a screen', ['screen', 'on']], video: ['Play a video', ['video']], sound: ['Play a sound', ['sound', 'from', 'range']], hum: ['Start or stop the sound of an object', ['target', 'on']], texture: ['Start or stop a changing texture', ['texture', 'on']], hue: ['Stop a texture on a color', ['texture', 'number']], wait: ['Wait', ['seconds']], code: ['Run a line of code', ['code']]
 };
 
 const D = 180 / Math.PI, N = v => String(Math.round((+v || 0) * 1e4) / 1e4), q = s => JSON.stringify(String(s ?? '')).replace(/[{}]/g, ''), wrong = (o, m) => { throw Object.assign(new Error(`${o.name}: ${m}`), { unit: o.name }); };
@@ -31,7 +32,7 @@ export function actionCode(list, nameOf, pad = '  ') {
     const line = {
       message: () => a.name && `send ${q(a.name)}`, motion: () => `${to}.${on ? 'startMotion' : 'stopMotion'}()`, animate: () => a.clip && `${to}.animate(${q(a.clip)})`, colors: () => `${to}.${on ? 'startColors' : 'stopColors'}()`, show: () => `${to}.${on ? 'show' : 'hide'}()`,
       camera: () => `camera.from(${to})`, cameraBack: () => 'camera.back()', sky: () => `setSky(${q(a.sky)}, ${N(a.seconds ?? 2)})`, zone: () => a.zone && `${on ? 'loadZone' : 'unloadZone'}(${q(a.zone)})`, level: () => a.level && `loadLevel(${q(a.level)})`, next: () => 'nextLevel()', restart: () => 'restartLevel()',
-      screen: () => a.screen && `${on ? 'showScreen' : 'hideScreen'}(${q(a.screen)})`, sound: () => { const from = a.sound && a.from && nameOf(a.from); return a.sound && (from ? `$"${from}".play(${q(a.sound)}, ${N(a.range ?? 20)})` : `play(${q(a.sound)})`); }, hum: () => `${to}.${on ? 'startSound' : 'stopSound'}()`, code: () => String(a.code || '').trim()
+      screen: () => a.screen && `${on ? 'showScreen' : 'hideScreen'}(${q(a.screen)})`, sound: () => { const from = a.sound && a.from && nameOf(a.from); return a.sound && (from ? `$"${from}".play(${q(a.sound)}, ${N(a.range ?? 20)})` : `play(${q(a.sound)})`); }, hum: () => `${to}.${on ? 'startSound' : 'stopSound'}()`, texture: () => a.texture && `${on ? 'startTexture' : 'stopTexture'}(${q(a.texture)})`, hue: () => a.texture && `setTexture(${q(a.texture)}, ${N((a.number || 1) - 1)})`, code: () => String(a.code || '').trim()
     }[a.do](); if (line) out.push(line);
   }
   return out.map(l => pad + l).join('\n');
@@ -113,14 +114,10 @@ ${t.key ? '' : `${t.once ? '      if done == 0 {\n      done = 1\n' : ''}${run}\
 }
 
 // ---------------------------------------------------------------- colors
-const rgb = h => [1, 3, 5].map(k => parseInt(h.slice(k, k + 2), 16)), hex = c => '#' + c.map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
 /** All the colors, with the ones in between when they flow one into the other. */
-export function shadesOf(c) {
-  const list = (c.list || []).filter(h => /^#[0-9a-f]{6}$/i.test(h)); if (!c.smooth || list.length < 2) return list; const loop = c.loop !== false, gaps = loop ? list.length : list.length - 1, n = Math.max(2, Math.min(8, Math.floor(40 / gaps), Math.ceil((c.every || 15) / 2)));
-  return [...Array.from({ length: gaps * n }, (_, i) => { const a = rgb(list[Math.floor(i / n)]), b = rgb(list[(Math.floor(i / n) + 1) % list.length]); return hex(a.map((v, k) => v + (b[k] - v) * (i % n) / n)); }), ...(loop ? [] : [list.at(-1)])];
-}
+export const shadesOf = c => stepsOf(c).list;
 function colorCode(o, c, call = 'self.tint') {
-  const all = shadesOf(c); if (all.length < 2) wrong(o, 'changing colors need at least two of them'); const every = Math.max(1, Math.round((c.every || 1) * (c.smooth ? (c.list.length - (c.loop === false ? 1 : 0)) / (all.length - (c.loop === false ? 1 : 0)) : 1))), set = `${call}(k, ${all.join(', ')})`;
+  const { list: all, every } = stepsOf(c); if (all.length < 2) wrong(o, 'changing colors need at least two of them'); const set = `${call}(k, ${all.join(', ')})`;
   return `var n = 0\nvar k = 0\non start {\n  self.coloring = ${c.start === 'wait' ? 0 : 1}\n${call === 'self.tint' ? '' : `  ${call}(0, ${all.join(', ')})\n`}}\non update {\n  if self.coloring > 0 {\n    n += 1\n    if n >= ${every} {\n      n = 0\n      k += 1\n      if k >= ${all.length} { ${c.loop === false ? 'self.coloring = 0\n        k = 0 } else {' : 'k = 0 }'}\n      ${set}\n${c.loop === false ? '      }\n' : ''}    }\n  }\n}`;
 }
 

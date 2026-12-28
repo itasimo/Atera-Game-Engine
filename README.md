@@ -8,6 +8,7 @@ A desktop 3D game editor that exports to **vanilla Scratch** (not TurboWarp). Bu
 - **Renderer**: pen based; fog, sky, collisions, HUD text, walkable ramps and steps, automatic LODs, rooms and objects behind walls skipped, near things drawn over far ones in the right order. OBJ/MTL import.
 - **Lights**: sun, point lights and spotlights, with shadows and dark interiors, baked into static objects at export. Movable objects have a round shadow below them, and get lighter or darker from a baked light grid, and so does any object with *Bake light* turned off. Lights set to *Movable*, or moved by a script, work in real time: they can move, blink, dim and change color, and walls stop them. Their shadows are approximate, worked out per area of the level, and movable objects cast only the round one below them.
 - **Textures**, still or animated, in both types of project: bricks, wood, tiles, grass, water, lava, monitors and more, in any color, or your own PNG, JPG and GIF.
+- **Changing textures**: a single color that goes through a list, every so many frames, at once or blended, on any object, wall, floor or ceiling. They run by themselves, or any trigger, button, movement or script starts them, stops them or chooses the color.
 - **Sprites in the 3D scene**: flat pictures that always face the camera, for trees, coins, flames and enemies. They keep their place among the solid objects, get darker in the shade, can be animated, and have a round shadow.
 - **3D sound** in both types of project: a sound comes from an object, louder when the camera is near, on the left or on the right.
 
@@ -95,6 +96,11 @@ In Scratch, volume and direction belong to a sprite and not to a sound. So the e
 The ms are blocks multiplied by their price on the PC used here, without the time of the stamps themselves (about 0.03 ms each).
 
 *The Camp*, an example with 60 trees, a fire that crackles, a ghost that hums and gems that ring, runs at 30 FPS in the browser on the same PC, turning and walking for 12 seconds: median 16 ms, 90% under 24, 0.5% over 33 ms. It was not tried on scratch.mit.edu. How it sounds was checked by reading volume and side in Scratch's VM, not by ear.
+
+### Textures that change color
+![A texture that changes color, in the Details](docs/changing-texture.png)
+
+All the colors are ready at export, each one in the baked light of every face. The game writes the new color of a face only when it changes, so nothing is added to the drawing and static objects stay static. Far objects are still one stamp, with pictures for up to 8 colors. For 100 cubes that all change, on the same PC: 4.8 ms a frame with no texture, 4.9 ms changing every 15 frames, 7.1 ms changing at every frame (blocks multiplied by their price, as above).
 
 Not used: several sprites drawing in parallel. Scratch runs them one after another, so the same work took 172 ms with one sprite and 174 ms with eight.
 

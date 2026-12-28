@@ -5,6 +5,7 @@ import { field, check, choose, pick, typed, text, number, note, button, remove, 
 import { sortable } from './drag.js';
 import { ACTIONS, NEW_SOUND, NEW_MOTION, NEW_TRIGGER, NEW_COLORS, newMachine } from '../engine/components.js';
 import { SKIES } from '../engine/sky.js';
+import { hueNames } from './textures.js';
 
 const sector = () => S.scene.type === 'sector', redraw = () => emit('details'), save = () => { commit(); redraw(); };
 export const zoneNames = () => sector() ? [...new Set(S.scene.map.rooms.map(r => r.zone).filter(Boolean))] : S.scene.objects.filter(o => o.zone).map(o => o.name);
@@ -16,12 +17,12 @@ const able = { motion: o => o.motion, colors: o => o.colors, animate: o => o.cli
 /** `byName`: for what belongs to all the levels, where the objects are others but may have the same name. */
 export function actionList(list, { byName = false, done = save, empty = 'Nothing happens yet.' } = {}) {
   const targets = a => { const ok = S.scene.objects.filter(able[a.do] || (() => true)), rooms = a.do === 'colors' && sector() ? S.scene.map.rooms.filter(r => r.colors).map(r => ['room:' + r.id, 'Room ' + r.name]) : []; return [['', ok.length + rooms.length ? 'Choose…' : 'Nothing to choose'], ...ok.map(o => [byName ? o.name : o.id, o.name]), ...rooms]; };
-  const words = { motion: ['Start', 'Stop'], colors: ['Start', 'Stop'], hum: ['Start', 'Stop'], show: ['Show', 'Hide'], zone: ['Load', 'Put away'], screen: ['Show', 'Hide'] };
+  const words = { motion: ['Start', 'Stop'], colors: ['Start', 'Stop'], hum: ['Start', 'Stop'], show: ['Show', 'Hide'], texture: ['Start', 'Stop'], zone: ['Load', 'Put away'], screen: ['Show', 'Hide'] };
   const rows = list.map((a, i) => {
     const put = (k, v) => { a[k] = v; done(); }, of = S.scene.objects.find(o => o.id === a.target || o.name === a.target);
     const part = { target: () => choose('Object', a.target, targets(a), v => put('target', v)), on: () => choose('Do', a.on === false ? '0' : '1', words[a.do].map((l, k) => [k ? '0' : '1', l]), v => put('on', v === '1')), name: () => text('Message', a.name, v => put('name', v), 'e.g. open'), clip: () => choose('Animation', a.clip, names((of?.clips || []).map(c => c.name)), v => put('clip', v)),
       sky: () => choose('Sky', a.sky, [['', "The level's own"], ...skyNames().map(n => [n, n])], v => put('sky', v)), seconds: () => number('Seconds', a.seconds ?? (a.do === 'sky' ? 2 : 1), v => put('seconds', v), { min: 0 }), zone: () => choose('Zone', a.zone, names(zoneNames()), v => put('zone', v)), level: () => choose('Level', a.level, names(levels().map(l => l.name)), v => put('level', v)),
-      screen: () => choose('Screen', a.screen, names((S.scene.screens || []).map(s => s.name)), v => put('screen', v)), video: () => choose('Video', a.video, names(Object.keys(S.scene.assets.videos || {})), v => put('video', v)), sound: () => choose('Sound', a.sound, names(Object.keys(S.scene.assets.sounds)), v => put('sound', v)), from: () => choose('From', a.from, [['', 'Everywhere, always as loud'], ...S.scene.objects.filter(o => !o.zone).map(o => [byName ? o.name : o.id, o.name])], v => put('from', v)), range: () => a.from ? number('Heard up to', a.range ?? 20, v => put('range', v), { min: 1 }) : null, code: () => text('Code', a.code, v => put('code', v), 'game.score += 1') };
+      screen: () => choose('Screen', a.screen, names((S.scene.screens || []).map(s => s.name)), v => put('screen', v)), video: () => choose('Video', a.video, names(Object.keys(S.scene.assets.videos || {})), v => put('video', v)), sound: () => choose('Sound', a.sound, names(Object.keys(S.scene.assets.sounds)), v => put('sound', v)), from: () => choose('From', a.from, [['', 'Everywhere, always as loud'], ...S.scene.objects.filter(o => !o.zone).map(o => [byName ? o.name : o.id, o.name])], v => put('from', v)), range: () => a.from ? number('Heard up to', a.range ?? 20, v => put('range', v), { min: 1 }) : null, texture: () => choose('Changing texture', a.texture, names(hueNames()), v => put('texture', v)), number: () => number('Color number', a.number ?? 1, v => put('number', Math.round(v)), { step: 1, min: 1 }), code: () => text('Code', a.code, v => put('code', v), 'game.score += 1') };
     const short = able[a.do] && targets(a).length < 2 ? note(need[a.do]) : null;
     const head = h('header', {}, h('span.dim', {}, i + 1), pick('Action', a.do, Object.entries(ACTIONS).map(([k, [l]]) => [k, l]), v => { for (const k in a) delete a[k]; a.do = v; done(); }), i ? h('button.mini', { title: 'Do it before', 'aria-label': 'Do it before', onclick: () => { list.splice(i - 1, 0, ...list.splice(i, 1)); done(); } }, icon('up', 13)) : null, remove('Remove action', () => { list.splice(i, 1); done(); }));
     return sortable(h('div.scr', {}, head, ACTIONS[a.do]?.[1].map(k => part[k]()), short), 'action' + byName, list, i, done, head);
@@ -64,6 +65,13 @@ export function trigger(o) {
 }
 
 // ---------------------------------------------------------------- colors
+/** The colors of a texture. `set(changes)` keeps them. */
+export function hueFields(t, set) {
+  const list = t.colors, change = (i, v) => set({ colors: list.map((c, k) => k === i ? v : c) });
+  return [...list.map((v, i) => field('Color ' + (i + 1), h('div.row', {}, colorInput('Color ' + (i + 1), v, x => change(i, x)), list.length > 2 ? remove('Remove color ' + (i + 1), () => { set({ colors: list.filter((c, k) => k !== i) }); redraw(); }) : null))),
+    note(button('Add color', () => { set({ colors: [...list, '#ffffff'] }); redraw(); }, 'plus', list.length > 11)), number('Every … frames', t.every, v => set({ every: Math.round(v) }), { step: 1, min: 1, max: 900 }), check('Blend', t.smooth, v => set({ smooth: v })), check('Again and again', t.loop !== false, v => set({ loop: v })), choose('Starts', t.start, [['auto', 'With the game'], ['wait', 'When an action or a script says so']], v => set({ start: v })),
+    note('Everything with this texture changes together. 30 frames are one second. Triggers, buttons and any other list of actions can start it, stop it or choose a color.')];
+}
 export function colors(o, { room = false } = {}) {
   const c = o.colors && Object.assign(o.colors, { ...NEW_COLORS, ...o.colors }), put = (k, v) => { c[k] = v; commit(o.id + 'colors' + k); };
   if (!c) return sec('Changing colors', note(button('Make the color change', () => { o.colors = { ...NEW_COLORS, list: [/^#[0-9a-f]{6}$/i.test(o.color || o.floorColor) ? o.color || o.floorColor : '#ff5050', '#5080ff'], ...(room && { what: 'floor' }) }; save(); }, 'plus')));

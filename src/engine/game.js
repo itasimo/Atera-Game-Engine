@@ -24,6 +24,7 @@ import { Screens } from './screens.js';
 import { SkySet, SKIES } from './sky.js';
 import { worldOf } from './world.js';
 import { Pictures, isSprite } from './sprites.js';
+import { huesIn, hueLists, hueOf } from './hues.js';
 import { NEW_SOUND, voicesOf, voiceLists, soundLists, voiceSprites } from './sound.js';
 const LATE = ['ramp', 'sky', 'lStep', 'lGain', 'lMax']; // filled once every color used by scripts is known
 const at = (l, i) => B.item(l, i);
@@ -88,6 +89,8 @@ function makeApi(scene, baker, S) {
   const { ui, skies } = S, engine = (cx, name) => B.V(cx.slot(cx.globals.get(name))), screen = (cx, a, n) => { const name = str(cx, a[0], 'The name of the screen'), i = ui.names.indexOf(name) + 1; if (!i) cx.fail(`There is no screen called "${name}"${ui.names.length ? ': ' + ui.names.join(', ') : ''}`, n); return i; };
   const screenTo = on => ({ fn: (cx, a, n) => { call(cx, 'screenSet', [screen(cx, a, n), on]); } }), haltTo = v => ({ fn: cx => { S.uses.halt = true; call(cx, 'setHalt', [v]); } });
   const oneOf = (cx, list, key, what) => { const has = o => !!scene.objects[o - 1]?.[key]; return (on, prop) => ({ fn: (cx, o, a, n) => { const i = cx.expr(o); if (typeof i === 'number' ? !has(i) : !scene.objects.some(q => q[key])) cx.fail(`${typeof i === 'number' ? `"${nameOf(i)}"` : 'Nothing in the scene'} has no ${what}: add it in its Details`, n); cx.emit(B.setItem(list, i, on)); } }); };
+  // a texture that nothing has can be started, and nothing happens
+  const hueTo = run => ({ fn: (cx, a, n) => { const name = str(cx, a[0], 'The name of the texture'), h = hueOf(scene.assets, name); if (!h) cx.fail(`There is no texture called "${name}" with colors that change`, n); const i = S.uses.hues.indexOf(name) + 1; if (i) run(cx, i, h, a, n); } }), hueOn = on => hueTo((cx, i) => call(cx, 'hueSet', [i, on]));
   const motions = oneOf(null, 'oMove', 'motion', 'movement'), colorings = oneOf(null, 'oTint', 'colors', 'colors that change'), singers = oneOf(null, 'oSing', 'sound', 'sound');
   // one of these colors, by number from 0
   const shades = (cx, a, n, base) => { if (a.length < 3) cx.fail('It needs a number and at least two colors: self.tint(k, #ff0000, #0000ff)', n); const cs = a.slice(1).map(hexOf); if (cs.some(c => !c)) cx.fail('Colors must be written directly, like #ff8800: the engine prepares their shades in advance', n); const l = cx.list(cx.unique('shades'), cs.map(base)); return at(l, B.add(cx.expr(a[0]), 1)); };
@@ -221,6 +224,7 @@ function makeApi(scene, baker, S) {
         'camera.lookAt': rt('cameraLookAt', null, { label: 'camera.lookAt' }),
         'camera.follow': rt('cameraFollow', null, { label: 'camera.follow', hint: 'camera.follow(object, distance, height, smoothness)', defaults: [7, 3, 0] }),
         play: { fn: (cx, a) => { cx.emit(B.stack('sound_play', { SOUND_MENU: soundOf(cx, a) })); } },
+        startTexture: hueOn(1), stopTexture: hueOn(0), setTexture: hueTo((cx, i, h, a, n) => { if (a.length !== 2) cx.fail('setTexture() needs the name of the texture and the number of the color, from 0: setTexture("Neon", 1)', n); call(cx, 'hueTo', [i, B.mul(cx.expr(a[1]), h.per)]); }),
         stopSounds: { fn: cx => { if (S.voices) call(cx, 'soundsOff', []); cx.emit(B.stack('sound_stopallsounds')); } },
         log: { fn: (cx, a) => { cx.list('console'); cx.emit(B.push('console', cx.expr(a[0]))); } },
         showScreen: screenTo(1), hideScreen: screenTo(0), screenShown: { type: 'bool', fn: (cx, a, n) => B.eq(at('scOn', screen(cx, a, n)), 1) }, screenSeen: { type: 'bool', fn: (cx, a, n) => B.eq(at('scSee', screen(cx, a, n)), 1) }, clicked: { type: 'bool', fn: (cx, a, n) => { const v = a[0]?.type === 'Literal' && a[0].value, id = typeof v === 'number' ? v : ui.ids.get(v); if (!id) cx.fail(`There is no button "${v}": write clicked("Screen/Button")`, n); return B.eq(B.V('screen click'), id); } },
@@ -337,12 +341,14 @@ function expandEvents(unit, scene, self, S) {
 function compileOnce(list, hide, { titles, first = 1, controls, ui, skies, voices = 0, at: only = 0 }) {
   const touch = controls?.on ? touchControls(controls, k => KEYS[k.toLowerCase()] || k.toLowerCase()) : null;
   const hud = new Hud(), keys = new Set(), sector = list[0].scene.type === 'sector', uses = {}; let shared, before = skies.costumes.length; const cx = new Compiler(), pictures = new Pictures(), heard = []; uses.voice = name => { let i = heard.indexOf(name); if (i < 0) i = heard.push(name) - 1; return i + 1; };
+  const hues = uses.hues = huesIn(list.map(l => l.scene));
   const levels = list.map(({ scene, promoted, pools, mortal, trees }, i) => {
     const S = { mortal, pools: new Map(), pool: [], promoted, request: new Set(), listed: new Set(), movingRooms: new Set(), keys, messages: new Map(), anyMoved: false, hud, titles, touch, ui, skies, uses, voices }, at = list.length > 1 ? i : only;
     for (const [name, ids] of pools) { S.pools.set(name, { first: S.pool.length, ids }); S.pool.push(...ids); }
     const baker = sector ? new SectorBaker(scene, { skies, at, shared, inPool: new Set(S.pool) }).bake() : new Baker(scene, { skies, at, hide, before, pictures, inPool: new Set([...S.pool, ...[...trees.values()].flat()]) }).bake(promoted); baker.consts.LIVES = mortal.size ? 1 : 0;
     baker.consts.NSCREEN = ui.list.length; for (const [k, l] of [['motion', 'oMove'], ['colors', 'oTint']]) baker.lists[l] = scene.objects.some(o => o[k]) ? scene.objects.map(() => 0) : [];
     const sing = soundLists(scene, voices, (name, o) => { if (!scene.assets?.sounds?.[name]) throw Object.assign(new Error(`"${o.name}" uses the sound "${name}", which does not exist`), { unit: o.name }); return uses.voice(name); }); Object.assign(baker.lists, sing.lists); Object.assign(baker.consts, sing.consts);
+    const hue = hueLists(hues, scene.assets, baker.hues); Object.assign(baker.lists, hue.lists); Object.assign(baker.consts, hue.consts);
     if (sector) shared = baker.shared; else before += baker.costumes.length;
     const cam = baker.set.camera; baker.lists.pool = S.pool;
     ['sunX', 'sunY', 'sunZ'].forEach((k, i) => { baker.consts[k] = baker.sunHalf[i]; });
@@ -416,7 +422,7 @@ function compileOnce(list, hide, { titles, first = 1, controls, ui, skies, voice
   }
   const reset = cx.invoke(engine, 'reset'), render = cx.invoke(engine, 'render');
   cx.lowerFunctions();
-  const film = uses.film || ui.intro > 0, stops = ui.list.length > 0 || film || uses.halt, E = n => B.V(cx.slot(cx.globals.get(n))), first_ = stops ? cx.invoke(engine, 'screensAt', [1]) : [], begins = stops ? cx.invoke(engine, 'screensAt', [2]) : [], looks = [...(uses.camera ? cx.invoke(engine, 'cameraFrom') : []), ...(voices ? cx.invoke(engine, 'hear') : [])];
+  const film = uses.film || ui.intro > 0, stops = ui.list.length > 0 || film || uses.halt, E = n => B.V(cx.slot(cx.globals.get(n))), first_ = stops ? cx.invoke(engine, 'screensAt', [1]) : [], begins = stops ? cx.invoke(engine, 'screensAt', [2]) : [], looks = [...(uses.camera ? cx.invoke(engine, 'cameraFrom') : []), ...(voices ? cx.invoke(engine, 'hear') : []), ...(hues.length ? cx.invoke(engine, 'hues') : [])];
   const loads = ui.loading.some(l => l.k), screenTo = k => cx.invoke(engine, 'screenTop', [k]), loadK = B.V('load screen'), showLoad = loads ? screenTo(loadK) : [], hideLoad = loads ? screenTo(0) : [];
   // only now it is known if something is shown on screen
   const shown = hud.F.length > 0, hudEnd = shown ? cx.invoke(engine, 'hudEnd') : [], hudReset = shown ? cx.invoke(engine, 'hudReset') : [];

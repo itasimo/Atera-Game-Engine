@@ -22,8 +22,9 @@ export function pictures(verts, faces, R) {
  * Choose which objects get pictures. Similar objects (same mesh, color, proportions, rotation) share them.
  * Pictures are found by number, base + tilt * VIEWS + direction: Scratch would search a name through the whole list and
  * would have to build it first. The names only say what each one is, for whoever opens the project.
- * @param items [{ id, name, key, verts, faces, R }] with vertices relative to the object
+ * @param items [{ id, name, key, verts, faces, R, looks }] with vertices relative to the object. looks: for what changes color, its faces in each one: their pictures follow, STEP numbers apart
  */
+export const STEP = VIEWS * TILTS.length;
 export function impostors(items, limit = 400) {
   const by = new Map(); for (const it of items) { if (!by.has(it.key)) by.set(it.key, []); by.get(it.key).push(it); }
   const costumes = [], known = new Map(), table = [], at = new Map();
@@ -31,9 +32,9 @@ export function impostors(items, limit = 400) {
     if (group.reduce((s, g) => s + g.faces.length, 0) < 12) continue; // too little to gain
     const [a] = group, same = group.filter(g => g.faces.length === a.faces.length);
     // they share one picture, so the baked light is averaged
-    const faces = a.faces.map((f, i) => ({ v: f.v, rgb: [0, 1, 2].map(k => same.reduce((s, g) => s + g.faces[i].rgb[k], 0) / same.length) }));
-    const svgs = pictures(a.verts, faces, a.R); if (costumes.length + new Set(svgs.filter(s => !known.has(s))).size > limit) continue;
-    const base = table.length; svgs.forEach((s, i) => { if (!known.has(s)) { known.set(s, costumes.length + 2); costumes.push(svgAsset(`${a.name} ${i % VIEWS * 360 / VIEWS}° from ${TILTS[Math.floor(i / VIEWS)]}° above`, s, HALF, HALF)); } table.push(known.get(s)); });
+    const mean = of => of(a).map((f, i) => ({ v: f.v, rgb: [0, 1, 2].map(k => same.reduce((s, g) => s + of(g)[i].rgb[k], 0) / same.length) }));
+    const svgs = a.looks ? a.looks.flatMap((_, n) => pictures(a.verts, mean(g => g.looks[n]), a.R)) : pictures(a.verts, mean(g => g.faces), a.R); if (costumes.length + new Set(svgs.filter(s => !known.has(s))).size > limit) continue;
+    const base = table.length; svgs.forEach((s, i) => { if (!known.has(s)) { known.set(s, costumes.length + 2); costumes.push(svgAsset(`${a.name} ${i % VIEWS * 360 / VIEWS}° from ${TILTS[Math.floor(i / VIEWS) % TILTS.length]}° above`, s, HALF, HALF)); } table.push(known.get(s)); });
     for (const g of group) at.set(g.id, base);
   }
   return { costumes, table, at };
@@ -56,7 +57,7 @@ export function packs(T, items, join = true) {
     if (T.tA[n] || count < 2) return; const from = T.tFrom[n], ids = T.tIds.slice(from, from + count);
     let sets = ids.map(id => items.has(id) ? { ...sphere([id]) } : { ids: [id] }); for (const s of sets) s.most = s.R;
     if (join) for (let i = 0; i < sets.length; i++) for (let j = 0; j < sets.length; j++) {
-      const a = sets[i], b = sets[j]; if (i === j || !a?.R || !b?.R || items.get(a.ids[0]).zone !== items.get(b.ids[0]).zone || [0, 1, 2].some(k => a.lo[k] > b.hi[k] + 0.1 || b.lo[k] > a.hi[k] + 0.1)) continue;
+      const a = sets[i], b = sets[j]; if (i === j || !a?.R || !b?.R || items.get(a.ids[0]).looks || items.get(b.ids[0]).looks || items.get(a.ids[0]).zone !== items.get(b.ids[0]).zone || [0, 1, 2].some(k => a.lo[k] > b.hi[k] + 0.1 || b.lo[k] > a.hi[k] + 0.1)) continue;
       const u = sphere([...a.ids, ...b.ids]); u.most = Math.max(a.most, b.most); if (u.R > 1.7 * u.most || Math.hypot(a.c[0] - b.c[0], a.c[2] - b.c[2]) > 0.4 * u.most) continue; // side by side: every pair would need pictures of its own
       sets[i] = u; sets[j] = null; j = -1;
     }

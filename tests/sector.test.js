@@ -106,7 +106,7 @@ test('an imported picture becomes a wall texture with few colors', async () => {
   const g = await play(scene, 3); assert.equal(g.V('tCols').length, 56); assert.ok(g.V('tEnd').every(v => Number(v) > 0 && Number(v) <= 1));
 });
 test('walls and things that move: the pictures follow the time', async () => {
-  const flat = c => Array(1024).fill(c), frames = [flat('#ff0000'), flat('#00ff00'), flat('#0000ff')], scene = game({ rooms: [room('A', 0, 0, 4, 4, { wall: 'mine' })] }, [thing('T', 2, 3, { picture: 'torch' })]); scene.assets.textures = { mine: { size: 2, pixels: frames[0], frames, fps: 3 } };
+  const flat = c => Array.from({ length: 1024 }, (_, i) => i % 32 < 6 ? '#ffffff' : c), frames = [flat('#ff0000'), flat('#00ff00'), flat('#0000ff')], scene = game({ rooms: [room('A', 0, 0, 4, 4, { wall: 'mine' })] }, [thing('T', 2, 3, { picture: 'torch' })]); scene.assets.textures = { mine: { size: 2, pixels: frames[0], frames, fps: 3 } };
   const clock = { s: 0 }, g = await play(scene, 2, clock), T = g.rt.targets.findLast(t => !t.isStage && t.isOriginal), P = g.rt._primitives, stamp = P.pen_stamp, names = new Set(); P.pen_stamp = function (a, u) { names.add(u.target.getCurrentCostume().name); return stamp.call(this, a, u); }; for (const t of g.rt.targets) t.blocks.resetCache();
   assert.deepEqual([...g.V('mFr')].map(Number), [3, 3, 3]); assert.equal(g.V('mSize').length, 3); assert.equal(new Set(g.V('mFlat').map(String)).size, 1, 'far away it keeps one color');
   for (let i = 0; i < 40; i++) { clock.s += 1 / 20; g.run(1); } assert.ok(T); assert.deepEqual([...names].filter(n => n.startsWith('thing torch')).sort(), ['thing torch', 'thing torch 2', 'thing torch 3', 'thing torch 4']);

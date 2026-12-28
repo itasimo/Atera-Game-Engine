@@ -3,6 +3,7 @@
 import { zonesOf, zoneLists } from '../engine/zones.js';
 import { SkySet, NEW_SKY } from '../engine/sky.js';
 import { buildCells, roomAt } from './map.js';
+import { hueOf } from '../engine/hues.js';
 import { TEXELS, pictureOf, PICTURES, textureOf, solidColor } from './textures.js';
 
 export const SECTOR_SETTINGS = {
@@ -36,7 +37,7 @@ export class SectorBaker {
     // walls
     list('mFr', 'mFps', 'mCol', 'mSize', 'mFlat', 'mCols', 'mLine', 'mLineN', 'lAt', 'lH', 'lCol', 'tCols', 'tEnd', 'tCol', 'tLen', 'tAfter'); const runs = new Map(), hexOf = c => '#' + pack(c).toString(16).padStart(6, '0');
     const material = (name, hex) => {
-      const one = solidColor(scene.assets, name); if (one) return material('plain', one);
+      const one = solidColor(scene.assets, name); if (one) return material('plain', one); if (hueOf(scene.assets, name)) return material('plain', hex);
       const T = textureOf(scene.assets, name), key = T?.own ? name : name + hex; if (this.mats.has(key)) return this.mats.get(key); const id = L.mSize.length + 1, frames = T?.frames || [null]; this.mats.set(key, id); let flat = 0;
       frames.forEach((at, frame) => { const P = { size: T?.size || 2, at }; L.mFr.push(frames.length); L.mFps.push(T?.fps || 0);
       const base = rgb(hex), tint = k => typeof k === 'string' ? k.toLowerCase() : hexOf(base.map(v => Math.min(255, v * k)));
@@ -56,7 +57,12 @@ export class SectorBaker {
       } });
       return id;
     };
-    this.wall = material;
+    this.wall = material; this.hues = [];
+    // colors that change: the rooms show the first one
+    R.forEach((r, i) => { for (const [k, c, what] of [['floorTexture', 'floorColor', 1], ['ceilingTexture', 'ceilingColor', 2], ['wall', 'wallColor', 3]]) {
+      const h = hueOf(scene.assets, r[k]); if (h) { this.hues.push({ name: r[k], at: i + 1, what, cols: h.list.map(x => what < 3 ? this.color(x) : material('plain', x)) }); r[c] = h.list[0]; if (what === 3) r.wall = 'plain'; }
+      else if (what < 3 && r[k]) { const one = solidColor(scene.assets, r[k]); if (one) r[c] = one; }
+    } });
     // rooms
     list('sF', 'sC', 'sL', 'sFM', 'sCM', 'sWM', 'sSky');
     for (const r of R) { L.sF.push(+r.floor); L.sC.push(Math.max(+r.ceiling, +r.floor)); L.sL.push(+r.light); L.sFM.push(this.color(r.floorColor)); L.sCM.push(this.color(r.ceilingColor)); L.sWM.push(material(r.wall, r.wallColor)); L.sSky.push(r.sky ? 1 : 0); }

@@ -5,12 +5,13 @@ import { Lighting, lightTrees, leaves, isClosed } from './light.js';
 import { simplify } from './lod.js';
 import { visibility } from './visibility.js';
 import { bury, tree, hull } from './order.js';
-import { impostors, packs, roundShadows, FLATS, VIEWS, TILTS } from './impostor.js';
+import { impostors, STEP, packs, roundShadows, FLATS, VIEWS, TILTS } from './impostor.js';
 import { attachLists } from './attach.js';
 import { zonesOf, zoneLists } from './zones.js';
 import { SkySet } from './sky.js';
 import { reach, FALL, INV } from './moving.js';
 import { solidColor } from '../sector/textures.js';
+import { hueOf, fewer } from './hues.js';
 import { isSprite, spriteBox, aspectOf, Pictures } from './sprites.js';
 import { Texturer, prepare, mapper, unplace } from './texture.js';
 
@@ -198,12 +199,12 @@ export class Baker {
 
   bake(promoted = new Set()) {
     // a textured object is the main color of its texture, wherever the strokes are not drawn
-    const objs = this.scene.objects.map(o => { const one = o.texture && o.mesh !== 'empty' && solidColor(this.scene.assets, o.texture); if (one) return { ...o, texture: undefined, color: one, overrideColor: true }; const tex = o.texture && o.mesh !== 'empty' && prepare(this.scene, o.texture, o.color || '#c8c8c8'); if (o.texture && !tex && o.texture !== 'plain') this.warnings.push(`${o.name}: there is no texture called "${o.texture}"`); return tex ? { ...o, tex, color: tex.main, overrideColor: true } : o; });
+    const objs = this.scene.objects.map(o => { const one = o.texture && o.mesh !== 'empty' && solidColor(this.scene.assets, o.texture); if (one) return { ...o, texture: undefined, color: one, overrideColor: true }; const hue = o.texture && o.mesh !== 'empty' && !isSprite(o) && hueOf(this.scene.assets, o.texture); if (hue) return { ...o, hue: { name: o.texture, list: hue.list }, texture: undefined, color: hue.list[0], overrideColor: true }; const tex = o.texture && o.mesh !== 'empty' && prepare(this.scene, o.texture, o.color || '#c8c8c8'); if (o.texture && !tex && o.texture !== 'plain') this.warnings.push(`${o.name}: there is no texture called "${o.texture}"`); return tex ? { ...o, tex, color: tex.main, overrideColor: true } : o; });
     this.lamps = objs.map((o, i) => i).filter(i => objs[i].light && (realTime(objs[i]) || promoted.has(i + 1)));
     const Z = this.zones = zonesOf(this.scene, this.set.camera.far, this.inPool), zoneOf = Z.of.slice(); // of the blocks of big objects too
     const L = this.lists = {}; const add = (k, v) => (L[k] ||= []).push(v);
     for (const k of ['vx', 'vy', 'vz', 'fa', 'fb', 'fc', 'fd', 'fnx', 'fny', 'fnz', 'fnd', 'fmat', 'shade', 'solids', 'qX', 'qY', 'qZ', 'qD']) L[k] = [];
-    const tx = new Texturer(L), light32 = c => c.map(v => Math.round(v * 32) / 32); L.tex = []; this.textured = false;
+    const tx = new Texturer(L), light32 = c => c.map(v => Math.round(v * 32) / 32); L.tex = []; this.textured = false; this.hues = [];
     const sun = this.sun(), { buckets: NB, maxFace, lod } = this.set.render, chunks = [];
     const layers = Math.max(1, ...objs.map(o => 1 + (o.layer ?? 1)));
     // ---- 1. geometry
@@ -242,8 +243,8 @@ export class Baker {
         const w = f.v.slice().reverse().map(at); // counter-clockwise on screen
         add('fa', w[0]); add('fb', w[1]); add('fc', w[2]); add('fd', w[3] || 0); this.faceAt.set(f, L.fa.length);
         add('fnx', R3(n[0])); add('fny', R3(n[1])); add('fnz', R3(n[2])); add('fnd', R3(dot(n, c)));
-        if (dyn) { add('fmat', this.material(hex, o.glow) + this.mid); add('shade', 0); if (tex) L.tex[L.fa.length - 1] = tx.add(L.fa.length, uv.slice().reverse(), tex, o.textureSize || 1, tx.palette(['live', tex.name, o.glow, ...tex.colors].join(), () => tex.colors.map(c => this.material(c, o.glow) + this.mid))); }
-        else { const alb = rgb(hex), lum = tex ? light32(f.rgb) : f.rgb, lit = alb.map((v, k) => v * lum[k]); if (tex) L.tex[L.fa.length - 1] = tx.add(L.fa.length, uv.slice().reverse(), tex, o.textureSize || 1, tx.palette([tex.name, ...lum, ...tex.colors].join(), () => tex.colors.map(c => this.lit(rgb(c).map((v, k) => v * lum[k]))))); add('fmat', 0); this.look[L.fa.length] = { lit, alb: o.glow ? [0, 0, 0] : alb }; add('shade', this.lit(lit)); view?.faces.push({ v: f.v, rgb: lit.map(v => Math.min(255, v)), alb: o.glow ? [0, 0, 0] : alb, ...(tex && { uv, light: f.rgb, glow: !!o.glow }) }); }
+        if (dyn) { if (o.hue) this.hues.push({ name: o.hue.name, at: L.fa.length, what: 1, cols: o.hue.list.map(c => this.material(c, o.glow) + this.mid) }); add('fmat', this.material(hex, o.glow) + this.mid); add('shade', 0); if (tex) L.tex[L.fa.length - 1] = tx.add(L.fa.length, uv.slice().reverse(), tex, o.textureSize || 1, tx.palette(['live', tex.name, o.glow, ...tex.colors].join(), () => tex.colors.map(c => this.material(c, o.glow) + this.mid))); }
+        else { const alb = rgb(hex), lum = tex ? light32(f.rgb) : f.rgb, lit = alb.map((v, k) => v * lum[k]); if (tex) L.tex[L.fa.length - 1] = tx.add(L.fa.length, uv.slice().reverse(), tex, o.textureSize || 1, tx.palette([tex.name, ...lum, ...tex.colors].join(), () => tex.colors.map(c => this.lit(rgb(c).map((v, k) => v * lum[k]))))); if (o.hue) this.hues.push({ name: o.hue.name, at: L.fa.length, what: 0, cols: o.hue.list.map(c => this.lit(rgb(c).map((v, k) => v * f.rgb[k]))) }); add('fmat', 0); this.look[L.fa.length] = { lit, alb: o.glow ? [0, 0, 0] : alb }; add('shade', this.lit(lit)); view?.faces.push({ v: f.v, rgb: lit.map(v => Math.min(255, v)), alb: o.glow ? [0, 0, 0] : alb, ...((tex || o.hue) && { uv: uv || f.v.map(() => [0.5, 0.5]), light: f.rgb, glow: !!o.glow }) }); }
       };
       const tri = faces.filter(f => f.v.length === 3), planes = dyn ? [] : coplanar(verts, faces), own = new Set(planes.flat()), qd = faces.filter(f => f.v.length === 4 && !own.has(f));
       to('oT0', L.fa.length + 1); tri.forEach(put); to('oTN', tri.length); to('oQ0', L.fa.length + 1); qd.forEach(put); to('oQN', qd.length);
@@ -291,12 +292,12 @@ export class Baker {
       });
       // far enough: the whole object becomes one stamp
       if (lod > 0 && this.set.render.stamps && !own.length && near.length > 3 && (dyn || o.visible !== false) && size < 12) {
-        const by = Math.max(...scale.map(Math.abs)), hexOf = f => f.color && !o.overrideColor ? f.color : o.color || '#c8c8c8', name = o.name.replace(/[ _-]?\d+$/, '');
+        const by = Math.max(...scale.map(Math.abs)), hexOf = f => f.color && !o.overrideColor ? f.color : o.color || '#c8c8c8', looks = f => o.hue && { hue: o.hue, looks: fewer(o.hue.list).list.map(f) }, name = o.name.replace(/[ _-]?\d+$/, '');
         if (dyn) { // drawn with its starting tilt, in even light: the game turns it by choosing another picture, and sets the brightness
           const m = rotation(o.rx || 0, 0, o.rz || 0), vs = verts.map(v => apply(m, v.map((c, k) => c * scale[k])));
-          distant.push({ id: idx + 1, dyn, name, glow: o.glow, d: size * F0 / STAMP * lod, unit: F0 / STAMP * lod, R: size, verts: vs, key: JSON.stringify(['live', o.mesh, o.color, o.overrideColor, o.glow, o.doubleSided, scale, o.rx, o.rz]),
+          distant.push({ id: idx + 1, dyn, name, glow: o.glow, d: size * F0 / STAMP * lod, unit: F0 / STAMP * lod, R: size, verts: vs, key: JSON.stringify(['live', o.mesh, o.color, o.overrideColor, o.glow, o.doubleSided, scale, o.rx, o.rz, o.hue?.name]), ...looks(c => near.map(f => ({ v: f.v, rgb: this.tone(rgb(c), o.glow, this.mid - 1 + normal(vs, f.v)[1] * sun[1] * this.half) }))),
             faces: near.map(f => ({ v: f.v, rgb: this.tone(rgb(hexOf(f)), o.glow, this.mid - 1 + normal(vs, f.v)[1] * sun[1] * this.half) })) });
-        } else distant.push({ id: idx + 1, name, pos, d: R * F0 / STAMP * lod, key: JSON.stringify([o.mesh, o.color, o.overrideColor, o.glow, o.doubleSided, scale.map(v => (v / by).toFixed(1)), [o.rx, o.ry, o.rz].map(v => Math.round((v || 0) / 15))]), R, verts: verts.map(v => v.map((c, k) => c - pos[k])), faces: it.trees.map(t => ({ v: t.v, rgb: rgb(hexOf(t.f)).map((v, k) => v * t.rgb[k]) })) });
+        } else distant.push({ id: idx + 1, name, pos, d: R * F0 / STAMP * lod, key: JSON.stringify([o.mesh, o.color, o.overrideColor, o.glow, o.doubleSided, scale.map(v => (v / by).toFixed(1)), [o.rx, o.ry, o.rz].map(v => Math.round((v || 0) / 15)), o.hue?.name]), ...looks(c => it.trees.map(t => ({ v: t.v, rgb: rgb(c).map((v, k) => v * t.rgb[k]) }))), R, verts: verts.map(v => v.map((c, k) => c - pos[k])), faces: it.trees.map(t => ({ v: t.v, rgb: rgb(hexOf(t.f)).map((v, k) => v * t.rgb[k]) })) });
       }
       add('oFar1', chain[0] ? R3(chain[0].d) : 1e9); add('oFar2', chain[1] ? R3(chain[1].d) : 1e9); add('oLod', 0);
       if (chain.length) extra.push({ idx, o, dyn, chain, map: it.map });
@@ -364,10 +365,11 @@ export class Baker {
     L.oLC = L.iX.map((_, i) => this.lamps.includes(i) ? this.lampColor(objs[i].light.color || DEFAULT_LIGHT.color) : 0); L.iLC = L.oLC.slice();
     const span = Math.hypot(...[L.iX, L.iY, L.iZ].map(a => a.reduce((m, v) => Math.max(m, v), -1e9) - a.reduce((m, v) => Math.min(m, v), 1e9)));
     const imp = impostors(distant.filter(f => f.d < Math.min(this.set.camera.far, span) * 0.8 && f.R > 0)); this.costumes = imp.costumes; this.pictures = imp.costumes.length; L.impAt = imp.table.map(c => c + this.before); L.oImp = new Array(NDRAW).fill(0); L.oImpD = new Array(NDRAW).fill(0); L.oImpB = new Array(NDRAW).fill(0);
-    for (const f of distant) if (f.dyn && imp.at.has(f.id)) { L.oImp[f.id - 1] = imp.at.get(f.id) + 1; L.oImpD[f.id - 1] = R3(f.unit || f.d); L.oImpB[f.id - 1] = f.dyn && !f.glow ? 2.5 : 0; }
+    const dyed = (f, at, what) => this.hues.push({ name: f.hue.name, at, what, cols: fewer(f.hue.list).of.map(n => imp.at.get(f.id) + 1 + n * STEP) }); // and the pictures of what is far
+    for (const f of distant) if (f.dyn && imp.at.has(f.id)) { L.oImp[f.id - 1] = imp.at.get(f.id) + 1; L.oImpD[f.id - 1] = R3(f.unit || f.d); L.oImpB[f.id - 1] = f.dyn && !f.glow ? 2.5 : 0; if (f.hue) dyed(f, f.id, 3); }
     L.tPack = new Array(L.tIds.length).fill(0); L.tOne = L.tPack.slice(); L.tRow = L.tPack.slice(); for (const k of ['kX', 'kY', 'kZ', 'kR', 'kD', 'kImp', 'kN']) L[k] = [];
     const place = new Map(L.tIds.map((id, i) => [id, i])), kept = f => imp.at.has(f.id) && L.kImp.push(imp.at.get(f.id) + 1) && ['X', 'Y', 'Z'].forEach((a, k) => L['k' + a].push(R3(f.pos[k]))) === undefined && L.kR.push(R3(f.R)) && L.kD.push(R3(f.d)) && L.kN.push(f.ids?.length || 1);
-    for (const f of together) if (kept(f)) L.tPack[f.first] = L.kN.length; for (const f of alone) if (kept(f)) L.tOne[place.get(f.id)] = L.kN.length;
+    for (const f of together) if (kept(f)) L.tPack[f.first] = L.kN.length; for (const f of alone) if (kept(f)) { L.tOne[place.get(f.id)] = L.kN.length; if (f.hue) dyed(f, L.kN.length, 2); }
     for (const r of rows) { ['X', 'Y', 'Z'].forEach((a, k) => L['k' + a].push(R3(r.pos[k]))); L.kR.push(R3(r.R)); L.kD.push(1e9); L.kImp.push(0); L.kN.push(r.count); L.tRow[r.first] = L.kN.length; } // never a picture, only a test
     this.packs = together.filter(f => imp.at.has(f.id));
     for (const [k, i] of [['oPO', 0], ['oPX', 1], ['oPY', 2], ['oPZ', 3]]) L[k] = L.iX.map(() => i ? sun[i - 1] * this.half : 0);
