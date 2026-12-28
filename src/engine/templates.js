@@ -319,7 +319,7 @@ on update {
 }
 `;
 const MILL = 'prop speed = 40\n\non update { self.roll += speed * dt }\n';
-const SIGN = 'on gui {\n  text("Three villages in a row: only the near ones are loaded", -228, 160, 9, #ffffff)\n  watch("FPS", round(fps), 150, 174)\n}\n';
+const SIGN = 'on gui {\n  text("Three villages: only the near ones are loaded", -228, 160, 8, #ffffff)\n  watch("FPS", round(fps), 150, 174)\n}\n';
 /** Characters with animations, prefabs and zones: a long world where only the near part is loaded. */
 export function villageGame() {
   const g = coinGame(); n = 0; const S = { solid: true }, scr = asset => ({ scripts: [{ asset, props: {} }] }), id = () => 'o' + (++n), objects = [];
