@@ -11,6 +11,8 @@ A desktop 3D game editor that exports to **vanilla Scratch** (not TurboWarp). Bu
 
 - **Characters and animations**: objects attached to others, animations made of poses on a timeline, and a ready-made character that walks, runs and jumps.
 - **Big games**: several levels, and zones of one continuous world that are loaded when the camera gets near and put away when it leaves.
+- **Screens and scenes**: a UI editor for menus, HUDs and loading screens made of sprites, videos for cutscenes, triggers with actions, characters and objects that move along paths, and state machines that choose the animations. No code needed.
+- **Skies**: gradients, pictures, animated skies, day and night, changed by triggers or scripts.
 - **Editing**: groups, selection of many objects, prefabs (change one copy and all the others change, in every level), and an automatic copy of what is not saved.
 - **On Scratch**: save codes, cloud records and a leaderboard, and controls on the screen for phones and tablets.
 
@@ -95,6 +97,19 @@ They are not free. Put them on what is near the player, and leave small or far o
 In Scratch the memory of a big world is not the problem: what counts is how many blocks run in each frame. So an object of a zone that is away stays in the lists of the project, but the game does not look at it, draw it, check collisions with it or run its scripts. A long world with 14 villages and 140 villagers went from 84 to 35 ms (same PC, *Keep 30 FPS* off).
 
 A character has six parts that move, and each one is drawn as a movable object. On the slow PC used for these measures (2 cores) a near one takes about 3.3 ms, one at a middle distance 2, a far one 1.1. In a simple scene, count on four or five near ones. *Villages*, an example with zones, prefabs and six villagers who walk around, takes 26 ms (30 without zones). An object with parts that nothing moves costs nothing more.
+
+### Screens, triggers, state machines
+All of these become scripts or sprites at export, so a game that does not use them has nothing more. Cost of 20 at once, in the Scratch VM on the same PC (the drawing not counted):
+
+| 20 of them | ms per frame |
+|---|---|
+| Triggers | 0.1 |
+| Objects on a path | 0.4 |
+| Objects whose color changes | 1 |
+| State machines | 1.1 (the animated characters themselves: 7) |
+
+- Parts of a screen are clones with a picture made at export. One that does not move runs no blocks, and a menu that stops the game stops the 3D drawing too.
+- A sky is one to three stamps, whatever it shows. While it changes, the difference of the fog is added to the shades that already exist.
 
 ### How fast is it in *any* game?
 The time of one example says little: that example can be tuned until it looks good. So `bench/variety.mjs` makes random games (fields, rooms, cities, platforms, hills, corridors, clutter, open maps, with built-in and invented textures, about 60 to 1000 faces). In two random places of each one the camera looks all around in 3 seconds, and every frame counts. These are 8 games for each type of project that were never looked at while working on the engine (seeds 401 to 408, 1440 frames per row):

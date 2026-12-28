@@ -65,7 +65,7 @@ Put one Bullet in the scene, with its own script: `spawn` makes copies of it.
 - An object that is spawned is not in the game at the beginning, unless *There at the start* is on. `$Bullet` is always the first copy. Lamps cannot be spawned.
 
 ## Levels
-A project can have several levels: the menu with the name of the level, in the toolbar, adds and opens them. Each one has its own objects, map and World Settings. Scripts, textures, meshes and sounds belong to the project, so all levels can use them.
+A project can have several levels: the menu with the name of the level, in the toolbar, adds and opens them. Each one has its own objects, map and Level Settings (sky, light, fog, camera). World Settings are the same for all: loading screen, first video, scripts that run in every level, controls for phones, rendering. Scripts, textures, meshes and sounds belong to the project, so all levels can use them.
 
 - `loadLevel("Cave")`, or `loadLevel(2)`, goes there at the end of the frame. `nextLevel()` goes to the next one (after the last, to the first) and `restartLevel()` begins this one again. `level` is the number of this level and `levels` how many there are.
 - `game.*` is kept from one level to the other: points, lives, keys. Everything else begins again. `restart()` begins the whole game again, from the first level.
@@ -116,12 +116,37 @@ The rules of Scratch: only numbers, 10 names in a project, and only accounts tha
 ## Phones and tablets
 *World Settings > Phone and tablet* puts a pad and up to four buttons on the screen. They count as keys, so `key("w")`, `key("left arrow")` and `pressed("space")` work without changes. A small icon at the bottom of the game shows and hides them. Scratch follows one finger only: *Pad keeps its direction* lets the player walk and jump together.
 
+## Screens, loading and videos
+The *UI* page makes menus, HUDs, message boxes and loading screens out of parts: text, buttons, boxes, images, bars, spinners and films. Each part is a sprite, with an animation when it appears and one while it stays. A part whose text changes in the game uses the letters of the HUD instead. *Drawn by the pen* is there for text, boxes and bars, if you want them under the sprites.
+
+- A screen is shown when the game begins, at the beginning of each level, with a key, by a trigger or a button, or by a script: `showScreen("Menu")`, `hideScreen("Menu")`, `screenShown("Menu")`.
+- *Stops the game*: scripts, time and the 3D picture wait. `pauseGame()` and `resumeGame()` do the same without a screen, and `paused` tells if it waits.
+- What a button does is a list of actions. In a script, `if clicked("Menu/Play") { … }`.
+- `{game.score}` in a text shows a value, and *Value* of a bar is any expression from 0 to 1. In a loading screen, `loading` is the progress: from 0 to 1 in a bar, from 0 to 100 in a text.
+- *World Settings > Loading screen* chooses the one shown while a level is loaded, and for how long at least. A level can have its own.
+- Videos: import an MP4, a WebM, an animated GIF, or numbered pictures. They become the costumes of a sprite, 10 a second and 200 at most, 320 pixels wide at most. `playVideo("Intro")` stops the game until the end; space or a click skips it. A *Film* part shows one inside a screen.
+
+## Triggers and movements
+Details has these sections for an object. Each one becomes a small script at export, so an object without them costs nothing.
+
+- **Trigger**: a box. When somebody with a name or a tag comes in (or presses a key inside) a list of actions runs: start a movement, show a screen, play a video, change the sky, look from another object, load a zone, change level, send a message, wait… Another list runs when they leave.
+- **Movement**: along a path whose points are dragged in the view, spinning, going up and down, or following an object. It starts with the game or when asked: `$Guide.startMotion()`, `$Guide.stopMotion()`. A character walks or runs by itself while it moves, and at the end of a path more actions can run.
+- **Changing colors**: from one to the next every so many frames, at once or blended; also for the floor, ceiling or walls of a room. `$Lamp.startColors()`, `$Lamp.stopColors()`. In a script, `self.tint(k, #ff0000, #00ff00)` takes the color number `k`, from 0.
+- `camera.from($Eye)` looks from an object until `camera.back()`.
+
+## State machines
+The *States* page chooses the animation of an object (its picture, in Sector 3D) by what it does. States have an animation; links between them have conditions: faster or slower than, on the ground, in the air, rising, falling, after some seconds, animation over, a message, or any expression. A link from *Any state* is followed from everywhere. Speed is measured from the place of the object, so it works for the player, for an object on a path and for any other. A script of the same object should not call `animate` too.
+
+## Sky
+*Level Settings > Sky*: colors, a picture around the horizon (ready-made or imported, still or an animated GIF), how much it drifts, and how much the sky darkens the world. *Day and night* goes through a list of skies. `setSky("Night", 3)` changes it in 3 seconds and `setSky("", 3)` goes back; `sky.time` is the time of the day from 0 to 1. Fog follows the color of the horizon.
+
 ## Zones of one big world
 A zone is a part of a level that is loaded when the camera gets near, and put away when it is far. While it is away it is not drawn, it stops nobody and its scripts wait. When it comes back everything is as it was, so an enemy that was destroyed does not return.
 
 - **Polygon 3D**: Add > Zone puts a box in the scene. It has the objects whose centre is in it; *Gameplay > Zone* of an object changes that. The player, objects whose script moves the camera, empty objects that only have scripts (rules, texts on the screen), and the copies made by `spawn` are never put away.
 - **Sector 3D**: write the same zone name in the *Zone* field of some rooms. The things in them go with the rooms. A room that is away is closed, like a door.
-- *Loading* is by distance, or *By scripts*: then `loadZone("Cave")` and `unloadZone("Cave")` decide. `zoneLoaded("Cave")` tells if it is there.
+- *Loading* is by distance; or by an area, a box that you draw: the zone is there while the camera is inside it; or *By scripts*: then `loadZone("Cave")` and `unloadZone("Cave")` decide. `zoneLoaded("Cave")` tells if it is there.
+- Distances and areas are not checked in every frame. Each time, the engine works out how far the camera has to go before anything can change, and looks again only then.
 - Scratch always keeps the whole project in memory. What a zone saves is time in each frame, which is what limits a game, and it is worth it above all where many movable objects and scripts are.
 
 ## Walking and collisions
