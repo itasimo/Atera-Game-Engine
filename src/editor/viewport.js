@@ -94,7 +94,7 @@ export class Viewport {
       this.put(it, o);
       const look = o.mesh === 'sprite' ? 'sprite ' + pictureUrl(S.scene, o.picture) : [o.texture && strip(o.texture, o.color || '#c8c8c8', true).key, o.textureSize].join(); if (it.userData.look !== look) { it.userData.look = look; it.material.dispose(); it.material = o.mesh === 'sprite' ? this.spriteMaterial(o) : this.material(this.texture(o)); }
       const u = it.material.uniforms; u.color.value.set(o.color || '#c8c8c8'); u.over.value = o.overrideColor ? 1 : 0; u.glow.value = o.glow ? 1 : 0;
-      it.material.side = o.doubleSided ? THREE.DoubleSide : THREE.FrontSide; it.visible = !o.hiddenInEditor; this.lampShape(it, o); this.useBaked(it, o);
+      it.material.side = o.doubleSided ? THREE.DoubleSide : THREE.FrontSide; it.visible = !o.hiddenInEditor && (!this.only || this.only.has(o.id)); this.lampShape(it, o); this.useBaked(it, o);
     }
     for (const [id, it] of this.items) if (!seen.has(id)) { if (this.gizmo.object === it) this.gizmo.detach(); it.removeFromParent(); this.items.delete(id); this.dropBaked(id); }
     const c = st.camera; this.camIcon.position.set(c.x, c.y, -c.z); this.camIcon.rotation.set(c.pitch * D, -c.yaw * D, 0, 'YXZ');
@@ -102,6 +102,8 @@ export class Viewport {
   }
   put(it, o) { if (this.dragging && this.gizmo.object === it) return; const p = this.pose?.get(o.id) || o; it.position.set(p.x, p.y, -p.z); it.rotation.set(p.rx * D, -p.ry * D, p.rz * D); if (o.mesh === 'sprite') { const s = o.sy || 0.001; it.quaternion.copy(this.cam.quaternion); it.scale.set(s * aspectOf(S.scene.assets, o.picture), s, s); } else it.scale.set(o.sx || 0.001, o.sy || 0.001, o.sz || 0.001); }
   place() { for (const o of S.scene.objects) { const it = this.items.get(o.id); if (it) { this.put(it, o); this.useBaked(it, o); } } }
+  /** Show only these objects (a set of ids), or all of them again. */
+  solo(ids) { if (!ids && !this.only) return; this.only = ids; if (S.scene) for (const o of S.scene.objects) { const it = this.items.get(o.id); if (it) { it.visible = !o.hiddenInEditor && (!ids || ids.has(o.id)); this.useBaked(it, o); } } }
   /** Show some objects in other places (id → place): the pose of an animation. */
   setPose(pose) { if (!pose && !this.pose) return; this.pose = pose; if (S.scene) this.place(); }
   /** Show static objects exactly as they were lit for the game, until they are edited. */

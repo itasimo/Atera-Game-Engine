@@ -10,7 +10,7 @@ const read = (vm, name) => Object.values(vm.runtime.targets.findLast(t => !t.isS
 const cube = (name, x, src, extra = {}) => ({ name, id: name, tag: '', mesh: 'cube', x, y: 5, z: 0, mobility: 'movable', scripts: src ? [{ asset: name + '.as', props: {} }] : [], src, ...extra });
 /** A game with this script on an object called Me, and others. */
 const game = (src, others = []) => {
-  const g = blankGame(); g.objects.push(cube('Me', 0, src), ...others.map(({ src: _, ...o }) => o)); g.assets.scripts['Me.as'] = src;
+  const g = blankGame(), vars = others.find(o => o.mine)?.mine; others = others.filter(o => !o.mine); g.objects.push(cube('Me', 0, src, vars && { vars }), ...others.map(({ src: _, ...o }) => o)); g.assets.scripts['Me.as'] = src;
   for (const o of others) if (o.src) g.assets.scripts[o.scripts[0].asset] = o.src; return g;
 };
 const play = async (src, frames = 3, others) => { const vm = await loadVM(exportSb3(game(src, others)).data); vm.greenFlag(); vm.runtime._step(); for (let i = 0; i < frames; i++) { await new Promise(r => setTimeout(r, 34)); vm.runtime._step(); } return vm; };
@@ -98,6 +98,14 @@ state B { on enter { log("B"); wait 0.3; become C } }
 state C { on enter { log("C") } }`, ['A', 'B', 'C'], 16));
 test('after in a loop counts every time', () => says('on start { repeat 3 { after 0.03 { log("x") } } after 0.05 { log("y") } }', ['x', 'x', 'x', 'y'], 6));
 test('the strokes of each letter are whole points', () => { for (const [ch, s] of Object.entries(STROKES)) for (const p of s.split(' ')) assert.equal(p.length % 2, 0, `${ch}: ${p}`); });
+test('properties given to an object in Details: every script can read and change them', () => {
+  const vars = [{ name: 'hp', type: 'number', value: 7 }, { name: 'title', type: 'text', value: 'a {b} "c"' }, { name: 'open', type: 'yes', value: true }, { name: 'dye', type: 'color', value: '#ff0000' }];
+  return says(`on start {
+  log(self.hp); self.hp -= 2; log(self.hp); log(self.title); if self.open { log("open") }; self.color = self.dye
+  log($Box.hp); $Box.hp++; for e in all("Target") { e.hp *= 2; log(e.hp) }
+  var c = spawn("Copy"); c.hp += 1; log(c.hp)
+}`, ['7', '5', 'a {b} "c"', 'open', '-1.5', '-1', '40'].concat('21'), 3, [cube('Me2', 9, null), cube('Box', 3, null, { tag: 'Target', vars: [{ name: 'hp', type: 'number', value: -1.5 }] }), cube('Post', 5, null, { tag: 'Target', vars: [{ name: 'hp', type: 'number', value: 20 }] }), cube('Copy', 7, null, { copies: 2, vars: [{ name: 'hp', type: 'number', value: 20 }] })].concat([{ mine: vars }]));
+});
 test('mistakes are explained', () => {
   const E = [cube('E1', 1, ENEMY)];
   fails('on start { 5++ }', /needs a variable/); fails('on start { self.pos++ }', /single number/); fails('const c = 1\non start { c++ }', /constant/); fails('var s = "a"\non start { s++ }', /is a text/);

@@ -167,13 +167,19 @@ ${heard.map((_, i) => `  heard${i} = 0`).join('\n')}
 
 // ----------------------------------------------------------------
 const tidy = s => s.split('\n').filter(l => l.trim()).join('\n') + '\n';
+/** Properties given to one object in Details: the values go in beside the script, so that a text can have anything in it. */
+export const VAR_TYPES = { number: ['Number', 0, '0'], text: ['Text', '', '""'], yes: ['Yes or no', false, 'false'], color: ['Color', '#ffffff', '#ffffff'] };
+function varsCode(o) {
+  const seen = new Set(); return o.vars.map(v => { if (!/^[A-Za-z_]\w*$/.test(v.name)) throw new Error(`${o.name}: "${v.name}" cannot be the name of a property`); if (seen.has(v.name)) throw new Error(`${o.name} has two properties called "${v.name}"`); seen.add(v.name); return `prop ${v.name} = ${(VAR_TYPES[v.type] || VAR_TYPES.number)[2]}`; }).join('\n');
+}
 /** The scene with one more script for each of these things. What moves goes first, and the machine last: it looks at how the object has moved. */
 export function withComponents(scene) {
-  const R = scene.type === 'sector' ? scene.map?.rooms || [] : [], some = scene.objects.some(o => o.motion || o.trigger || o.colors || o.machine) || R.some(r => r.colors) || scene.scripts?.length; if (!some) return scene;
+  const R = scene.type === 'sector' ? scene.map?.rooms || [] : [], some = scene.objects.some(o => o.motion || o.trigger || o.colors || o.machine || o.vars?.length) || R.some(r => r.colors) || scene.scripts?.length; if (!some) return scene;
   const scripts = { ...scene.assets?.scripts }, sector = scene.type === 'sector', parents = sector ? scene.objects.map(() => -1) : parentsOf(scene.objects), by = new Map(scene.objects.map(o => [o.id, o])), nameOf = id => by.get(id)?.name ?? (String(id).startsWith('room:') ? R.find(r => 'room:' + r.id === id)?.colors && 'Colors of ' + R.find(r => 'room:' + r.id === id).name : null);
   const add = (o, what, src) => { const n = `${what} of ${o.name}`; scripts[n] = tidy(src); return { asset: n, props: {} }; };
   const objects = scene.objects.map((o, i) => {
-    if (!(o.motion || o.trigger || o.colors || o.machine)) return o; const first = [], last = [];
+    if (!(o.motion || o.trigger || o.colors || o.machine || o.vars?.length)) return o; const first = [], last = [];
+    if (o.vars?.length) first.push({ ...add(o, 'Properties', varsCode(o)), props: Object.fromEntries(o.vars.map(v => [v.name, v.value])) });
     if (o.motion) first.push(add(o, 'Movement', motionCode(o, { ...NEW_MOTION, ...o.motion }, parents[i] >= 0, nameOf))); if (o.trigger) last.push(add(o, 'Trigger', triggerCode(o, { ...NEW_TRIGGER, ...o.trigger }, scene, nameOf)));
     if (o.colors && !sector) last.push(add(o, 'Colors', colorCode(o, o.colors))); if (o.machine) last.push(add(o, 'States', machineCode(o, o.machine, sector)));
     return { ...o, scripts: [...first, ...(o.scripts || []), ...last] };

@@ -76,6 +76,7 @@ var b = spawn("Bullet", self.pos); b.power = 5
 
 - An object without that variable gives 0, when only the game knows which object it is. With `$Name` it is an error, that you see while you write.
 - Lists work with an object that is written directly: `$Player.bag.push(3)`, `$Player.bag[0]`. A vector is read one component at a time: `$Player.home.x`.
+- An object can have such values without any script: *Details > Properties > Add property*, with a number, a text, yes or no, or a color. They work in the same way, `self.hp` in its own scripts and `$Enemy.hp` in the others, and each object has its own value.
 - If the engine has a property with the same name, like `scale`, that is what you get.
 - `$Player.speed` is as fast as a variable of the script itself. `other.hp` is kept in a list, which costs about the same as `other.x`: changing it 1200 times in a frame took 2.5 ms, and 1.8 ms for a variable of the script itself.
 

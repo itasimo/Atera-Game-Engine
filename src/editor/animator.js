@@ -2,7 +2,7 @@
 // the viewport shows the parts where the animation puts them.
 import { h, icon, ask, num, toast } from './dom.js';
 import { S, commit, emit, selected } from './state.js';
-import { below, keysOf, localOf, parentsOf, poseAt, worldOf } from '../engine/attach.js';
+import { below, clipOnto, keysOf, localOf, parentsOf, poseAt, worldOf } from '../engine/attach.js';
 
 const A = { id: null, clip: 0, t: 0, playing: false, copied: null }; let host = null, view = null, last = 0;
 const root = () => S.scene?.objects.find(o => o.id === A.id) || null, clipOf = () => root()?.clips?.[A.clip] || null, r3 = v => Math.round(v * 1e3) / 1e3;
@@ -28,11 +28,20 @@ const step = t => { if (!A.playing || !host) return; const c = clipOf(); if (!c)
 const head = () => { const c = clipOf(), e = host?.querySelector('.ahead'); if (!e) return; e.style.left = A.t / c.length * 100 + '%'; host.querySelector('.atime').textContent = `${A.t.toFixed(2)} s`; };
 /** Draw the panel in `el`. */
 export function animator(el, v) { host = el; view = v; const o = animated(); if (o && o.id !== A.id) { A.id = o.id; A.clip = 0; A.t = 0; A.playing = false; } if (!root()) A.id = null; draw(); show(); }
+/** This animation of this object is the one to work on. */
+export function openClip(id, i) { A.id = id; A.clip = i; A.t = 0; A.playing = false; }
+export const clipNow = () => A.clip;
+/** What belongs to the object that is animated: itself and its parts. */
+export const members = o => new Set([o.id, ...partsOf(o).map(q => q.id)]);
+const nameFree = (o, n) => { let k = n, i = 2; while (o.clips?.some(c => c.name === k)) k = `${n} ${i++}`; return k; };
+export async function newClip(o) { const n = (await ask('New animation', nameFree(o, o.clips?.length ? 'Animation' : 'Idle')))?.trim(); if (!n) return false; if (o.clips?.some(q => q.name === n)) { toast('That name is already used', true); return false; } (o.clips ||= []).push({ name: n, length: 1, keys: [] }); A.id = o.id; A.clip = o.clips.length - 1; A.t = 0; A.playing = false; addKey(); commit(); return true; }
+/** A copy of an animation, on the same object or on another whose parts have the same names. */
+export function copyClip(from, i, to) { const c = clipOnto(from.clips[i], partsOf(from), partsOf(to)); if (!c) { toast(`The parts of ${to.name} have other names`, true); return false; } c.name = nameFree(to, c.name + (from === to ? ' copy' : '')); (to.clips ||= []).push(c); A.id = to.id; A.clip = to.clips.length - 1; A.t = 0; A.playing = false; commit(); return true; }
 export const refresh = () => { if (host) animator(host, view); };
 function draw() {
   if (!host) return; const o = root(), c = clipOf();
   if (!o) return host.replaceChildren(h('div.note', {}, h('p', {}, 'Select an object that has others attached to it: an animation moves those. Attach one with Details > Attached to, or by dragging it onto the other in the Outliner.'), h('p', {}, 'Add > Character makes a person with its animations ready.')));
-  const fresh = async () => { const n = (await ask('New animation', o.clips?.length ? 'Animation ' + (o.clips.length + 1) : 'Idle'))?.trim(); if (!n) return; if (o.clips?.some(q => q.name === n)) return toast('That name is already used', true); (o.clips ||= []).push({ name: n, length: 1, keys: [] }); A.clip = o.clips.length - 1; A.t = 0; addKey(); save(); };
+  const fresh = async () => { if (await newClip(o)) { show(); draw(); } };
   const pick = h('select', { 'aria-label': 'Animation', onchange: () => { A.clip = +pick.value; A.t = 0; draw(); show(); } }, (o.clips || []).map((q, i) => h('option', { value: i }, q.name))); pick.value = A.clip;
   if (!c) return host.replaceChildren(h('div.bar', {}, h('b', {}, o.name), h('button.btn.primary', { onclick: fresh }, icon('plus', 14), 'New animation')), h('div.note', {}, 'It has no animations yet.'));
   const k = keyHere(), track = h('div.atrack', { onpointerdown: e => {

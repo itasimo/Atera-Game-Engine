@@ -214,3 +214,9 @@ function animate() {
   }
 }
 `;
+/** An animation made on some parts, for others that have the same names; null if none has. */
+export function clipOnto(clip, from, to) {
+  const id = new Map(from.map(q => [q.id, to.find(p => p.id === q.id) || to.find(p => plain(p.name) === plain(q.name))]).filter(e => e[1]).map(([a, p]) => [a, p.id])); if (!id.size) return null;
+  return { ...structuredClone(clip), keys: clip.keys.map(k => ({ t: k.t, pose: Object.fromEntries(Object.entries(k.pose).filter(([a]) => id.has(a)).map(([a, v]) => [id.get(a), v.slice()])) })) };
+}
+const plain = n => n.replace(/ \d+$/, '').toLowerCase();

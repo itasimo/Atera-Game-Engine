@@ -16,13 +16,13 @@ export const links = new Links(() => newId());
 let past = [], future = [], lastKey = null, lastAt = 0;
 const others = () => S.scene.levels?.map((l, i) => i === S.scene.level ? { ...l, data: null } : { ...l }) || null; // the data of a level that is not open is never changed, only replaced
 const sameLevels = (a, b) => a.level === b.level && a.levels?.length === b.levels?.length && (a.levels || []).every((l, i) => l.name === b.levels[i].name && l.id === b.levels[i].id && l.data === b.levels[i].data);
-const snap = () => ({ levels: others(), level: S.scene.level, core: JSON.stringify({ name: S.scene.name, objects: S.scene.objects, settings: S.scene.settings, map: S.scene.map, touch: S.scene.touch, world: S.scene.world, screens: S.scene.screens, skies: S.scene.assets.skies, scripts: S.scene.assets.scripts, prefabs: S.scene.assets.prefabs }), textures: { ...S.scene.assets.textures }, images: { ...S.scene.assets.images }, videos: { ...S.scene.assets.videos }, meshes: { ...S.scene.assets.meshes }, sounds: { ...S.scene.assets.sounds } });
+const snap = () => ({ levels: others(), level: S.scene.level, core: JSON.stringify({ name: S.scene.name, objects: S.scene.objects, settings: S.scene.settings, map: S.scene.map, touch: S.scene.touch, world: S.scene.world, screens: S.scene.screens, skies: S.scene.assets.skies, scripts: S.scene.assets.scripts, prefabs: S.scene.assets.prefabs, materials: S.scene.assets.materials }), textures: { ...S.scene.assets.textures }, images: { ...S.scene.assets.images }, videos: { ...S.scene.assets.videos }, meshes: { ...S.scene.assets.meshes }, sounds: { ...S.scene.assets.sounds } });
 let now = null;
 const restore = s => {
   const c = JSON.parse(s.core);
   Object.assign(S.scene, { name: c.name, objects: c.objects, settings: c.settings, ...(c.map && { map: c.map }) });
   for (const k of ['touch', 'world', 'screens']) if (c[k]) S.scene[k] = c[k]; else delete S.scene[k]; if (!c.map) delete S.scene.map; const moved = s.level !== S.scene.level; if (s.levels) { S.scene.levels = s.levels.map(l => ({ ...l })); S.scene.level = s.level; } else { delete S.scene.levels; delete S.scene.level; }
-  S.scene.assets = { scripts: c.scripts, prefabs: c.prefabs || {}, meshes: { ...s.meshes }, sounds: { ...s.sounds }, textures: { ...s.textures }, images: { ...s.images }, videos: { ...s.videos }, skies: c.skies || {} };
+  S.scene.assets = { scripts: c.scripts, prefabs: c.prefabs || {}, materials: c.materials || {}, meshes: { ...s.meshes }, sounds: { ...s.sounds }, textures: { ...s.textures }, images: { ...s.images }, videos: { ...s.videos }, skies: c.skies || {} };
   links.reset(S.scene); now = s; if (!selected()) S.sel = null;
   S.dirty = true; if (moved) emit('level'); emit('scene'); emit('select'); emit('assets'); emit('dirty');
 };
@@ -41,7 +41,7 @@ export const undo = () => { if (past.length) { future.push(now); lastKey = null;
 export const redo = () => { if (future.length) { past.push(now); lastKey = null; restore(future.pop()); } };
 export function openScene(scene, path = null) {
   S.scene = scene; S.path = path; S.sel = null; S.more = []; S.dirty = false; S.open = []; S.tab = 'viewport';
-  scene.assets = { scripts: {}, meshes: {}, sounds: {}, textures: {}, images: {}, prefabs: {}, videos: {}, skies: {}, ...scene.assets }; scene.screens ||= []; migrate(scene);
+  scene.assets = { scripts: {}, meshes: {}, sounds: {}, textures: {}, images: {}, prefabs: {}, materials: {}, videos: {}, skies: {}, ...scene.assets }; scene.screens ||= []; migrate(scene);
   if (scene.type === 'sector') { scene.map.portals ||= []; scene.map.rooms.forEach(r => { r.id ||= 'r' + newId(); }); }
   scene.objects.forEach(o => { o.id ||= newId(); });
   links.reset(scene); past = []; future = []; now = snap();
