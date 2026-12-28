@@ -84,7 +84,7 @@ Movable objects have a round shadow on the ground below them: one stamp, faded w
 ### Particles
 ![Nine emitters together in the game](docs/particles.png)
 
-Nothing is simulated during the game. The export follows up to 128 particles or so from birth to death, with gravity, air and wander, and writes where they are at every thirtieth of a second. The game only looks up the place that goes with the age.
+Nothing is simulated during the game. The export follows a few dozen to a few hundred particles from birth to death, with gravity, air and wander, and writes where they are at every thirtieth of a second. The game only looks up the place that goes with the age.
 - Particles come out at a steady pace, so they are already in order of age. About ten groups of the same age take color, size and transparency once each; every single dot is a move, a pen down and a pen up.
 - An emitter is one item in the drawing order, like a sprite. Outside the view, behind a wall or lost in the fog, its particles are not calculated.
 - When its depth changes nothing by more than 8 pixels, all its particles share one distance, which saves the division for each. Small on the screen, it draws half or a quarter of them, bigger.
