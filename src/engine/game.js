@@ -398,8 +398,9 @@ function compileOnce(list, hide, { titles, first = 1, controls, ui, skies, voice
   const font = buildFont();
   cx.globalList('glyphs', font.glyphs, 'str'); cx.globalList('glyphAt', font.at); cx.globalList('strokeX', font.x); cx.globalList('strokeY', font.y);
   const camera = {}; for (const k of ['camX', 'camY', 'camZ', 'camYaw', 'camPitch', 'camFov', 'camFar']) { camera[k] = 'first ' + k in fixed ? fixed['first ' + k] : B.V('first ' + k); cx.globalVar(k, levels[first - 1].baker.consts['first ' + k]); }
-  for (const k of ['dt', 'time', 'fps', 'restart']) cx.globalVar(k, 0); cx.globalVar('detail', 1); cx.globalVar('grain', 1); cx.globalVar('strain', 0); cx.globalVar('pace', 1); cx.globalVar('load', 0); cx.globalVar('took', 0); cx.globalVar('before', 0); cx.globalVar('found', 0); cx.globalVar('hurry', 1); cx.globalVar('yawWas', 0); cx.globalVar('onTop', 0);
+  for (const k of ['dt', 'time', 'fps', 'restart']) cx.globalVar(k, 0); cx.globalVar('detail', 1); cx.globalVar('grain', 1); cx.globalVar('strain', 0); cx.globalVar('rest', 26); cx.globalVar('pace', 1); cx.globalVar('load', 0); cx.globalVar('took', 0); cx.globalVar('before', 0); cx.globalVar('found', 0); cx.globalVar('hurry', 1); cx.globalVar('yawWas', 0); cx.globalVar('onTop', 0);
   const engine = cx.addUnit({ name: 'engine', prefix: '', src: (sector ? sectorRuntime : runtime) + saveRuntime, runtime: true, api: { values: {}, calls: levels[0].api.runtime.calls, props: {}, methods: {} } });
+  if (cx.globals.has('camScene')) cx.globals.get('camScene').assigned = true; // only scripts write it: without this it would count as always 0
 
   // scripts: one specialised copy per object, so `self` is a compile-time constant
   for (const [at, l] of levels.entries()) {
@@ -477,8 +478,8 @@ function compileOnce(list, hide, { titles, first = 1, controls, ui, skies, voice
   const simpler = up('detail', most), richer = down('detail', 0.004);
   const when = (a, b) => typeof tex === 'object' ? [B.ifElse(tex, a, b)] : tex ? a : b;
   const slower = when([B.ifElse(B.lt(V('grain'), 8), up('grain', 8), simpler)], simpler), faster = when([B.ifElse(B.gt(V('detail'), 1), richer, down('grain', 0.005))], richer);
-  // strain: late for ten frames with everything already reduced. Then shadows are left out of the floors, and they come back only when there is room for twice the time
-  const tired = sector ? [] : [B.ifElse(B.and(B.gt(V('load'), 28), B.gt(V('detail'), most - 0.01)), [B.change('strain', 1), B.ifElse(B.gt(V('strain'), 9), [B.set('strain', 40)])], [B.ifElse(B.lt(V('strain'), 10), [B.set('strain', 0)], [B.ifElse(B.lt(V('load'), 13), [B.change('strain', -0.2)])])])];
+  // strain: late for ten frames with everything already reduced. Then shadows are left out of the floors. They come back when all the rest has and a frame takes less than rest, that is less each time they had to go again: no coming and going
+  const tired = sector ? [] : [B.ifElse(B.and(B.gt(V('load'), 28), B.gt(V('detail'), most - 0.01)), [B.change('strain', 1), B.ifElse(B.gt(V('strain'), 9), [B.ifElse(B.and(B.lt(V('strain'), 11), B.gt(V('rest'), 12)), [B.change('rest', -4)]), B.set('strain', 40)])], [B.ifElse(B.lt(V('strain'), 10), [B.set('strain', 0)], [B.ifElse(B.and(B.lt(V('load'), V('rest')), B.lt(V('detail'), 1.01)), [B.change('strain', -0.2)])])])];
   const each = f => byLevel(level, levels.map(f)), adapt = levels.some(l => l.baker.consts.ADAPT);
   const running = B.eq(B.add(E('paused'), film ? B.V('film') : 0), 0), only_ = (test, body) => stops && body.length ? [B.ifElse(test, body)] : body;
   const frame = [
@@ -488,9 +489,9 @@ function compileOnce(list, hide, { titles, first = 1, controls, ui, skies, voice
     B.ifElse(B.gt(B.V('dt'), 0.005), [B.set('fps', B.add(B.mul(B.V('fps'), 0.9), B.div(0.1, B.V('dt'))))]), // not in the first frames, that have no time before them
     ...(touch?.frame || []), ...keyNow, ...lookBefore, ...only_(running, each(l => [...l.ticks, ...l.bornNow])), ...each(l => l.uiTicks), ...(stops ? [B.set('screen click', 0)] : []), ...looks,
     // while the game waits the picture stays where it is, and costs nothing
-    ...(stops ? [B.ifElse(B.or(running, B.gt(B.add(E('redraw'), E('penned')), 0)), [B.set(cx.slot(cx.globals.get('redraw')), 0), ...render])] : render), ...only_(B.eq(E('hudOff'), 0), each(l => l.guis)), ...each(l => l.uiGuis), ...hudEnd,
+    ...(stops ? [B.ifElse(B.or(running, B.gt(B.add(E('redraw'), E('penned')), 0)), [B.set(cx.slot(cx.globals.get('redraw')), 0), ...render], [B.stack('control_wait', { DURATION: 0 })])] : render), ...only_(B.eq(E('hudOff'), 0), each(l => l.guis)), ...each(l => l.uiGuis), ...hudEnd,
     // how long this frame took, in ms: Scratch allows 33
-    ...only_(running, adapt ? [B.set('took', B.mul(B.sub(days, B.V('clock')), 86400000)), B.set('load', B.V('took')), B.ifElse(B.lt(B.V('before'), B.V('took')), [B.set('load', B.V('before'))]),
+    ...only_(uses.camera && cx.globals.has('camScene') ? B.or(running, B.gt(E('camScene'), 0)) : running, adapt ? [B.set('took', B.mul(B.sub(days, B.V('clock')), 86400000)), B.set('load', B.V('took')), B.ifElse(B.lt(B.V('before'), B.V('took')), [B.set('load', B.V('before'))]),
       
       // while the camera turns fast the next frame can be very different, and details are seen less: keep some time aside
       B.set('hurry', 1), B.ifElse(B.gt(B.reporter('operator_mathop', { NUM: B.sub(B.V('camYaw'), B.V('yawWas')) }, { OPERATOR: 'abs' }), 1.5), [B.set('hurry', 1.1), B.set('load', B.mul(B.V('load'), 1.1))]), B.set('yawWas', B.V('camYaw')),

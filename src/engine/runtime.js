@@ -525,6 +525,99 @@ function far(b, kx, ky) {
     }
   }
 }
+const TOUCH = 0.05; // how much things may go into each other and still count as side by side
+let bx = 0, by = 0, bz = 0, bd = 0, be = 0, bf = 0, cover = 0, mixed = 0, hides = 0, hidden = 0;
+/** The box around a movable object: centre and half of its size. */
+function box(o) {
+  "inline";
+  const s1 = Math.abs($at(oSX, o)), s2 = Math.abs($at(oSY, o)), s3 = Math.abs($at(oSZ, o));
+  bd = $at(hX, o) * s1; be = $at(hY, o) * s2; bf = $at(hZ, o) * s3;
+  bx = $at(oX, o); by = $at(oY, o) + $at(cY, o) * s2; bz = $at(oZ, o);
+  if ($at(oRX, o) == 0 && $at(oRZ, o) == 0) {
+    if ($at(oRY, o) != 0) if (bd != bf) { const c = Math.abs($cos($at(oRY, o))), s = Math.abs($sin($at(oRY, o))), w = bd; bd = c * w + s * bf; bf = s * w + c * bf; }
+  } else { if (be > bd) bd = be; if (bf > bd) bd = bf; be = bd; bf = bd; } // tilted: as wide as its longest side
+}
+function boxed(o) {
+  "inline";
+  $put(bLX, o, bx - bd); $put(bHX, o, bx + bd); $put(bLY, o, by - be); $put(bHY, o, by + be); $put(bLZ, o, bz - bf); $put(bHZ, o, bz + bf);
+}
+/** One axis on which two boxes may be apart. From the side of the camera only one of them can cover the other; from between them, none. */
+function apart(lo, hi, m, s, c) {
+  "inline";
+  if ($at(lo, s) > $at(hi, m) - TOUCH) { if (c > $at(lo, s)) hides = 0; else { hidden = 0; if (c > $at(hi, m)) hides = 0; } }
+  else if ($at(lo, m) > $at(hi, s) - TOUCH) { if (c < $at(hi, s)) hides = 0; else { hidden = 0; if (c < $at(lo, m)) hides = 0; } }
+}
+let gap = 0;
+function gapOf(lo, hi, m, s, c) {
+  "inline";
+  if ($at(lo, s) - $at(hi, m) > gap) { gap = $at(lo, s) - $at(hi, m); if (c > $at(lo, s)) cover = -1; else cover = 1; }
+  if ($at(lo, m) - $at(hi, s) > gap) { gap = $at(lo, m) - $at(hi, s); if (c < $at(hi, s)) cover = -1; else cover = 1; }
+}
+/** cover: 1 if object m can cover s, -1 if s can cover m, 0 if neither. mixed: their boxes go into each other. */
+function covers(m, s) {
+  hides = 1; hidden = 1;
+  apart(bLX, bHX, m, s, camX);
+  if (hides + hidden) apart(bLZ, bHZ, m, s, camZ);
+  if (hides + hidden) apart(bLY, bHY, m, s, camY);
+  cover = hides - hidden; mixed = hides * hidden;
+  if (mixed) {
+    // the side where they are least inside each other; for a ramp or a turned box, one of its real sides
+    gap = -1e9;
+    gapOf(bLX, bHX, m, s, camX); gapOf(bLZ, bHZ, m, s, camZ); gapOf(bLY, bHY, m, s, camY);
+    let q = $at(sP, s);
+    $repeat($at(sN, s), () => {
+      q += 1;
+      const u = $at(qX, q), v = $at(qY, q), w = $at(qZ, q), d = $at(qD, q),
+        g = (u * ($at(bLX, m) + $at(bHX, m)) + v * ($at(bLY, m) + $at(bHY, m)) + w * ($at(bLZ, m) + $at(bHZ, m)) - Math.abs(u) * ($at(bHX, m) - $at(bLX, m)) - Math.abs(v) * ($at(bHY, m) - $at(bLY, m)) - Math.abs(w) * ($at(bHZ, m) - $at(bLZ, m))) / 2 - d;
+      if (g > gap) { gap = g; if (u * camX + v * camY + w * camZ > d) cover = 1; else cover = -1; }
+    });
+  }
+}
+const moved = [];
+/** Put an object in "todo" after what covers it and before what it covers. Only what comes after start can do either. */
+function between(m, start) {
+  let i = start, front = 0, back = 0, open = 0, join = 0;
+  const zc = m7 * ($at(oX, m) - camX) + m8 * ($at(oY, m) - camY) + m9 * ($at(oZ, m) - camZ);
+  $until(i >= nt || join > 0, () => {
+    i += 1;
+    const s = $at(todo, i);
+    if (s > 0) {
+      covers(m, s);
+      if (mixed && (open || $at(oDyn, s))) join = i; // parts of one thing: their faces are sorted together
+      else if (cover < 0) front = i; else if (cover > 0) if (back == 0) back = i;
+    } else if (s == -1) open = 1; else if (s == -2) open = 0;
+    else if ($at(cz, $at(fa, -9 - s)) < zc) front = i; else if (back == 0) back = i;
+  });
+  if (join > 0) {
+    if (open == 0) { todo.splice(join, 0, -2); todo.splice(join - 1, 0, -1); join += 1; nt += 2; }
+    todo.splice(join, 0, m);
+  } else {
+    let p = nt + 1;
+    if (back > 0) {
+      p = back;
+      if (front > back) {
+        // what covers it comes after something that it covers: it moves before that, together with all that covers it in turn
+        moved.length = 0; moved.push(m);
+        $until(front == back, () => {
+          const s = $at(todo, front);
+          if (s > 0) {
+            let j = moved.length;
+            $until(j == 0, () => { covers($at(moved, j), s); if (cover < 0) { todo.splice(front - 1, 1); moved.push(s); j = 0; } else j -= 1; });
+          }
+          front -= 1;
+        });
+        nt -= moved.length - 1;
+        let j = 1;
+        $repeat(moved.length - 1, () => { todo.splice(back - 1, 0, $at(moved, j)); j += 1; nt += 1; });
+        m = $at(moved, j);
+      }
+    } else if (front > 0) p = front + 1;
+    if (p > 1) if ($at(todo, p - 1) == -1) p -= 1;
+    if (p <= nt) if ($at(todo, p) == -2) p += 1;
+    todo.splice(p - 1, 0, m);
+  }
+  nt += 1;
+}
 /** Fill "todo" with the objects from the nearest to the farthest. -1 ... -2: sort the faces of these together; below -9: a stamp that is ready. */
 function arrange(row, kx, ky) {
   "inline";
@@ -538,14 +631,29 @@ function arrange(row, kx, ky) {
   for (let i = 1; i <= movers; i++) {
     const o = $at(mov, i);
     if ($at(oVis, o)) {
-      let n = $at(root, $at(oLayer, o));
-      const x = $at(oX, o), y = $at(oY, o), z = $at(oZ, o);
-      $until($at(tA, n) == 0, () => {
-        $put(tHas, n, tick);
-        if ($at(tX, n) * x + $at(tY, n) * y + $at(tZ, n) * z > $at(tD, n)) n = $at(tA, n); else n = $at(tB, n);
+      box(o);
+      const px = bx - camX, pz = bz - camZ, r = bd + be + bf, zc = m7 * px + m8 * (by - camY) + m9 * pz;
+      let out = 0;
+      if (zc < -r) out = 1; else if (zc - r > camFar) out = 1; else if (Math.abs(m1 * px + m3 * pz) - r * kx > 240 * zc) out = 1;
+      if (out) { if (ROUND) if ($at(oRound, o)) { nt += 1; $put(todo, nt, o); } } // only its shadow can be in view
+      else {
+      let n = $at(root, $at(oLayer, o)), across = 0;
+      boxed(o);
+      // down to the place where all of it is, or to a plane that goes through it
+      $until(across || $at(tA, n) == 0, () => {
+        if ($at(tHas, n) != tick) { $put(tHas, n, tick); $put(tHead, n, 0); }
+        const k = $at(tAx, n);
+        if (k == 0) { if ($at(tX, n) * bx + $at(tY, n) * by + $at(tZ, n) * bz > $at(tD, n)) n = $at(tA, n); else n = $at(tB, n); }
+        else {
+          let v = by, e = be;
+          if (k == 1) { v = bx; e = bd; } else if (k == 3) { v = bz; e = bf; }
+          else if (k == 4) { const X = $at(tX, n), Y = $at(tY, n), Z = $at(tZ, n); v = X * bx + Y * by + Z * bz; e = Math.abs(X) * bd + Math.abs(Y) * be + Math.abs(Z) * bf; }
+          if (v - e > $at(tUp, n)) n = $at(tA, n); else if (v + e < $at(tLow, n)) n = $at(tB, n); else across = 1;
+        }
       });
-      if ($at(tHas, n) == tick) $put(mNext, o, $at(tHead, n)); else { $put(tHas, n, tick); $put(mNext, o, 0); }
-      $put(tHead, n, o);
+      if ($at(tHas, n) != tick) { $put(tHas, n, tick); $put(tHead, n, 0); }
+      $put(mNext, o, $at(tHead, n)); $put(tHead, n, o);
+      }
     }
   }
   let sp = LAYERS;
@@ -553,6 +661,8 @@ function arrange(row, kx, ky) {
   $until(sp == 0, () => {
     const n = $at(stack, sp);
     sp -= 1;
+    if (n < 0) { let m = $at(tHead, -n); $until(m == 0, () => { between(m, $at(tStart, -n)); m = $at(mNext, m); }); }
+    else {
     let seen = 1;
     if (PVS) seen = $at(visFlag, row + n);
     if (ZONES) if ($at(tOff, n)) seen = 0;
@@ -565,12 +675,22 @@ function arrange(row, kx, ky) {
     }
     if (seen || has) {
       if ($at(tA, n)) {
+        if (has) if ($at(tHead, n)) { sp += 1; $put(stack, sp, -n); $put(tStart, n, nt); } // when both sides are done, what is across finds its place
         if ($at(tX, n) * camX + $at(tY, n) * camY + $at(tZ, n) * camZ > $at(tD, n)) { $put(stack, sp + 1, $at(tB, n)); $put(stack, sp + 2, $at(tA, n)); }
         else { $put(stack, sp + 1, $at(tA, n)); $put(stack, sp + 2, $at(tB, n)); }
         sp += 2;
       } else {
         const joint = $at(tKind, n);
         let start = 0;
+        if (PAIRS && joint == 2) {
+          // no plane keeps these apart: each one is compared with the others
+          start = nt;
+          if (seen) {
+            let i = $at(tFrom, n);
+            $repeat($at(tCount, n), () => { i += 1; let s = 1; if (PVS) s = $at(visIds, rowIds + i); if (s) { if (PVS) $put(oSet, $at(tIds, i), s); between($at(tIds, i), start); } });
+          }
+          if (has) { let m = $at(tHead, n); $until(m == 0, () => { between(m, start); m = $at(mNext, m); }); }
+        } else {
         if (joint) { nt += 1; $put(todo, nt, -1); }
         if (has) {
           // movable objects in front of the static ones: a side of their box has it and the camera on the outside
@@ -578,10 +698,9 @@ function arrange(row, kx, ky) {
           let m = $at(tHead, n);
           if (joint || seen == 0) $until(m == 0, () => { nt += 1; $put(todo, nt, m); m = $at(mNext, m); });
           else $until(m == 0, () => {
-            let front = 0;
-            if ($at(oX, m) > $at(tHiX, n)) { if (camX > $at(tHiX, n)) front = 1; } else if ($at(oX, m) < $at(tLoX, n)) if (camX < $at(tLoX, n)) front = 1;
-            if ($at(oY, m) > $at(tHiY, n)) { if (camY > $at(tHiY, n)) front = 1; } else if ($at(oY, m) < $at(tLoY, n)) if (camY < $at(tLoY, n)) front = 1;
-            if ($at(oZ, m) > $at(tHiZ, n)) { if (camZ > $at(tHiZ, n)) front = 1; } else if ($at(oZ, m) < $at(tLoZ, n)) if (camZ < $at(tLoZ, n)) front = 1;
+            let front = 0, i = $at(tFrom, n);
+            const end = i + $at(tCount, n);
+            $until(i >= end, () => { i += 1; covers(m, $at(tIds, i)); if (cover < 0) { front = 0; i = end; } else if (cover > 0) front = 1; });
             if (front) { nt += 1; $put(todo, nt, m); $put(oFront, m, 1); } else $put(oFront, m, 0);
             m = $at(mNext, m);
           });
@@ -612,7 +731,9 @@ function arrange(row, kx, ky) {
           }
         }
         if (joint) { nt += 1; $put(todo, nt, -2); }
+        }
       }
+    }
     }
   });
 }

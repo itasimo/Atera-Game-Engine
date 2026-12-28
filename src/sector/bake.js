@@ -5,6 +5,7 @@ import { SkySet, NEW_SKY } from '../engine/sky.js';
 import { buildCells, roomAt } from './map.js';
 import { hueOf } from '../engine/hues.js';
 import { particleLists } from '../engine/particles.js';
+import { CUTS, stripsOf } from './strips.js';
 import { TEXELS, pictureOf, PICTURES, textureOf, solidColor } from './textures.js';
 
 export const SECTOR_SETTINGS = {
@@ -20,7 +21,7 @@ const wrong = m => { throw Object.assign(new Error(m), { unit: 'map' }); };
 
 export class SectorBaker {
   constructor(scene, { shared, inPool, skies = new SkySet([scene], 260), at = 0 } = {}) {
-    const k = skies.costumes; shared ??= { costumes: k.slice(), pics: new Map(), picH: [1, ...k.map(() => 1)], picN: [1, ...k.map(() => 1)], picFps: [0, ...k.map(() => 0)] }; this.skies = skies; this.at = at;
+    const k = skies.costumes; shared ??= { costumes: k.slice(), pics: new Map(), picH: [1, ...k.map(() => 1)], picN: [1, ...k.map(() => 1)], picCut: [0, ...k.map(() => 0)], picA: [1, ...k.map(() => 1)], picFps: [0, ...k.map(() => 0)] }; this.skies = skies; this.at = at;
     this.inPool = inPool;
     this.shared = shared;
     const s = scene.settings || {}; this.scene = scene; this.set = Object.fromEntries(Object.entries(SECTOR_SETTINGS).map(([k, v]) => [k, { ...v, ...s[k] }]));
@@ -112,15 +113,18 @@ export class SectorBaker {
     for (const n of ['vCell', 'vLo', 'vHi', 'vNear', 'vSmall', 'vFrom', 'vT', 'vB', 'vKid', 'vFirst']) L[n] = new Array(seen).fill(0);
     for (const n of ['gE', 'gX0', 'gX1', 'gL0', 'gL1', 'gS', 'gD', 'gU', 'gV', 'gP', 'skirt']) L[n] = new Array(parts).fill(0);
     for (const n of ['wX', 'wY', 'wZ', 'wC', 'wS', 'wLo', 'wHi', 'wT', 'wB', 'wP', 'wNext', 'wFrom', 'wTo', 'wCur']) L[n] = new Array(views + 1).fill(0);
-    for (const n of ['tO', 'tZ', 'tNext']) if (L[n]) throw new Error(`Two lists of the engine are called ${n}`); else L[n] = new Array(scene.objects.length * views + 1).fill(0);
+    const TMAX = (scene.objects.length * 3 + 6) * views; for (const n of ['tO', 'tZ', 'tNext', 'tCut', 'tCuts']) if (L[n]) throw new Error(`Two lists of the engine are called ${n}`); else L[n] = new Array(TMAX).fill(0);
     L.stack = new Array(nodes.length + 4 + views).fill(0);
     const ROWS = 360 / ROWH; L.rowL = new Array(ROWS + 2).fill(0); L.rowR = new Array(ROWS + 2).fill(0);
     // things
-    list('iX', 'iY', 'iZ', 'iRX', 'iRY', 'iRZ', 'iSX', 'iSY', 'iSZ', 'iVis', 'iLive', 'iPic', 'iOn', 'butO', 'oFlat', 'oGlow', 'solidO', 'hX', 'hY', 'hZ', 'cX', 'cY', 'cZ'); const { pics, picH, picN, picFps } = this.shared; Object.assign(L, { picH, picN, picFps });
+    list('iX', 'iY', 'iZ', 'iRX', 'iRY', 'iRZ', 'iSX', 'iSY', 'iSZ', 'iVis', 'iLive', 'iPic', 'iOn', 'butO', 'oFlat', 'oGlow', 'solidO', 'hX', 'hY', 'hZ', 'cX', 'cY', 'cZ'); const { pics, picH, picN, picFps, picCut, picA } = this.shared; Object.assign(L, { picH, picN, picFps, picCut, picA });
     this.picture = name => {
       if (!name || name === 'none') return 0; if (pics.has(name)) return pics.get(name); const own = scene.assets?.images?.[name];
       const cs = own ? (own.frames || [own.data]).map((d, i) => ({ name: 'thing ' + name + (i ? ' ' + (i + 1) : ''), data: Uint8Array.from(atob(d), x => x.charCodeAt(0)), format: own.format, res: 1, cx: own.w / 2, cy: own.h })) : pictureOf(name) && Array.from({ length: PICTURES[name].frames || 1 }, (_, i) => pictureOf(name, i)); if (!cs) return -1;
-      pics.set(name, this.costumes.length + 2); for (const c of cs) { this.costumes.push(c); L.picH.push(own ? own.h : PICTURES[name].h); L.picN.push(cs.length); L.picFps.push((own || PICTURES[name]).fps || 0); this.pictures++; } return pics.get(name);
+      pics.set(name, this.costumes.length + 2); for (const c of cs) { this.costumes.push(c); L.picH.push(own ? own.h : PICTURES[name].h); L.picN.push(cs.length); L.picFps.push((own || PICTURES[name]).fps || 0); picCut.push(0); picA.push(own ? own.w / own.h : 100 / PICTURES[name].h); this.pictures++; }
+      // the same in strips, for when only a part of the thing is behind something
+      const first = this.costumes.length - cs.length; for (const [i, c] of cs.entries()) { const strips = stripsOf(c, CUTS, own ? own.w : 100, own ? own.h : PICTURES[name].h); if (!strips) break; picCut[first + 1 + i] = this.costumes.length + 2; for (const t of strips) { this.costumes.push(t); L.picH.push(own ? own.h : PICTURES[name].h); L.picN.push(1); L.picFps.push(0); picCut.push(0); picA.push(1); } }
+      return pics.get(name);
     };
     scene.objects.forEach((o, i) => {
       for (const [l, k, d] of [['iX', 'x', 0], ['iY', 'y', 0], ['iZ', 'z', 0], ['iRX', 'rx', 0], ['iRY', 'ry', 0], ['iRZ', 'rz', 0], ['iSX', 'sx', 1], ['iSY', 'sy', 1]]) L[l].push(+(o[k] ?? d)); L.iSZ.push(+(o.sx ?? 1));
@@ -132,9 +136,9 @@ export class SectorBaker {
     L.oOn = L.iOn.slice(); for (const k of ['oGround', 'oCell', 'oCX', 'oCZ', 'oPress', 'oPressed']) L[k] = new Array(scene.objects.length).fill(0);
     const some = Z.list.length > 0, n = scene.objects.length; L.allStop = L.solidO.slice(); L.allBut = L.butO.slice(); L.hereO = new Array(some ? n : 0).fill(0); L.isHere = new Array(some ? n : 0).fill(0); L.skyD = [];
     const DIM = SHADES / Math.max(1, this.set.light.distance), fov = Math.max(30, Math.min(120, this.set.camera.fov)); this.set.camera.fov = fov;
-    const clouds = particleLists(L, scene.objects, () => true, (name, own) => { if (!own) return (n => ({ n, frames: picN[n - 1], high: picH[n - 1] }))(this.picture(name)); const k = '@' + own.name; if (!pics.has(k)) { pics.set(k, this.costumes.push(own) + 1); picH.push(64); picN.push(1); picFps.push(0); } return { n: pics.get(k) }; });
+    const clouds = particleLists(L, scene.objects, () => true, (name, own) => { if (!own) return (n => ({ n, frames: picN[n - 1], high: picH[n - 1] }))(this.picture(name)); const k = '@' + own.name; if (!pics.has(k)) { pics.set(k, this.costumes.push(own) + 1); picH.push(64); picN.push(1); picFps.push(0); picCut.push(0); picA.push(1); } return { n: pics.get(k) }; });
     this.nearFaces = edges.filter(e => !e.to).length;
-    this.consts = { ...zoned, ...this.skies.consts(this.at, L), ...clouds, FOG: 0, OPEN: R.some(r => r.sky) ? 1 : 0, LEVELS: 1, FOGK: 1, NCLIP: 0, SPRITES: 0, NOBJ: scene.objects.length, NSEC: R.length, NCELL: cells.length, ROOT: root, NSOLID: L.solidO.length, NPORT: portals.length, NBUT: L.butO.length, VIEWS: views, PLATE: this.color('#4a4e58'), OFF: this.color('#e0483a'), ON: this.color('#58e078'), SHADES, DIM, ROWH, NEAR, STEP: 0.5, COLW: Math.max(2, Math.min(12, Math.round(this.set.render.column))), ADAPT: this.set.render.adapt ? 1 : 0, MOVING: L.mFr.some(n => n > 1) ? 1 : 0, MOVES: 1, NF: this.nearFaces, NV: edges.length };
+    this.consts = { ...zoned, ...this.skies.consts(this.at, L), ...clouds, FOG: 0, OPEN: R.some(r => r.sky) ? 1 : 0, LEVELS: 1, FOGK: 1, NCLIP: 0, SPRITES: 0, NOBJ: scene.objects.length, NSEC: R.length, NCELL: cells.length, ROOT: root, NSOLID: L.solidO.length, NPORT: portals.length, NBUT: L.butO.length, VIEWS: views, PLATE: this.color('#4a4e58'), OFF: this.color('#e0483a'), ON: this.color('#58e078'), SHADES, DIM, CUTS, TMAX, ROWH, NEAR, STEP: 0.5, COLW: Math.max(2, Math.min(12, Math.round(this.set.render.column))), ADAPT: this.set.render.adapt ? 1 : 0, MOVING: L.mFr.some(n => n > 1) ? 1 : 0, MOVES: 1, NF: this.nearFaces, NV: edges.length };
     return this;
   }
   finish() {

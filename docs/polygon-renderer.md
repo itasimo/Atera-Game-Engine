@@ -58,8 +58,8 @@ So the color of a face, with its fog, is one sum and one item of a list.
 What is far must be painted first. Sorting by distance goes wrong when a long wall meets a small thing, so `order.js` builds a **BSP tree**: planes that keep the static objects apart.
 - At each step it tries the sides of the objects, and the planes of their faces if those are not enough. The best one splits the list evenly. Objects can stick out by 0.06 units freely, and by 0.35 at a price.
 - Pieces of a convex shape that are all on the outside of each other need no plane: they never cover one another.
-- 8 to 80 small things that are mostly apart, like a forest, stay together and are sorted by distance. A plane for each one would cost more.
-- A ramp, or a turned box, adds its slanted sides to the tree, so what stands on it comes out in front.
+- 8 to 80 small things that are apart, right on top of each other like leaves on a trunk, or so much inside each other that no plane divides them, stay together and are sorted by distance. A plane for each one would cost more.
+- When no plane works, up to 24 objects are compared in pairs during the game, in the way described below for movable ones.
 
 Compared with a real depth buffer over 60 views, wrong pixels went from 1.34% to 0.09% in the House, and from 0.10% to 0.00% in Coin Island.
 
@@ -99,7 +99,13 @@ y' = (m4·x + m5·y + m6·z) / depth
 ```
 
 ### 1. Order: `arrange`
-Each movable object goes down the tree, one test per plane, to the place where it is. Then the tree is walked with a stack, the side of the camera first. The result, `todo`, is all the objects from near to far. On the way it drops:
+Each movable object goes down the tree, one test per plane, to the place where all of it is, or to a plane that goes through it. In that case its centre is not enough: the centre of a player behind a low wall can be higher than the wall. So `between` compares its box with those of the objects on both sides of the plane.
+- If two boxes are apart along an axis, only the one on the side of the camera can cover the other. If they are not apart along any, the side where they are least inside each other decides; for a ramp or a turned box, one of its real sides.
+- The object goes after all that covers it and before all that it covers. If the tree has two of those the other way round, the ones that cover it are moved too.
+
+In 540 random views of 12 random maps, and in 480 of six example games, the pixels wrong because of a movable box went from 1.1% of the screen in the worst view to less than 0.1% (`node bench/movers.mjs`). It costs 0 to 2% more blocks, 5% in Villages, which has many movable objects.
+
+ Then the tree is walked with a stack, the side of the camera first. The result, `todo`, is all the objects from near to far. On the way it drops:
 - parts of the tree that the current cell cannot see (one item of a list);
 - parts of a zone that is away;
 - groups of six or more objects whose sphere is out of view;
@@ -153,6 +159,6 @@ Solid static objects are in a grid seen from above, and each cell also has the o
 
 ## Limits
 - About 700 visible faces near the camera. A slower computer has room for less.
-- The order is approximate for objects that go through each other by more than 0.35 units, for hollow meshes, and for long movable objects, whose centre alone decides the place.
+- The order is approximate for objects that go through each other by more than 0.35 units, for hollow meshes, and for long movable objects that are turned.
 - Shadows of movable objects are round.
 - Baked light has steps between a face and the next: the pen cannot shade a face.

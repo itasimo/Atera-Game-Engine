@@ -36,7 +36,7 @@ In the game only the faces that can be seen from there are tested, and the corne
 ## Movable meshes
 The corners stay in the space of the object. Each frame its matrix is joined with the one of the camera, all corners are projected, and each face that is in view gets its shade from `n · light`.
 
-- The place in the drawing order comes from the centre: it goes down the tree of the static objects. For long things, use two shorter ones.
+- The place in the drawing order comes from the box around it, compared with those of the objects near it. For long things that turn, use two shorter ones.
 - They do not cast shadows on the scene, but have a **round shadow**: one stamp out of 12, from flat to round, on the highest solid thing below. The ground is looked for again only after the object has moved.
 - Far away they are one stamp too, turned by choosing another picture. That needs the tilt it had at the start; if a script tilts it, the simpler mesh is used.
 

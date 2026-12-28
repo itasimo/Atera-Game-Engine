@@ -93,7 +93,7 @@ The same scene can take 5 ms on one computer and 40 on another. So a game measur
 **After each frame.** `load` is the time of the *faster* of the last two, so that one hiccup of the browser changes nothing.
 - Above 28 ms: `grain`, and when that is at its end `detail`, is multiplied by `load / 26`. One step is about enough, because the time is nearly in proportion.
 - Below 25 ms: detail comes back first, then textures, by 0.4 to 0.5% for each ms that is left, so nobody sees a jump.
-- Polygon 3D, ten frames in a row above 28 ms with `detail` at its end: `strain` goes to 40, and static objects use a version without the cuts made for the light (`oRough`). Below 13 ms it goes down by 0.2 a frame, and under 10 the shadows are back. The two limits are far from each other because the cuts can take up to half of a frame: with near ones the shadows would come and go.
+- Polygon 3D, ten frames in a row above 28 ms with `detail` at its end: `strain` goes to 40, and static objects use a version without the cuts made for the light (`oRough`). When `detail` is back at 1 and a frame takes less than `rest`, it goes down by 0.2 a frame, and under 10 the shadows are back. `rest` is 22 ms the first time, and 4 less each time the shadows had to go again, down to 10: the cuts can take up to half of a frame, and the shadows must not come and go.
 - If the camera turned more than 1.5° in this frame, `load` counts 10% more.
 
 **During a frame**, when it is known what is in view and nothing is painted yet, this same frame can get simpler:

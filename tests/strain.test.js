@@ -14,3 +14,10 @@ test('a computer that is too slow gets floors without the cuts of the shadows', 
   let late = 0; V('strain').value = 0; const tick = P.pen_clear, days = P.sensing_dayssince2000; P.sensing_dayssince2000 = function (a, u) { return days.call(this, a, u) + late / 86400000; }; P.pen_clear = function (a, u) { late += 60; return tick.call(this, a, u); }; for (const t of vm.runtime.targets) t.blocks.resetCache();
   for (let i = 0; i < 40; i++) vm.runtime._step(); assert.ok(V('strain').value > 9, String(V('strain').value));
 });
+
+test('the shadows come back when there is time again', async () => {
+  const vm = await loadVM(exportSb3(coinGame(), { quick: true }).data); vm.greenFlag(); const V = n => vm.runtime.targets.flatMap(t => Object.values(t.variables)).find(v => v.name === n);
+  for (let i = 0; i < 5; i++) vm.runtime._step(); V('strain').value = 11; V('rest').value = 1e6; V('detail').value = 1; const days = vm.runtime._primitives.sensing_dayssince2000, still = days.call({}, {}, {}); let n = 0;
+  vm.runtime._primitives.sensing_dayssince2000 = () => still + ++n * 0.004 / 86400; for (const t of vm.runtime.targets) t.blocks.resetCache(); // each frame takes 4 ms
+  for (let i = 0; i < 12; i++) vm.runtime._step(); assert.equal(+V('strain').value, 0);
+});

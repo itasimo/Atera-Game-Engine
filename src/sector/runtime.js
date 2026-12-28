@@ -474,6 +474,34 @@ function lines(g, top, low, mat, light) {
 }
 
 // ------------------------------------------------------------------ things
+/** Which of the cells in view, first + 1 to end, is cell c? 0: none. */
+function slotOf(c, first, end) {
+  "inline";
+  let k = $at(seq, c);
+  if (k > end || k <= first) k = 0; else if (!($at(vCell, k) == c)) k = 0;
+  return k;
+}
+/** Thing o is painted with cell k, in order of distance: all of it, or n strips of its picture. */
+function putThing(o, k, z, from, n) {
+  if (k > 0) if (nt < TMAX) {
+    nt += 1;
+    $put(tO, nt, o); $put(tZ, nt, z); $put(tCut, nt, from); $put(tCuts, nt, n);
+    let i = $at(vFirst, k), before = 0;
+    $until(i == 0 || $at(tZ, i) < z, () => { before = i; i = $at(tNext, i); });
+    $put(tNext, nt, i);
+    if (before) $put(tNext, before, nt); else $put(vFirst, k, nt);
+  }
+}
+/** Is there nothing just in front of this point of thing o? off: how far from its centre, to the right. */
+function openTo(o, off, z) {
+  const x = $at(oX, o) + cy * off, w = $at(oZ, o) - sy_ * off, y = $at(oY, o) + 0.05;
+  let t = 0.15, ok = 1;
+  $repeat(4, () => {
+    if (ok) if (t < z) { const d = cellAt(x + (eyeX - x) * t / z, w + (eyeZ - w) * t / z); if (d > 0) { if ($at(sF, $at(cS, d)) > y) ok = 0; } else ok = 0; }
+    t *= 2;
+  });
+  return ok;
+}
 /** Put every thing that this view can see in the list of its cell, from far to near. */
 function sortThings(k0) {
   const first = $at(wFrom, k0), end = $at(wTo, k0);
@@ -489,33 +517,56 @@ function sortThings(k0) {
     if (PARTS) if ($at(oPt, o) > 0) wide = $at(ptR, $at(oPt, o)) * $at(oSY, o) + $at(oPtE, o);
     const px = $at(oX, o) - eyeX, pz = $at(oZ, o) - eyeZ, z = sy_ * px + cy * pz;
     if (z > 0.2) {
-      const s = F / z, w = Math.min(wide, 0.6), x = (cy * px - sy_ * pz) * s;
+      const s = F / z, x = (cy * px - sy_ * pz) * s;
+      let w = Math.min(wide, 0.6);
       if (x - wide * s < hi) if (x + wide * s > lo) {
         whereIs(o);
         const c = $at(oCell, o);
-        let k = 0;
-        if (c > 0) { k = $at(seq, c); if (k > end || k <= first) k = 0; else if (!($at(vCell, k) == c)) k = 0; }
+        let k = 0, across = 0;
+        if (c > 0) k = slotOf(c, first, end);
+        const cut = $at(picCut, $at(oPic, o)) > 0 && $at(oFlat, o) == 0;
+        if (cut) w = $at(picA, $at(oPic, o)) * $at(oSY, o) / 2;
         if (c > 0) {
-          // when it sticks out into another cell, it goes with the one that is painted last, or half of it would be painted over
           let e = $at(cE, c);
           const ox = $at(oX, o), oz = $at(oZ, o);
           $repeat($at(cEN, c), () => {
             e += 1;
             const to = $at(eTo, e);
             if (to > 0) if ($at(eD, e) - $at(eNX, e) * ox - $at(eNZ, e) * oz < Math.abs($at(eNX, e) * cy - $at(eNZ, e) * sy_) * w) {
-              const j = $at(seq, to);
-              if (j <= end) if (j > first) if ($at(vCell, j) == to) if (k == 0 || j < k) k = j;
+              if (cut) across = 1;
+              else { // what cannot be cut goes with the cell that is painted last, or half of it would be painted over
+                const j = slotOf(to, first, end);
+                if (j > 0) if (k == 0 || j < k) k = j;
+              }
             }
           });
         }
-        if (k > 0) {
-          nt += 1;
-          $put(tO, nt, o); $put(tZ, nt, z);
-          let i = $at(vFirst, k), before = 0;
-          $until(i == 0 || $at(tZ, i) < z, () => { before = i; i = $at(tNext, i); });
-          $put(tNext, nt, i);
-          if (before) $put(tNext, before, nt); else $put(vFirst, k, nt);
-        }
+        if (across) {
+          // it sticks out into another cell: each strip of the picture is painted with the cell where it is, so that what is in front of that strip covers it
+          const own = k, y = $at(oY, o);
+          let i = 0, from = 1, now = 0, at = w / CUTS - w;
+          $repeat(CUTS, () => {
+            i += 1;
+            const d = cellAt($at(oX, o) + cy * at, $at(oZ, o) - sy_ * at);
+            let j = own;
+            // rock, high steps and low ceilings do not cut it when they are behind: there it is in front of them, like the rest of it
+            if (d > 0) if (d != c) {
+              const q = $at(cS, d), there = slotOf(d, first, end);
+              if ($at(sF, q) < y + STEP && $at(sC, q) > y + STEP) j = there;
+              else if (there > 0) if (own == 0 || there < own) j = there;
+            }
+            if (i == 1) now = j;
+            if (j != now) {
+              // columns of the wall behind are round and a little wider than the cell: the one painted last also has the strip next to it, if nothing is in front of that
+              const wide_ = now > 0 && j > 0;
+              if (wide_ && j < now) { putThing(o, now, z, from, i - from); from = i; if (openTo(o, at - 2 * w / CUTS, z)) from -= 1; }
+              else { let more = 0; if (wide_) if (openTo(o, at, z)) more = 1; putThing(o, now, z, from, i - from + more); from = i; }
+              now = j;
+            }
+            at += 2 * w / CUTS;
+          });
+          if (from == 1) putThing(o, now, z, 1, 0); else putThing(o, now, z, from, CUTS + 1 - from);
+        } else putThing(o, k, z, 1, 0);
       }
     }
   }
@@ -535,7 +586,11 @@ function things(v, light) {
     else if ($at(oFlat, o)) flat(o, l);
     else {
       $goto((cy * ($at(oX, o) - eyeX) - sy_ * ($at(oZ, o) - eyeZ)) * s, hor + ($at(oY, o) - eyeY) * s);
-      $costume(p); $scale(100 * $at(oSY, o) * s / $at(picH, p)); $bright((1 - l) * (92 / SHADES)); $stamp();
+      if ($at(tCuts, i) > 0) {
+        p = $at(picCut, p) + $at(tCut, i) - 1;
+        $costume(p); $scale(100 * $at(oSY, o) * s / $at(picH, p)); $bright((1 - l) * (92 / SHADES)); $stamp();
+        $repeat($at(tCuts, i) - 1, () => { p += 1; $costume(p); $stamp(); });
+      } else { $costume(p); $scale(100 * $at(oSY, o) * s / $at(picH, p)); $bright((1 - l) * (92 / SHADES)); $stamp(); }
       $costume(none); $scale(1 / 0);
     }
     i = $at(tNext, i);

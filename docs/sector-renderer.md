@@ -73,7 +73,12 @@ Height, depth and place on the texture go on by adding. When a wall is inside th
 
 An opening is two pieces of wall, above and below it.
 
-**Things** are stamps, painted with the cell they are in, from far to near. One that sticks out into another cell goes with the cell that is painted last, or half of it would be covered.
+**Things** are stamps, painted with the cell they are in, from far to near. At export each picture is also cut into 6 vertical strips. When a thing sticks out into another cell, each strip is painted with the cell where it is, so a block or a corner in front hides only what is behind it. The other things are still one stamp.
+- A step that is too high, or a low ceiling, does not cut a thing that is in front of it.
+- Where two cells meet, one strip is painted twice if nothing is in front of it: the round columns of the wall behind would leave a line.
+- JPEG pictures are not cut. They go with the cell that is painted last. Atera makes PNG when you import a picture.
+
+On 16 random maps, points of a picture painted over what hides them went from 1.25% to 0.03%, with 0.6 to 1% more blocks (`node bench/things.mjs`).
 
 Under everything there is a dot as big as the stage, in the color of the floor in the dark. If a pixel between two far borders is left out, nobody sees it.
 

@@ -50,28 +50,26 @@ function extremes(pts) {
   for (let y = 0; y < 18; y++) for (const h of [-1, -0.8, -0.4, 0, 0.4, 0.8, 1]) { const a = y * Math.PI / 9, w = [Math.sin(a) * Math.sqrt(1 - h * h), h, Math.cos(a) * Math.sqrt(1 - h * h)]; let b = null, m = -1e9; for (const p of pts) { const d = dot(p, w); if (d > m) { m = d; b = p; } } out.add(b); }
   return [...out];
 }
-const scattered = list => list.every(a => a.r < 3) && list.reduce((s, a, i) => s + list.filter((b, j) => j > i && Math.hypot(...a.c.map((v, k) => v - b.c[k])) < 0.6 * (a.r + b.r)).length, 0) <= list.length / 3;
-const T = 0.06, MOST = 0.35; // how much objects may enter each other: freely, and at most
+/** Is there a side of one of the two that keeps them apart, or nearly? */
+const split = (a, b) => [0, 1, 2].some(k => a.lo[k] > b.hi[k] - MOST || b.lo[k] > a.hi[k] - MOST) || [[a, b], [b, a]].some(([p, q]) => p.sides.some(({ n, d }) => q.few.every(v => dot(n, v) > d - MOST)));
+/** Small things apart from each other, or one right on top of the other like leaves on a trunk. */
+const scattered = list => list.every(a => a.r < 3) && list.every((a, i) => list.every((b, j) => j <= i || Math.hypot(...a.c.map((v, k) => v - b.c[k])) > 0.6 * (a.r + b.r) || !split(a, b) || Math.hypot(a.c[0] - b.c[0], a.c[2] - b.c[2]) < 0.1 * (a.r + b.r)));
+const TOUCH = 0.05, T = 0.06, MOST = 0.35; // how much objects may enter each other: freely, and at most
 /**
  * @param records [{ id, layer, verts, faces }] static objects in world space
  * @returns lists for the game. Entry n of the tree is a plane (tA: entry on its positive side, tB: on the other) or, when
- * tA is 0, a place with objects tIds[tFrom + 1 ...]. tKind 0: they never cover each other; 1: sort their faces by distance.
+ * tA is 0, a place with objects tIds[tFrom + 1 ...]. tKind 0: they never cover each other; 1: sort their faces by distance; 2: compare them in pairs.
  */
 export function tree(records, layers) {
-  const t = { root: [], tX: [], tY: [], tZ: [], tD: [], tA: [], tB: [], tFrom: [], tCount: [], tKind: [], tR: [], tIds: [] }; for (const k of ['X', 'Y', 'Z']) t['tLo' + k] = [], t['tHi' + k] = [];
+  const t = { root: [], tX: [], tY: [], tZ: [], tD: [], tA: [], tB: [], tFrom: [], tCount: [], tKind: [], tAx: [], tUp: [], tLow: [], tR: [], tIds: [] }; for (const k of ['X', 'Y', 'Z']) t['tLo' + k] = [], t['tHi' + k] = [];
   const all = records.map(r => { const pts = [...new Set(r.faces.flatMap(f => f.v))].map(i => r.verts[i]); return { ...r, pts, ...bounds(pts), planes: hull(r.verts, r.faces, 0.01), few: extremes(pts) }; }).map(r => { const c = r.lo.map((v, k) => (v + r.hi[k]) / 2); return { ...r, c, sides: roomy(r), r: Math.max(...r.few.map(p => Math.hypot(...p.map((v, k) => v - c[k])))) }; });
   const add = () => { for (const k in t) if (k !== 'root' && k !== 'tIds') t[k].push(0); return t.tA.length; };
   const place = (n, list, kind) => {
     const i = n - 1, b = bounds(list.flatMap(r => [r.lo, r.hi])); t.tFrom[i] = t.tIds.length; t.tCount[i] = list.length; t.tKind[i] = kind; t.tIds.push(...list.map(r => r.id));
     if (list.length) ['X', 'Y', 'Z'].forEach((a, k) => { t['tLo' + a][i] = b.lo[k]; t['tHi' + a][i] = b.hi[k]; });
   };
-  // things can stand on a ramp, or in a corner beside a turned box: inside the box around it, but in front of one of its sides
-  const beside = (n, list, sides) => {
-    if (!sides.length) return place(n, list, 0); const i = n - 1, [{ n: v, d }, ...rest] = sides; [t.tX[i], t.tY[i], t.tZ[i], t.tD[i]] = [...v, d];
-    const a = add(); place(a, [], 0); const b = add(); beside(b, list, rest); t.tA[i] = a; t.tB[i] = b;
-  };
   const build = list => {
-    const n = add(), i = n - 1; if (list.length === 1 && list[0].sides?.length) { beside(n, list, list[0].sides); return n; }
+    const n = add(), i = n - 1; 
     if (list.length < 2) { place(n, list, list.length && (!list[0].planes || list[0].sprite) ? 1 : 0); return n; }
     // pieces of one convex object can stay together
     if (!list.some(r => r.sides?.length) && list.every(r => r.planes) && list.every(r => r.planes.every(({ n, d }) => list.every(q => q === r || q.pts.every(p => dot(n, p) < d + 1e-3))))) { place(n, list, 0); return n; }
@@ -82,16 +80,23 @@ export function tree(records, layers) {
     let best = null; const flat = list.filter(r => r.sprite), test = (n, d) => {
       let a = 0, out = 0; const side = [];
       for (const r of list) { let lo = 1e9, hi = -1e9; for (const p of r.few) { const z = dot(n, p) - d; if (z < lo) lo = z; if (z > hi) hi = z; } const up = lo + hi > 0, over = up ? -lo : hi; if (over > MOST) return; if (over > out) out = over; side.push(up); if (up) a++; }
-      if (!a || a === list.length) return; const cost = Math.max(a, list.length - a) / list.length + (out > T ? 1 + out * 4 : 0) + (n[1] < 0.9 && flat.some(r => Math.abs(dot(n, r.c) - d) < r.wide) ? 0.6 : 0); if (!best || cost < best.cost) best = { n, d, cost, side };
+      if (!a || a === list.length) return; const cost = Math.max(a, list.length - a) / list.length + (out > T ? 1 + out * 4 : 0) + (n[1] < 0.9 && flat.some(r => Math.abs(dot(n, r.c) - d) < r.wide) ? 0.6 : 0); if (!best || cost < best.cost) best = { n, d, cost, side, out };
     };
     // between two sprites the plane goes half way: who walks close to one of them has to be on its side, and there the distance decides
     if (flat.length) for (const k of [0, 2]) { const e = [0, 0, 0], by = [...list].sort((a, b) => a.c[k] - b.c[k]); e[k] = 1; by.forEach((r, j) => { if (j && r.lo[k] > by[j - 1].hi[k]) test(e, (r.lo[k] + by[j - 1].hi[k]) / 2); }); }
     for (let k = 0; k < 3; k++) { const e = [0, 0, 0]; e[k] = 1; const at = [...new Set(list.flatMap(r => [r.lo[k], r.hi[k]]).map(v => Math.round(v * 1000) / 1000))].sort((a, b) => a - b); for (let j = 0; j < at.length; j++) { test(e, at[j]); if (j && at[j] - at[j - 1] < 2 * MOST) test(e, (at[j] + at[j - 1]) / 2); } }
     if (!best || best.cost > 1) for (const r of list) if (r.planes && r.planes.length < 13) for (const { n, d } of r.planes) test(n, d);
-    if (!best) { place(n, list, 1); return n; }
-    const near = list.filter((_, j) => best.side[j]), far = list.filter((_, j) => !best.side[j]);
+    const pairs = most => list.length <= most && list.every((a, i) => list.every((b, j) => j <= i || split(a, b)));
+    if (!best) { place(n, list, pairs(24) ? 2 : 1); return n; }
+    if (best.cost > 1 && best.out > T && pairs(14)) { place(n, list, 2); return n; } // rather than a plane that some of them go through
+    let near = list.filter((_, j) => best.side[j]), far = list.filter((_, j) => !best.side[j]);
     // big groups get a sphere around them (kept in tLo), so the game can skip those out of view all at once
     if (list.length >= 6) { const b = bounds(list.flatMap(r => [r.lo, r.hi])), c = b.lo.map((v, k) => (v + b.hi[k]) / 2); t.tR[i] = Math.max(...list.flatMap(r => r.few.map(p => Math.hypot(...p.map((v, k) => v - c[k]))))); ['X', 'Y', 'Z'].forEach((a, k) => { t['tLo' + a][i] = c[k]; }); }
+    // a plane across an axis: the game can tell with one number, and see if a movable object goes through it. Always with the positive side first
+    const ax = best.n.findIndex(v => Math.abs(v) > 0.99999); if (ax >= 0) { t.tAx[i] = ax + 1; if (best.n[ax] < 0) { best.n = best.n.map(v => -v || 0); best.d = -best.d; near = [far, far = near][0]; } }
+    // where one side really ends: things may stick out a little beyond the plane
+    if (ax < 0) t.tAx[i] = 4;
+    t.tUp[i] = Math.max(best.d, ...far.flatMap(r => r.few.map(p => dot(best.n, p)))) - TOUCH; t.tLow[i] = Math.min(best.d, ...near.flatMap(r => r.few.map(p => dot(best.n, p)))) + TOUCH;
     [t.tX[i], t.tY[i], t.tZ[i], t.tD[i]] = [...best.n, best.d]; const a = build(near), b = build(far); t.tA[i] = a; t.tB[i] = b; return n;
   };
   for (let l = 0; l < layers; l++) t.root.push(build(all.filter(r => r.layer === l)));
