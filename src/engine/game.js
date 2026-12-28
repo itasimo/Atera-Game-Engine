@@ -19,13 +19,15 @@ const pen = (op, i) => B.stack('pen_' + op, i);
 const HUGE = B.reporter('operator_divide', { NUM1: 1, NUM2: 0 }, {}); // infinite size: no stage fencing
 import { BOARD, SAVE_LISTS, saveApi, saveRuntime } from './save.js';
 import { touchControls } from './touch.js';
+import { withComponents, idsOf } from './components.js';
+import { Screens } from './screens.js';
+import { SkySet, SKIES } from './sky.js';
+import { worldOf } from './world.js';
 const LATE = ['ramp', 'sky', 'lStep', 'lGain', 'lMax']; // filled once every color used by scripts is known
 const at = (l, i) => B.item(l, i);
 const KEYS = { left: 'left arrow', right: 'right arrow', up: 'up arrow', down: 'down arrow', arrowleft: 'left arrow', arrowright: 'right arrow', arrowup: 'up arrow', arrowdown: 'down arrow' };
 
-/** Objects matching a tag: same tag, same name, or numbered copies ("Coin 1", "Coin_2"). */
-export const idsOf = (scene, tag) => scene.objects.map((o, i) => [o, i + 1]).filter(([o]) => o.tag === tag || o.name === tag || (o.name.startsWith(tag) && /^[ _-]?\d+$/.test(o.name.slice(tag.length)))).map(([, i]) => i);
-
+export { idsOf };
 /** Is the key held, or its button on the screen? */
 const held = (touch, k) => { const key = B.reporter('sensing_keypressed', { KEY_OPTION: k }, {}), v = touch?.keys.get(k); return v ? B.or(key, B.eq(B.V(v), 1)) : key; };
 function makeApi(scene, baker, S) {
@@ -80,6 +82,15 @@ function makeApi(scene, baker, S) {
   const loaded = o => B.or(B.eq(at('zOf', o), 0), B.eq(at('zOn', at('zOf', o)), 1));
   const zone = (cx, a, n, change) => { const name = str(cx, a[0], 'The name of the zone'), i = Z.list.findIndex(z => z.name === name); if (i < 0) cx.fail(`There is no zone called "${name}"`, n); if (change && Z.list[i].auto) cx.fail(`Zone "${name}" is loaded by distance: set its Loading to "By scripts" to use this`, n); return i + 1; };
   const zoneTo = on => ({ type: null, fn: (cx, a, n) => { const i = zone(cx, a, n, true), f = cx.globals.get('zoneSet'); f.used = true; cx.emit(B.call(cx.procOf(f), [i, on])); return ''; } });
+  // screens, films, skies, movements
+  const { ui, skies } = S, engine = (cx, name) => B.V(cx.slot(cx.globals.get(name))), screen = (cx, a, n) => { const name = str(cx, a[0], 'The name of the screen'), i = ui.names.indexOf(name) + 1; if (!i) cx.fail(`There is no screen called "${name}"${ui.names.length ? ': ' + ui.names.join(', ') : ''}`, n); return i; };
+  const screenTo = on => ({ fn: (cx, a, n) => { call(cx, 'screenSet', [screen(cx, a, n), on]); } }), haltTo = v => ({ fn: cx => { S.uses.halt = true; call(cx, 'setHalt', [v]); } });
+  const oneOf = (cx, list, key, what) => { const has = o => !!scene.objects[o - 1]?.[key]; return (on, prop) => ({ fn: (cx, o, a, n) => { const i = cx.expr(o); if (typeof i === 'number' ? !has(i) : !scene.objects.some(q => q[key])) cx.fail(`${typeof i === 'number' ? `"${nameOf(i)}"` : 'Nothing in the scene'} has no ${what}: add it in its Details`, n); cx.emit(B.setItem(list, i, on)); } }); };
+  const motions = oneOf(null, 'oMove', 'motion', 'movement'), colorings = oneOf(null, 'oTint', 'colors', 'colors that change');
+  // one of these colors, by number from 0
+  const shades = (cx, a, n, base) => { if (a.length < 3) cx.fail('It needs a number and at least two colors: self.tint(k, #ff0000, #0000ff)', n); const cs = a.slice(1).map(hexOf); if (cs.some(c => !c)) cx.fail('Colors must be written directly, like #ff8800: the engine prepares their shades in advance', n); const l = cx.list(cx.unique('shades'), cs.map(base)); return at(l, B.add(cx.expr(a[0]), 1)); };
+  const tintRoom = (list, base) => ({ fn: (cx, o, a, n) => { const [i] = [cx.expr(o)]; cx.emit(B.setItem(list, i, shades(cx, a, n, base(i)))); } }), roomColor = (list, base) => ({ type: 'str', list, setNode: (cx, o, n) => { const c = hexOf(n); if (!c) cx.fail('Colors must be written directly, like #ff8800', n); cx.emit(B.setItem(list, o, base(o)(c))); } });
+  const wallOf = i => c => baker.wall(typeof i === 'number' && rooms[i - 1]?.wall || 'brick', c), flatOf = () => c => baker.color(c);
   const op1 = (f, type) => ({ type, fn: (cx, a, n) => { if (a.length !== 1) cx.fail('One value expected', n); return f(cx.expr(a[0])); } });
   const mathFn = name => ({ fn: (cx, a, n) => cx.math(name, a, n) });
   const trig = name => op1(e => B.mathop(name, e));
@@ -115,6 +126,7 @@ function makeApi(scene, baker, S) {
     $bright: { fn: (cx, a) => { cx.emit(B.stack('looks_seteffectto', { VALUE: cx.expr(a[0]) }, { EFFECT: 'BRIGHTNESS' })); } },
     $ghost: { fn: (cx, a) => { cx.emit(B.stack('looks_seteffectto', { VALUE: cx.expr(a[0]) }, { EFFECT: 'GHOST' })); } },
     $stamp: { fn: cx => { cx.emit(pen('stamp')); } },
+    $screens: { fn: cx => { if (S.ui.list.length) cx.emit(B.stack('event_broadcast', { BROADCAST_INPUT: 'screens' })); } },
     $hudChanged: { fn: cx => { cx.emit(B.stack('event_broadcast', { BROADCAST_INPUT: 'hud' })); } },
     $ms: { fn: () => B.mul(B.sub(B.reporter('sensing_dayssince2000', {}, {}), B.V('clock')), 86400000) }, // since the start of the frame
     $len: { fn: (cx, a) => B.strlen(cx.expr(a[0])) },
@@ -138,7 +150,7 @@ function makeApi(scene, baker, S) {
         'camera.x': V('camX'), 'camera.y': V('camY'), 'camera.z': V('camZ'), 'camera.yaw': V('camYaw'), 'camera.pitch': V('camPitch'), 'camera.fov': V('camFov'), 'camera.far': V('camFar'),
         'camera.rx': V('camPitch'), 'camera.ry': V('camYaw'),
         'mouse.x': mouse('sensing_mousex'), 'mouse.y': mouse('sensing_mousey'), 'mouse.down': { type: 'bool', get: () => { const d = B.reporter('sensing_mousedown', {}, {}); return S.touch ? B.and(d, B.eq(B.V('touch hit'), 0)) : d; } }, username: mouse('sensing_username', 'str'),
-        PI: { const: Math.PI }, 'stats.faces': V('drawn', 'num', { readonly: true })
+        PI: { const: Math.PI }, 'sky.time': V('dayT'), paused: { type: 'bool', get: cx => { S.uses.halt = true; return B.gt(engine(cx, 'paused'), 0); } }, 'stats.faces': V('drawn', 'num', { readonly: true })
       },
       calls: {
         $ref: objRef, $touches: rt('touches', 'bool'),
@@ -206,6 +218,12 @@ function makeApi(scene, baker, S) {
         play: { fn: (cx, a) => { cx.emit(B.stack('sound_play', { SOUND_MENU: soundOf(cx, a) })); } },
         stopSounds: { fn: cx => { cx.emit(B.stack('sound_stopallsounds')); } },
         log: { fn: (cx, a) => { cx.list('console'); cx.emit(B.push('console', cx.expr(a[0]))); } },
+        showScreen: screenTo(1), hideScreen: screenTo(0), screenShown: { type: 'bool', fn: (cx, a, n) => B.eq(at('scOn', screen(cx, a, n)), 1) }, screenSeen: { type: 'bool', fn: (cx, a, n) => B.eq(at('scSee', screen(cx, a, n)), 1) }, clicked: { type: 'bool', fn: (cx, a, n) => { const v = a[0]?.type === 'Literal' && a[0].value, id = typeof v === 'number' ? v : ui.ids.get(v); if (!id) cx.fail(`There is no button "${v}": write clicked("Screen/Button")`, n); return B.eq(B.V('screen click'), id); } },
+        pauseGame: haltTo(1), resumeGame: haltTo(0),
+        playVideo: { fn: (cx, a, n) => { const name = str(cx, a[0], 'The name of the video'), i = ui.films.findIndex(f => f.name === name) + 1; if (!i) cx.fail(`There is no video called "${name}": import it in the Content Browser`, n); S.uses.film = true; cx.emit(B.set('film', i)); cx.emit(B.stack('event_broadcast', { BROADCAST_INPUT: 'film' })); } },
+        setSky: { fn: (cx, a, n) => { const name = str(cx, a[0], 'The name of the sky'), i = name ? skies.known.get(name) : 0; if (i === undefined) cx.fail(`There is no sky called "${name}". Skies: ${[...new Set([...Object.keys(scene.assets?.skies || {}), ...Object.keys(SKIES)])].join(', ')}`, n); call(cx, 'skyTo', [i, a[1] ? cx.expr(a[1]) : 2]); } },
+        penText: { type: null, fn: (cx, a, n, w) => texts.fn(cx, a, n, w) }, penRect: { type: null, fn: (cx, a, n, w) => rects.fn(cx, a, n, w) }, penBar: { type: null, fn: (cx, a, n, w) => bars.fn(cx, a, n, w) },
+        'camera.from': { fn: (cx, a) => { S.uses.camera = true; if (a.length !== 1) cx.fail('camera.from() needs the object to look from: camera.from($Eye)', a[0]); call(cx, 'setCamera', [cx.expr(a[0])]); } }, 'camera.back': { fn: cx => { S.uses.camera = true; call(cx, 'setCamera', [0]); } },
         restart: { fn: cx => { cx.emit(B.set('restart', 1)); } },
         loadZone: zoneTo(1), unloadZone: zoneTo(0), zoneLoaded: { type: 'bool', fn: (cx, a, n) => B.eq(at('zOn', zone(cx, a, n)), 1) },
         // the level changes at the end of the frame
@@ -225,10 +243,10 @@ function makeApi(scene, baker, S) {
         rx: prop('oRX', { moves: 2 }), ry: prop('oRY', { moves: 2 }), rz: prop('oRZ', { moves: 2 }), yaw: prop('oRY', { moves: 2 }), pitch: prop('oRX', { moves: 2 }), roll: prop('oRZ', { moves: 2 }),
         sx: prop('oSX', { moves: 1 }), sy: prop('oSY', { moves: 1 }), sz: prop('oSZ', { moves: 1 }),
         scale: { type: 'num', list: 'oSX', set(cx, o, v) { move(cx, o); if (!B.isLit(v) && v.op !== 'var') v = cx.spill(v); for (const l of ['oSX', 'oSY', 'oSZ']) cx.emit(B.setItem(l, o, v)); } },
-        intensity: prop('oPow', { moves: 1 }),
+        intensity: prop('oPow', { moves: 1 }), moving: prop('oMove', {}), coloring: prop('oTint', {}),
         visible: { list: 'oVis', type: 'bool', set(cx, o, v) { move(cx, o); setVis(cx, o, v); } }, grounded: prop('oGround', { type: 'bool', readonly: true }),
         color: { type: 'str', list: 'oMat', setNode: (cx, o, n) => setColor(cx, o, n) },
-        ...(rooms && { floor: roomProp('sF'), ceiling: zoned ? { ...roomProp('sC'), set(cx, o, v) { S.movingRooms.add(typeof o === 'number' ? o - 1 : 0); if (typeof o !== 'number') rooms.forEach((_, i) => S.movingRooms.add(i)); const f = cx.globals.get('setCeiling'); f.used = true; cx.emit(B.call(cx.procOf(f), [o, v])); } } : roomProp('sC'), light: roomProp('sL'), picture: { type: 'str', list: 'oPic', setNode: setPicture },
+        ...(rooms && { floorColor: roomColor('sFM', flatOf), ceilingColor: roomColor('sCM', flatOf), wallColor: roomColor('sWM', wallOf), floor: roomProp('sF'), ceiling: zoned ? { ...roomProp('sC'), set(cx, o, v) { S.movingRooms.add(typeof o === 'number' ? o - 1 : 0); if (typeof o !== 'number') rooms.forEach((_, i) => S.movingRooms.add(i)); const f = cx.globals.get('setCeiling'); f.used = true; cx.emit(B.call(cx.procOf(f), [o, v])); } } : roomProp('sC'), light: roomProp('sL'), picture: { type: 'str', list: 'oPic', setNode: setPicture },
           on: { list: 'oOn', type: 'bool', set(cx, o, v) { cx.emit(B.setItem('oOn', o, v)); } }, pressed: { list: 'oPressed', type: 'bool', readonly: true },
           open: { list: 'pOpen', type: 'bool', set(cx, o, v) { cx.emit(B.setItem('pOpen', o, v)); } }, to: { list: 'pTo', type: 'num', set(cx, o, v) { cx.emit(B.setItem('pTo', o, v)); } } })
       },
@@ -236,6 +254,8 @@ function makeApi(scene, baker, S) {
         forward: method('moveForward', null, { moves: 1, label: 'forward' }), right: method('moveRight', null, { moves: 1, label: 'right' }),
         slide: method('moveAndSlide', 'bool', { moves: 1, label: 'slide', hint: 'object.slide(dx, dy, dz)' }),
         lookAt: method('lookAt', null, { moves: 1, label: 'lookAt' }), distanceTo: method('distanceTo', 'num'), touches: method('touches', 'bool'), ...(rooms && { sees: method('sees', 'bool'), use: method('use', 'bool') }),
+        startMotion: motions(1), stopMotion: motions(0), startColors: colorings(1), stopColors: colorings(0),
+        ...(rooms ? { tintFloor: tintRoom('sFM', flatOf), tintCeiling: tintRoom('sCM', flatOf), tintWall: tintRoom('sWM', wallOf) } : { tint: { fn: (cx, o, a, n) => { const i = cx.expr(o); move(cx, i); const glow = typeof i === 'number' && !!scene.objects[i - 1].glow; cx.emit(B.setItem('oMat', i, shades(cx, a, n, c => baker.material(c, glow) + baker.mid))); } } }),
         ...(!rooms && {
           attach: { fn: (cx, o, a, n) => { if (a.length !== 1) cx.fail('attach() needs the object to attach it to: $Sword.attach($Hand)', n); const i = one(cx, o); move(cx, i); call(cx, 'attachTo', [i, cx.expr(a[0])]); } },
           detach: { fn: (cx, o) => { const i = cx.expr(o); move(cx, i); call(cx, 'detach', [i]); } },
@@ -303,13 +323,14 @@ function expandEvents(unit, scene, self, S) {
  * Bake and compile levels together: one engine, and the scripts and data of each.
  * @param list [{ scene, promoted: objects that scripts turned out to move, pools, mortal }]
  */
-function compileOnce(list, hide, { titles, first = 1, controls }) {
+function compileOnce(list, hide, { titles, first = 1, controls, ui, skies, at: only = 0 }) {
   const touch = controls?.on ? touchControls(controls, k => KEYS[k.toLowerCase()] || k.toLowerCase()) : null;
-  const hud = new Hud(), keys = new Set(), sector = list[0].scene.type === 'sector'; let shared, before = 0; const cx = new Compiler();
-  const levels = list.map(({ scene, promoted, pools, mortal, trees }) => {
-    const S = { mortal, pools: new Map(), pool: [], promoted, request: new Set(), listed: new Set(), movingRooms: new Set(), keys, messages: new Map(), anyMoved: false, hud, titles, touch };
+  const hud = new Hud(), keys = new Set(), sector = list[0].scene.type === 'sector', uses = {}; let shared, before = skies.costumes.length; const cx = new Compiler();
+  const levels = list.map(({ scene, promoted, pools, mortal, trees }, i) => {
+    const S = { mortal, pools: new Map(), pool: [], promoted, request: new Set(), listed: new Set(), movingRooms: new Set(), keys, messages: new Map(), anyMoved: false, hud, titles, touch, ui, skies, uses }, at = list.length > 1 ? i : only;
     for (const [name, ids] of pools) { S.pools.set(name, { first: S.pool.length, ids }); S.pool.push(...ids); }
-    const baker = sector ? new SectorBaker(scene, { shared, inPool: new Set(S.pool) }).bake() : new Baker(scene, { hide, before, inPool: new Set([...S.pool, ...[...trees.values()].flat()]) }).bake(promoted); baker.consts.LIVES = mortal.size ? 1 : 0;
+    const baker = sector ? new SectorBaker(scene, { skies, at, shared, inPool: new Set(S.pool) }).bake() : new Baker(scene, { skies, at, hide, before, inPool: new Set([...S.pool, ...[...trees.values()].flat()]) }).bake(promoted); baker.consts.LIVES = mortal.size ? 1 : 0;
+    baker.consts.NSCREEN = ui.list.length; for (const [k, l] of [['motion', 'oMove'], ['colors', 'oTint']]) baker.lists[l] = scene.objects.some(o => o[k]) ? scene.objects.map(() => 0) : [];
     if (sector) shared = baker.shared; else before += baker.costumes.length;
     const cam = baker.set.camera; baker.lists.pool = S.pool;
     ['sunX', 'sunY', 'sunZ'].forEach((k, i) => { baker.consts[k] = baker.sunHalf[i]; });
@@ -323,6 +344,7 @@ function compileOnce(list, hide, { titles, first = 1, controls }) {
   for (const k in fixed) cx.globalConst(k, fixed[k]);
   for (const k in vary) cx.globalVar(k, vary[k][first - 1]);
   for (const l of levels) for (const k in l.baker.lists) if (!cx.lists.has(k)) cx.globalList(k, []);
+  const uiLists = ui.lists(); for (const k in uiLists) cx.globalList(k, uiLists[k]); for (const v of ['loading', 'screen click', 'film']) cx.variable(v);
   for (const k of LATE) if (!cx.lists.has(k)) cx.globalList(k, []);
   const hudLists = hud.lists(); for (const [k, v] of Object.entries(hud.consts())) cx.globalConst(k, v);
   for (const k in hudLists) cx.globalList(k, hudLists[k], k === 'hudT' ? 'str' : 'num');
@@ -331,7 +353,7 @@ function compileOnce(list, hide, { titles, first = 1, controls }) {
   const font = buildFont();
   cx.globalList('glyphs', font.glyphs, 'str'); cx.globalList('glyphAt', font.at); cx.globalList('strokeX', font.x); cx.globalList('strokeY', font.y);
   const camera = {}; for (const k of ['camX', 'camY', 'camZ', 'camYaw', 'camPitch', 'camFov', 'camFar']) { camera[k] = 'first ' + k in fixed ? fixed['first ' + k] : B.V('first ' + k); cx.globalVar(k, levels[first - 1].baker.consts['first ' + k]); }
-  for (const k of ['dt', 'time', 'fps', 'restart']) cx.globalVar(k, 0); cx.globalVar('detail', 1); cx.globalVar('grain', 1); cx.globalVar('load', 0); cx.globalVar('took', 0); cx.globalVar('before', 0); cx.globalVar('found', 0); cx.globalVar('hurry', 1); cx.globalVar('yawWas', 0);
+  for (const k of ['dt', 'time', 'fps', 'restart']) cx.globalVar(k, 0); cx.globalVar('detail', 1); cx.globalVar('grain', 1); cx.globalVar('load', 0); cx.globalVar('took', 0); cx.globalVar('before', 0); cx.globalVar('found', 0); cx.globalVar('hurry', 1); cx.globalVar('yawWas', 0); cx.globalVar('onTop', 0);
   const engine = cx.addUnit({ name: 'engine', prefix: '', src: (sector ? sectorRuntime : runtime) + saveRuntime, runtime: true, api: { values: {}, calls: levels[0].api.runtime.calls, props: {}, methods: {} } });
 
   // scripts: one specialised copy per object, so `self` is a compile-time constant
@@ -342,7 +364,7 @@ function compileOnce(list, hide, { titles, first = 1, controls }) {
     if (src === undefined) throw new CompileError(`Script "${s.asset}" does not exist`, o.name);
     const self = i + 1;
     units.push(cx.addUnit({
-      name: s.asset, object: o.name, self, prefix: `${at ? titles[at] + '/' : ''}${o.name}.`, api: { values: api.user.values, calls: { ...api.runtime.calls, ...api.user.calls }, props: api.user.props, methods: api.user.methods }, consts: { self: { value: self, type: 'num' } }, src,
+      name: s.asset, object: o.name, self, always: !!o.always, prefix: `${at ? titles[at] + '/' : ''}${o.name}.`, api: { values: api.user.values, calls: { ...api.runtime.calls, ...api.user.calls }, props: api.user.props, methods: api.user.methods }, consts: { self: { value: self, type: 'num' } }, src,
       parse: text => {
         const ast = parseAteraScript(text);
         for (const d of ast.body) if (d.type === 'VariableDeclaration' && d.declarations[0].prop) {
@@ -375,12 +397,14 @@ function compileOnce(list, hide, { titles, first = 1, controls }) {
     for (const [i, calls] of by) if (mortal.has(i)) to(i).push(B.ifElse(B.eq(at('oLive', i), 1), calls)); else to(i).push(...calls);
     return out.map(s => s.g ? B.ifElse(B.eq(at('zOn', s.z), 1), s.g) : s);
   };
-  const starts = [...invoke('$start', units.filter(u => !copies.has(u.self))), ...born.filter(([i, c]) => c.length && !scene.objects[i - 1].unborn).flatMap(([, c]) => c)], ticks = invoke('$tick'), guis = invoke('$gui');
+  const own = units.filter(u => !u.always), over = units.filter(u => u.always), starts = [...invoke('$start', units.filter(u => !copies.has(u.self))), ...born.filter(([i, c]) => c.length && !scene.objects[i - 1].unborn).flatMap(([, c]) => c)], ticks = invoke('$tick', own), guis = invoke('$gui', own); l.uiTicks = invoke('$tick', over); l.uiGuis = invoke('$gui', over);
   l.starts = starts; l.ticks = ticks; l.guis = guis; l.inits = inits;
   l.bornNow = born.length ? [B.ifElse(B.eq(B.V(cx.slot(cx.globals.get('born'))), 1), [B.set(cx.slot(cx.globals.get('born')), 0), ...born.map(([i, c]) => B.ifElse(B.eq(at('oLive', i), 2), [B.setItem('oLive', i, 1), ...c]))])] : [];
   }
   const reset = cx.invoke(engine, 'reset'), render = cx.invoke(engine, 'render');
   cx.lowerFunctions();
+  const film = uses.film || ui.intro > 0, stops = ui.list.length > 0 || film || uses.halt, E = n => B.V(cx.slot(cx.globals.get(n))), first_ = stops ? cx.invoke(engine, 'screensAt', [1]) : [], begins = stops ? cx.invoke(engine, 'screensAt', [2]) : [], looks = uses.camera ? cx.invoke(engine, 'cameraFrom') : [];
+  const loads = ui.loading.some(l => l.k), screenTo = k => cx.invoke(engine, 'screenTop', [k]), loadK = B.V('load screen'), showLoad = loads ? screenTo(loadK) : [], hideLoad = loads ? screenTo(0) : [];
   // only now it is known if something is shown on screen
   const shown = hud.F.length > 0, hudEnd = shown ? cx.invoke(engine, 'hudEnd') : [], hudReset = shown ? cx.invoke(engine, 'hudReset') : [];
   cx.lowerFunctions();
@@ -397,55 +421,67 @@ function compileOnce(list, hide, { titles, first = 1, controls }) {
   const when = (a, b) => typeof tex === 'object' ? [B.ifElse(tex, a, b)] : tex ? a : b;
   const slower = when([B.ifElse(B.lt(V('grain'), 8), up('grain', 8), simpler)], simpler), faster = when([B.ifElse(B.gt(V('detail'), 1), richer, down('grain', 0.005))], richer);
   const each = f => byLevel(level, levels.map(f)), adapt = levels.some(l => l.baker.consts.ADAPT);
+  const running = B.eq(B.add(E('paused'), film ? B.V('film') : 0), 0), only_ = (test, body) => stops && body.length ? [B.ifElse(test, body)] : body;
   const frame = [
     B.set('dt', B.mul(B.sub(days, B.V('clock')), 86400)), B.set('clock', days),
     B.ifElse(B.gt(B.V('dt'), 0.1), [B.set('dt', 0.1)]),
-    B.change('time', B.V('dt')),
+    ...only_(running, [B.change('time', B.V('dt'))]),
     B.set('fps', B.add(B.mul(B.V('fps'), 0.9), B.div(0.1, B.add(B.V('dt'), 0.0001)))),
-    ...(touch?.frame || []), ...keyNow, ...each(l => [...l.ticks, ...l.bornNow]), ...render, ...each(l => l.guis), ...hudEnd,
+    ...(touch?.frame || []), ...keyNow, ...only_(running, each(l => [...l.ticks, ...l.bornNow])), ...each(l => l.uiTicks), ...(stops ? [B.set('screen click', 0)] : []), ...looks,
+    // while the game waits the picture stays where it is, and costs nothing
+    ...(stops ? [B.ifElse(B.or(running, B.gt(B.add(E('redraw'), E('penned')), 0)), [B.set(cx.slot(cx.globals.get('redraw')), 0), ...render])] : render), ...only_(B.eq(E('hudOff'), 0), each(l => l.guis)), ...each(l => l.uiGuis), ...hudEnd,
     // how long this frame took, in ms: Scratch allows 33
-    ...(adapt ? [B.set('took', B.mul(B.sub(days, B.V('clock')), 86400000)), B.set('load', B.V('took')), B.ifElse(B.lt(B.V('before'), B.V('took')), [B.set('load', B.V('before'))]),
+    ...only_(running, adapt ? [B.set('took', B.mul(B.sub(days, B.V('clock')), 86400000)), B.set('load', B.V('took')), B.ifElse(B.lt(B.V('before'), B.V('took')), [B.set('load', B.V('before'))]),
       
       // while the camera turns fast the next frame can be very different, and details are seen less: keep some time aside
       B.set('hurry', 1), B.ifElse(B.gt(B.reporter('operator_mathop', { NUM: B.sub(B.V('camYaw'), B.V('yawWas')) }, { OPERATOR: 'abs' }), 1.5), [B.set('hurry', 1.1), B.set('load', B.mul(B.V('load'), 1.1))]), B.set('yawWas', B.V('camYaw')),
       B.ifElse(B.gt(B.V('load'), 28), slower, [B.ifElse(B.lt(B.V('load'), 25), faster)]), B.set('before', B.V('took'))] : [])
   ];
+  // loading: in parts, so that what is on the screen keeps moving, and at least for the time chosen by the user
+  const nap = B.stack('control_wait', { DURATION: 0 }), left = B.mul(B.sub(B.V('load end'), days), 86400), part = i => ({ code: 'load level ' + (i + 1), params: [], ids: [] });
+  const loadNow = many ? [B.stack('looks_switchbackdropto', { BACKDROP: level }), B.call(loader, [])] : [], parts = Array.from({ length: loads && many ? 6 : 0 }, (_, i) => part(i));
+  const loadSeen = [B.set('load screen', B.item('load screens', level)), B.set('loading', 0), B.ifElse(B.gt(loadK, 0), [B.set('load end', B.add(days, B.div(B.item('load times', level), 86400))), ...showLoad, nap, nap, ...(many ? [B.stack('looks_switchbackdropto', { BACKDROP: level }), ...parts.flatMap((p, i) => [B.call(p, []), B.set('loading', (i + 1) / 12), nap])] : [])], loadNow)];
+  const loadLast = loads ? [B.ifElse(B.and(B.gt(loadK, 0), B.eq(B.V('load new'), 1)), [B.until(B.lt(left, 0), [B.set('loading', B.sub(1, B.mul(B.div(left, B.item('load times', level)), many ? 0.5 : 1))), nap]), B.set('loading', 1), nap, ...hideLoad, B.set('clock', days)])] : [];
+  const watchFilm = k => film ? [B.set('film', k), B.stack('event_broadcast', { BROADCAST_INPUT: 'film' }), B.until(B.eq(B.V('film'), 0), [nap])] : [];
   const main = [
     B.stack('looks_show'),
     B.stack('looks_switchcostumeto', { COSTUME: 'blank' }),
     B.stack('looks_setsizeto', { SIZE: B.reporter('operator_divide', { NUM1: 1, NUM2: 0 }, {}) }), // infinite size: no stage fencing
     B.stack('pen_penUp'),
-    B.set('fps', 30), ...(touch?.before || []), ...(shown ? [B.set('hudMade', 0)] : []), ...(many ? [B.set('loaded', 0)] : []),
+    B.set('fps', 30), ...(touch?.before || []), ...(shown ? [B.set('hudMade', 0)] : []), ...(many || loads ? [B.set('loaded', 0)] : []), ...(film ? [B.set('film', 0)] : []), ...(stops ? [B.set('screen click', 0)] : []), ...(ui.intro ? watchFilm(ui.intro) : []),
     B.forever([
-      B.set('time', 0), B.set('restart', 0), ...(cx.lists.has('console') ? [B.clearList('console')] : []), ...shared_, B.set('level', first),
+      B.set('time', 0), B.set('restart', 0), ...(cx.lists.has('console') ? [B.clearList('console')] : []), ...shared_, B.set('level', first), ...(stops ? [B.set('begins', 1)] : []),
       B.until(B.eq(B.V('restart'), 1), [
-        ...(many ? [B.ifElse(B.not(B.eq(B.V('loaded'), level)), [B.set('loaded', level), B.stack('looks_switchbackdropto', { BACKDROP: level }), B.call(loader, [])])] : []),
+        ...(loads ? [B.set('load new', 0)] : []), ...(many || loads ? [B.ifElse(B.not(B.eq(B.V('loaded'), level)), [B.set('loaded', level), ...(loads ? [B.set('load new', 1), ...loadSeen] : loadNow)])] : []),
         B.set('go', 0), ...Object.entries(camera).map(([k, v]) => B.set(k, v)), B.set('clock', days), ...[...keys].map(k => B.set('key ' + k, 1)),
-        ...engineInit, ...hudReset, ...reset, ...each(l => [...l.inits, ...l.starts]),
+        ...engineInit, ...hudReset, ...reset, ...(uses.camera ? [B.set(cx.slot(cx.globals.get('camBy')), 0)] : []), ...(stops ? [B.ifElse(B.eq(B.V('begins'), 1), [B.set('begins', 0), ...first_]), ...begins] : []), ...each(l => [...l.inits, ...l.starts]), ...loadLast,
         B.until(B.not(B.eq(B.add(B.V('restart'), B.V('go')), 0)), frame),
         B.ifElse(B.not(B.eq(B.V('go'), 0)), [B.set('level', B.V('go'))])
       ])
     ])
   ];
   for (const l of levels) l.baker.finish();
+  for (const v of ['loaded', 'begins', 'load screen', 'load end', 'load new']) cx.variable(v); if (loads) { cx.lists.set('load screens', ui.loading.map(l => l.k)); cx.lists.set('load times', ui.loading.map(l => l.seconds)); }
   if (many) {
-    cx.variable('loaded'); for (const v of ['load row', 'load from', 'load i']) cx.variable(v);
+    for (const v of ['load row', 'load from', 'load i']) cx.variable(v);
     const { lists, load } = linkLists(levels.map(l => l.baker.lists), listsIn([main, ...cx.procs.map(p => p.body)]), level);
     for (const k in lists) cx.lists.set(k, lists[k]);
-    cx.procs.push({ proc: loader, body: [...Object.entries(vary).map(([k, v]) => B.set(k, B.item('load consts ' + k, level))), ...load] });
+    const body = [...Object.entries(vary).map(([k, v]) => B.set(k, B.item('load consts ' + k, level))), ...load]; if (!parts.length || ui.loading.some(l => !l.k)) cx.procs.push({ proc: loader, body });
+    // the last part also has what is left over; a part begins where a list does
+    const cuts = parts.map((_, i) => { let k = Math.round(body.length * i / parts.length); while (i && k < body.length && body[k].op !== 'data_deletealloflist') k++; return k; }); parts.forEach((p, i) => cx.procs.push({ proc: p, body: body.slice(cuts[i], cuts[i + 1] ?? body.length) }));
     for (const k in vary) cx.lists.set('load consts ' + k, vary[k]);
   } else for (const k in S_.baker.lists) cx.lists.set(k, S_.baker.lists[k]);
-  return { cx, levels, main, hud, touch };
+  return { cx, levels, main, hud, touch, film, stops };
 }
 
 /** Objects that scripts turn out to move, hide or recolor are promoted to movable, then the level is compiled again. */
-function settle(scene, titles, controls) {
+function settle(scene, at, opt) {
   if (!scene.objects.length) scene = { ...scene, objects: [{ name: 'Empty', mesh: 'empty' }] };
   if (scene.type === 'sector') scene = { ...scene, objects: scene.objects.map(o => ({ ...o, mobility: 'movable' })) };
   else scene = moveTogether(scene);
   const real = scene.objects.length, all = withCopies(scene), promoted = new Set(); let r; scene = all.scene;
   for (let i = 0; i < 4; i++) {
-    r = compileOnce([{ ...all, promoted }], false, { titles, controls }); const { S } = r.levels[0];
+    r = compileOnce([{ ...all, promoted }], false, { ...opt, at }); const { S } = r.levels[0];
     const more = [...S.request, ...(S.anyMoved ? S.listed : [])].filter(o => !promoted.has(o) && !realTime(scene.objects[o - 1]));
     for (const o of more) for (const q of below(scene.objects, scene.objects[o - 1].id)) { const k = scene.objects.indexOf(q) + 1; if (!promoted.has(k) && !more.includes(k) && q.mobility !== 'movable') more.push(k); }
     if (!more.length) break;
@@ -459,17 +495,19 @@ function settle(scene, titles, controls) {
  * `first` is the number of the level where the game begins.
  */
 export function buildGame(project, { quick = false, first = 1 } = {}) {
-  const titles = levelNames(project), scenes = levelsOf(project), sector = project.type === 'sector';
-  const controls = project.touch, list = scenes.map((s, i) => { try { return settle(s, titles, controls); } catch (e) { if (scenes.length > 1) e.level = i; throw e; } });
-  const r = list.length === 1 && list[0].r && (quick || sector) ? list[0].r : compileOnce(list, !quick && !sector, { titles, first, controls }), { cx, levels, main, hud, touch } = r;
+  const titles = levelNames(project), raw = levelsOf(project), ui = new Screens(project, worldOf(project), raw.map(s => s.settings)), scenes = raw.map(s => withComponents(ui.with(s))), sector = project.type === 'sector';
+  const controls = project.touch, skies = new SkySet(scenes, sector ? 260 : 360), opt = { titles, controls, ui, skies }, list = scenes.map((s, i) => { try { return settle(s, i, opt); } catch (e) { if (scenes.length > 1) e.level = i; throw e; } });
+  const r = list.length === 1 && list[0].r && (quick || sector) ? list[0].r : compileOnce(list, !quick && !sector, { ...opt, first }), { cx, levels, main, hud, touch } = r;
   const bakers = levels.map(l => l.baker), sum = f => bakers.reduce((n, b) => n + f(b), 0);
   const backdrop = bakers.map(({ set: { sky } }, i) => svgAsset(i ? 'sky ' + (i + 1) : 'sky', `<svg version="1.1" width="480" height="360" viewBox="0 0 480 360" xmlns="http://www.w3.org/2000/svg"><rect width="480" height="360" fill="${sky.horizon}"/></svg>`, 240, 180));
   const blank = svgAsset('blank', '<svg version="1.1" width="0" height="0" viewBox="0 0 0 0" xmlns="http://www.w3.org/2000/svg"></svg>');
   const sounds = Object.entries(project.assets?.sounds || {}).map(([name, s]) => ({ name, data: Uint8Array.from(atob(s.data), c => c.charCodeAt(0)), format: s.format, rate: s.rate, samples: s.samples }));
-  const costumes = sector ? bakers[0].costumes : bakers.flatMap((b, i) => i ? b.costumes.map(c => ({ ...c, name: `${titles[i]}/${c.name}` })) : b.costumes); // Scratch refuses two that are identical
+  const costumes = sector ? bakers[0].costumes : [...skies.costumes, ...bakers.flatMap((b, i) => i ? b.costumes.map(c => ({ ...c, name: `${titles[i]}/${c.name}` })) : b.costumes)]; // Scratch refuses two that are identical
   const more = hud.program(), clouds = [...cx.vars.keys()].filter(v => v.startsWith('cloud.')); more.shared = new Map([...(more.shared || []), ...clouds.map(v => [v, '☁ ' + v.slice(6)]), ...(touch?.shared || [])]);
   if (clouds.length > 10) throw new Error(`Scratch allows 10 cloud variables in a project, and this game has ${clouds.length}`);
+  const shows = r.stops && ui.program(r.film); if (shows) { for (const [k, v] of shows.shared) more.shared.set(k, v); for (const k in shows.filmLists) cx.lists.set(k, shows.filmLists[k]); more.sprites = [...shows.sprites, ...(more.sprites || [])]; more.messages = [...(more.messages || []), ...shows.messages]; }
   if (touch) { more.sprites = [...(more.sprites || []), touch.sprite]; more.messages = [...(more.messages || []), ...touch.messages]; }
+  if (shows?.films) more.sprites = [...(more.sprites || []), { ...shows.films, sounds: sounds.filter(s => shows.films.sounds.includes(s.name)) }];
   const p = buildProject({ vars: cx.vars, lists: cx.lists, procs: cx.procs, scripts: [{ op: 'event_whenflagclicked', body: main }], ...more }, { costumes: [blank, ...costumes], sounds, backdrop },
     { spriteName: 'Game', comment: `${project.name || 'Game'}\n\nMade with Atera Game Engine.\nThe blocks are generated: edit the game in Atera and export it again.\n\nThe engine is in the sprite "Game". It has thousands of blocks: when you select it, Scratch stops answering for up to a minute.` });
   const at = Math.min(project.level ?? 0, bakers.length - 1), baker = bakers[at];

@@ -9,19 +9,29 @@
 //      Both have one depth for each stroke, so light can fade with distance.
 import base from '../engine/runtime.js';
 import { zoneRuntime } from '../engine/zones.js';
+import { skyRuntime } from '../engine/sky.js';
+import { uiRuntime } from '../engine/screens.js';
 
 /** Functions of the polygon engine that work here as they are. */
 const grab = name => { const L = base.split('\n'), i = L.findIndex(l => l.startsWith(`function ${name}(`)); return L.slice(i, L[i].endsWith('}') ? i + 1 : L.indexOf('}', i) + 1).join('\n'); };
 const hudVars = base.split('\n').find(l => l.startsWith('let hudN'));
 
 // a room that is put away is closed like a door: nothing looks or walks into it
-export default [zoneRuntime('if (on) $put(sC, p, $at(zC, p)); else { $put(zC, p, $at(sC, p)); $put(sC, p, $at(sF, p)); }'), String.raw`
+export default [zoneRuntime('if (on) $put(sC, p, $at(zC, p)); else { $put(zC, p, $at(sC, p)); $put(sC, p, $at(sF, p)); }', 'zDirty = 1;'), skyRuntime, uiRuntime, String.raw`
 let eyeX = 0, eyeZ = 0; // the camera of the current view, never exactly on the border of a cell: from there nobody could tell which side is seen
 let F = 0, DIMF = 0, hor = 0, W = 3, wc = 0, ws = 0, cy = 0, sy_ = 0;
 let RH = 6, HALF = 3, ROWS = 60; // floors and ceilings: height of a row, in pixels
 let eyeY = 0, nv = 1, view = 1, nt = 0;
 let ns = 0, nvis = 0, pending = 0, drawn = 0, born = 0, tx1 = 0, tz1 = 0;
-let none = 1;
+let none = 1, zDirty = 0, nhere = NOBJ, nstop = NSOLID, nbut = NBUT;
+
+/** Things, obstacles and buttons of the zones that are loaded: the others are not even looked at. */
+function gather() {
+  zDirty = 0; nhere = 0; nstop = 0; nbut = 0;
+  for (let i = 1; i <= NOBJ; i++) { const z = $at(zOf, i); let on = 1; if (z > 0) on = $at(zOn, z); $put(hereO, i, 0); if (on) { nhere += 1; $put(hereO, nhere, i); } $put(isHere, i, on); }
+  for (let i = 1; i <= NSOLID; i++) if ($at(isHere, $at(allStop, i))) { nstop += 1; $put(solidO, nstop, $at(allStop, i)); }
+  for (let i = 1; i <= NBUT; i++) if ($at(isHere, $at(allBut, i))) { nbut += 1; $put(butO, nbut, $at(allBut, i)); }
+}
 
 function reset() {
   for (let i = 1; i <= NOBJ; i++) {
@@ -33,8 +43,10 @@ function reset() {
   for (let i = 1; i <= NSEC; i++) { $put(sF, i, $at(iF, i)); $put(sC, i, $at(iC, i)); $put(sL, i, $at(iL, i)); }
   for (let i = 1; i <= NCELL; i++) { $put(cLo, i, 999); $put(cHi, i, -999); }
   for (let i = 1; i <= NPORT; i++) { $put(pOpen, i, $at(iOpen, i)); $put(pTo, i, $at(iTo, i)); }
-  for (let i = 1; i <= NBUT; i++) { const o = $at(butO, i); $put(oOn, o, $at(iOn, o)); $put(oPressed, o, 0); $put(oPress, o, 0); }
-  if (ZONES) zoneReset();
+  for (let i = 1; i <= NBUT; i++) { const o = $at(allBut, i); $put(oOn, o, $at(iOn, o)); $put(oPressed, o, 0); $put(oPress, o, 0); }
+  for (let i = 1; i <= NSEC; i++) { $put(sFM, i, $at(iFM, i)); $put(sCM, i, $at(iCM, i)); $put(sWM, i, $at(iWM, i)); }
+  if (ZONES) { zoneReset(); gather(); }
+  if (SKY) skyReset();
   born = 0;
 }
 /** The cell at this point, or 0 inside solid rock. */
@@ -199,7 +211,7 @@ function jump(x, a, b, r0, r1) {
   if (i >= r0) if (i <= r1) if (180 + HALF - i * RH > Math.min(a, b)) if (b > a) { if ($at(rowL, i) == 999) $put(rowL, i, x); } else if ($at(rowR, i) == -999) $put(rowR, i, x);
 }
 /** side: 1 for the floor, -1 for the ceiling, which is the same thing upside down. h: distance from the eye, up or down. */
-function plane(v, side, h, color, light, sky) {
+function plane(v, side, h, color, light) {
   const H = side * hor, lo = $at(vLo, v), hi = $at(vHi, v), first = $at(vFrom, v), n = $at(vFrom, v + 1) - first, s = $at(cS, $at(vCell, v));
   const top = H - h * $at(vSmall, v);
   let g = first;
@@ -213,7 +225,7 @@ function plane(v, side, h, color, light, sky) {
       const y = (y0_ + y1_) / 2;
       let a = lo + thin / 2, b = hi - thin / 2;
       if (b < a) { a = (lo + hi) / 2; b = a; }
-      if (sky) skyColor(-y); else shadeAt(color, light, H - y, DIMF * h);
+      shadeAt(color, light, H - y, DIMF * h);
       $size(thin + 1); $goto(a, side * y); $down(); $goto(b, side * y); $up();
     }
   } else {
@@ -241,7 +253,7 @@ function plane(v, side, h, color, light, sky) {
         if (q == s) gap = 0; // the same room goes on
         else if (side > 0) { if ($at(sF, q) < $at(sF, s)) gap = 1; else if ($at(sF, q) == $at(sF, s)) if (!($at(sFM, q) == color && $at(sL, q) == $at(sL, s))) gap = 1; }
         else if ($at(sC, q) > $at(sC, s)) gap = 1; else if ($at(sC, q) == $at(sC, s)) if (!($at(sCM, q) == color && $at(sL, q) == $at(sL, s))) gap = 1;
-        if (gap) if (sky == 0 || $at(sSky, q) == 0) { k = HALF; skirts += 1; $put(skirt, skirts, g); }
+        if (gap) { k = HALF; skirts += 1; $put(skirt, skirts, g); }
       } else if ($at(gP, g) > 0) {
         const q = $at(pSec, $at(pTo, $at(eP, $at(gE, g))));
         if (side > 0 || $at(sC, q) - $at(sF, q) >= $at(sC, s) - $at(sF, s)) { k = HALF; skirts += 1; $put(skirt, skirts, g); }
@@ -289,11 +301,9 @@ function plane(v, side, h, color, light, sky) {
       if ($at(rowL, r) < 999) a = $at(rowL, r);
       if ($at(rowR, r) > -999) b = $at(rowR, r);
       if (b > a) {
-        if (sky) skyColor(y); else {
-          let l = light + deep / down;
-          if (l > SHADES) l = SHADES; else if (down < 1) l = SHADES;
-          $color($at(ramp, color + l));
-        }
+        let l = light + deep / down;
+        if (l > SHADES) l = SHADES; else if (down < 1) l = SHADES;
+        $color($at(ramp, color + l));
         $goto(a, y); $down(); $goto(b, y); $up();
       }
       y += step; down += RH; r += 1;
@@ -304,19 +314,12 @@ function plane(v, side, h, color, light, sky) {
         i += 1;
         const f = $at(skirt, i), x0 = $at(gX0, f), x1 = $at(gX1, f), y0 = H - h * $at(gL0, f), y1 = H - h * $at(gL1, f);
         const dx = x1 - x0, dy = y1 - y0, l = Math.sqrt(dx * dx + dy * dy), nx = dy / l * HALF, ny = -dx / l * HALF;
-        if (sky) skyColor(-(y0 + y1) / 2); else shadeAt(color, light, H - (y0 + y1) / 2, deep);
+        shadeAt(color, light, H - (y0 + y1) / 2, deep);
         $goto(x0 + nx, side * (y0 + ny)); $down(); $goto(x1 + nx, side * (y1 + ny)); $up();
       });
     }
   }
   }
-}
-function skyColor(y) {
-  "inline";
-  let k = (y - hor) / 6 + 1;
-  if (k < 1) k = 1;
-  if (k > SKYN) k = SKYN;
-  $color($at(skyRow, k));
 }
 /** The color of a floor at a row that is "down" pixels from the horizon. */
 function shadeAt(color, light, down, deep) {
@@ -470,7 +473,11 @@ function sortThings(k0) {
   let v = first;
   $repeat(end - first, () => { v += 1; $put(seq, $at(vCell, v), v); });
   const lo = $at(wLo, k0), hi = $at(wHi, k0);
-  for (let o = 1; o <= NOBJ; o++) if ($at(oVis, o)) if ($at(oPic, o)) {
+  let at_ = 0;
+  $repeat(ZONES ? nhere : NOBJ, () => {
+  at_ += 1;
+  const o = ZONES ? $at(hereO, at_) : at_;
+  if ($at(oVis, o)) if ($at(oPic, o)) {
     const px = $at(oX, o) - eyeX, pz = $at(oZ, o) - eyeZ, z = sy_ * px + cy * pz;
     if (z > 0.2) {
       const s = F / z, w = $at(oSX, o) * 0.5, x = (cy * px - sy_ * pz) * s;
@@ -503,6 +510,7 @@ function sortThings(k0) {
       }
     }
   }
+  });
 }
 function things(v, light) {
   "inline";
@@ -554,8 +562,8 @@ function paint(v) {
   if (light < 1) light = 1;
   const low = $at(sF, s) - eyeY, top = $at(sC, s) - eyeY;
   yT = $at(vT, v); yB = $at(vB, v);
-  if (low < 0) plane(v, 1, -low, $at(sFM, s), light, 0);
-  if (top > 0) plane(v, -1, top, $at(sCM, s), light, $at(sSky, s));
+  if (low < 0) plane(v, 1, -low, $at(sFM, s), light);
+  if (top > 0) if ($at(sSky, s) == 0) plane(v, -1, top, $at(sCM, s), light);
   let g = $at(vFrom, v);
   $repeat($at(vFrom, v + 1) - g, () => {
     g += 1;
@@ -579,11 +587,11 @@ function paint(v) {
 }
 let worked = 1e9;
 function render() {
-  if (ZONES) zones();
+  if (ZONES) { zones(); if (zDirty) gather(); }
   F = 240 / $tan(camFov / 2); DIMF = DIM * F;
   // looking up and down moves the picture instead of turning it, so walls stay vertical
   hor = -F * $tan(camPitch);
-  for (let i = 1; i <= NBUT; i++) { const o = $at(butO, i); $put(oPressed, o, $at(oPress, o)); $put(oPress, o, 0); }
+  for (let i = 1; i <= nbut; i++) { const o = $at(butO, i); $put(oPressed, o, $at(oPress, o)); $put(oPress, o, 0); }
   look();
   // everything in view is known and nothing is painted yet. A frame takes about as long as 56 borders, plus those in view (measured on random
   // maps: this explains four fifths of the differences). So what this frame will take is known now, and it is this frame that gets simpler, not the next one
@@ -598,6 +606,8 @@ function render() {
   $clear();
   // under everything, the floor of this room in the dark: a pixel left out between two far borders is not seen
   if (nvis > 0) { $size(700); $color($at(ramp, $at(sFM, $at(cS, $at(vCell, 1))) + 14)); $goto(0, 0); $down(); $up(); }
+  // the sky goes under the rest: rooms without a ceiling just leave it there
+  if (SKY) if (OPEN) { let i = 0, open = 0; $until(open > 0 || i >= nvis, () => { i += 1; open = $at(sSky, $at(cS, $at(vCell, i))); }); if (open) drawSky(hor); }
   let sp = 1; $put(stack, 1, 1);
   useView(1); $put(wLo, 1, -240); $put(wHi, 1, 240); $put(wCur, 1, $at(wTo, 1)); sortThings(1);
   $until(sp < 1, () => {
@@ -611,6 +621,7 @@ function render() {
       } else { paint(v); $put(wCur, k, v - 1); }
     }
   });
+  if (SKY && VEIL) drawVeil();
   drawn = ns;
 }
 
@@ -685,7 +696,7 @@ function cross(o, x, z) {
 function use(o) {
   let best = 1.8, b = 0;
   const fx = $sin($at(oRY, o)), fz = $cos($at(oRY, o));
-  for (let i = 1; i <= NBUT; i++) {
+  for (let i = 1; i <= nbut; i++) {
     const p = $at(butO, i), dx = $at(oX, p) - $at(oX, o), dz = $at(oZ, p) - $at(oZ, o), d = Math.sqrt(dx * dx + dz * dz);
     if (d < best) if ($at(oVis, p)) if (dx * fx + dz * fz > d * 0.5) if (dx * $sin($at(oRY, p)) + dz * $cos($at(oRY, p)) < 0) if (Math.abs($at(oY, p) - $at(oY, o)) < 2.5) { best = d; b = p; }
   }
@@ -718,7 +729,7 @@ function moveAndSlide(o, dx, dy, dz) {
       cross(o, x, z);
       if (crossed) { const m = tc * mx - ts * mz; mz = ts * mx + tc * mz; mx = m; x = $at(oX, o); z = $at(oZ, o); }
     }
-    for (let i = 1; i <= NSOLID; i++) {
+    for (let i = 1; i <= nstop; i++) {
       const s = $at(solidO, i);
       if (s != o) if ($at(oVis, s)) {
         const px = $at(oX, o) - $at(oX, s), pz = $at(oZ, o) - $at(oZ, s), k = r + $at(oSX, s) * 0.5;

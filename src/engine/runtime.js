@@ -13,22 +13,25 @@
 //   5. the queue is walked backwards, far → near, and faces are filled with concentric pen rings
 import { zoneRuntime } from './zones.js';
 import { attachRuntime } from './attach.js';
+import { skyRuntime } from './sky.js';
+import { uiRuntime } from './screens.js';
 
-export default zoneRuntime('$put(tOff, p, 1 - on);').replace(/function setCeiling[^]*$/, '') + attachRuntime + String.raw`
+// movable objects of zones that are away are not even looked at
+export default zoneRuntime('$put(tOff, p, 1 - on);', 'zDirty = 1;').replace(/function setCeiling[^]*$/, '') + attachRuntime + skyRuntime + uiRuntime + String.raw`
 let F = 0, near = 0;
 let m1 = 0, m3 = 0, m4 = 0, m5 = 0, m6 = 0, m7 = 0, m8 = 0, m9 = 0;
 let a1 = 0, a2 = 0, a3 = 0, a4 = 0, a5 = 0, a6 = 0, a7 = 0, a8 = 0, a9 = 0, b1 = 0, b2 = 0, b3 = 0;
 let ex = 0, ey = 0, ez = 0, lx = 0, ly = 0, lz = 0, mat = 0, glo = 0;
 let w1 = 0, w2 = 0, w3 = 0;
 // costume numbers, kept in variables: a number written in the block is a text for Scratch, that looks for a costume with that name
-let none = 1, skyc = SKYC;
+let none = 1, zDirty = 0, nmov = 0;
 let at_ = 0, rowIds = 0;
 let nv = 0, nf = 0, b = 0, drawn = 0;
 let nq = 0, haze_ = 0, foggy = 0, direct = 0, least = 0, most = 0, nt = 0, tick = 0;
 let lampKey = '', born = 0;
 let polyX = [], polyY = [], polyZ = [], polyU = [], polyV = [], polyW = [];
 let near_ids = [];
-let wideX = 0, wideY = 0, ox = 0, oy = 0, oz = 0, off = 0, pal = 0, hand = 1, lr = 0, lg = 0, lb = 0;
+let wideX = 0, wideY = 0, mist = 0, ox = 0, oy = 0, oz = 0, off = 0, pal = 0, hand = 1, lr = 0, lg = 0, lb = 0;
 
 function reset() {
   for (let i = 1; i <= NOBJ; i++) {
@@ -41,7 +44,8 @@ function reset() {
   }
   for (let i = 1; i <= NB; i++) $put(bucket, i, 0);
   for (let i = 1; i <= tHas.length; i++) $put(tHas, i, 0);
-  if (ZONES) { for (let i = 1; i <= tOff.length; i++) $put(tOff, i, 0); zoneReset(); }
+  if (ZONES) { for (let i = 1; i <= tOff.length; i++) $put(tOff, i, 0); zoneReset(); zDirty = 1; }
+  if (SKY) skyReset();
   if (ATT) attachReset();
   tick = 0; born = 0;
   lampKey = 'new';
@@ -516,8 +520,13 @@ function far(b, kx, ky) {
 function arrange(row, kx, ky) {
   "inline";
   tick += 1; nt = 0;
+  let movers = MOVERS;
+  if (ZONES) {
+    if (zDirty) { zDirty = 0; nmov = 0; for (let i = 1; i <= MOVERS; i++) { const o = $at(allMov, i), z = $at(zOf, o); let on = 1; if (z > 0) on = $at(zOn, z); if (on) { nmov += 1; $put(mov, nmov, o); } } }
+    movers = nmov;
+  }
   // find the place of each movable object, and mark the way to it
-  for (let i = 1; i <= MOVERS; i++) {
+  for (let i = 1; i <= movers; i++) {
     const o = $at(mov, i);
     if ($at(oVis, o)) {
       let n = $at(root, $at(oLayer, o));
@@ -704,7 +713,8 @@ function patch(x1, y1, x2, y2, x3, y3, x4, y4) {
 /** Color of the pen for a run of strokes. */
 function dip(c) {
   "inline";
-  const v = $at(ramp, $at(tPal, pal + c) + off);
+  let v = $at(ramp, $at(tPal, pal + c) + off);
+  if (SKIES && FOG) if (mist > 1) v += $at(skyD, mist);
   if (DYN && lr >= 0) $color(Math.min(255, Math.floor(v / 65536) + lr) * 65536 + Math.min(255, Math.floor(v / 256) % 256 + lg) * 256 + Math.min(255, v % 256 + lb));
   else $color(v);
 }
@@ -820,6 +830,7 @@ function tiles(r, f, fog, za, xa, ya, Sx, Sy, Sz, Tx, Ty, Tz, turned, K, far) {
   off = $at(shade, f) - $at(tPal, $at(xPal, r));
   if (Math.abs(off) < LEVELS) { // not if a script changed the color
     off += fog; pal = $at(xPal, r);
+    if (SKIES && FOG) mist = fog + 1;
     if (DYN) {
       lr = -1;
       if ($at(dyn, f) > 0) { const v = $at(dyn, f), k = 1 - fog / FOGK; lr = Math.floor(Math.floor(v / 65536) * k); lg = Math.floor(Math.floor(v / 256) % 256 * k); lb = Math.floor(v % 256 * k); }
@@ -1020,11 +1031,7 @@ function render() {
     found = e;
   }
   $clear();
-  if (SKY) {
-    // sky gradient that follows the horizon
-    const h = F * $tan(camPitch);
-    if (h < 180) { $goto(0, -h); $scale(100); $costume(skyc); if (STAMPS) { $ghost(0); $bright(0); } $stamp(); $costume(none); $scale(1 / 0); }
-  }
+  if (SKY) drawSky(-F * $tan(camPitch));
   let i = nq, fog = 0;
   $repeat(nq, () => {
       const f = $at(queue, i);
@@ -1038,15 +1045,18 @@ function render() {
         if (fog == 0) $color($at(ramp, $at(shade, f)) + $at(dyn, f));
         else {
           const v = $at(dyn, f), k = 1 - fog / FOGK, r = Math.floor(v / 65536), g = Math.floor(v / 256) % 256;
-          $color($at(ramp, $at(shade, f) + fog) + Math.floor(r * k) * 65536 + Math.floor(g * k) * 256 + Math.floor((v % 256) * k));
+          if (SKIES) $color($at(ramp, $at(shade, f) + fog) + $at(skyD, fog + 1) + Math.floor(r * k) * 65536 + Math.floor(g * k) * 256 + Math.floor((v % 256) * k));
+          else $color($at(ramp, $at(shade, f) + fog) + Math.floor(r * k) * 65536 + Math.floor(g * k) * 256 + Math.floor((v % 256) * k));
         }
-      } else $color($at(ramp, $at(shade, f) + fog));
+      } else if (SKIES && FOG) { if (fog > 0) $color($at(ramp, $at(shade, f) + fog) + $at(skyD, fog + 1)); else $color($at(ramp, $at(shade, f))); }
+      else $color($at(ramp, $at(shade, f) + fog));
       if ($at(fd, f)) fillQuad($at(sx, $at(fa, f)), $at(sy, $at(fa, f)), $at(sx, $at(fb, f)), $at(sy, $at(fb, f)), $at(sx, $at(fc, f)), $at(sy, $at(fc, f)), $at(sx, $at(fd, f)), $at(sy, $at(fd, f)));
       else fillTri($at(sx, $at(fa, f)), $at(sy, $at(fa, f)), $at(sx, $at(fb, f)), $at(sy, $at(fb, f)), $at(sx, $at(fc, f)), $at(sy, $at(fc, f)));
       if (TEX) if (grain < 8) if ($at(tex, f)) texture($at(tex, f), f, fog);
       }
       i -= 1;
   });
+  if (SKY && VEIL) drawVeil();
   drawn = nq;
 }
 

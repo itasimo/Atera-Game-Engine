@@ -5,10 +5,10 @@ import { Lighting, lightTrees, leaves, isClosed } from './light.js';
 import { simplify } from './lod.js';
 import { visibility } from './visibility.js';
 import { bury, tree, hull } from './order.js';
-import { svgAsset } from '../compiler/sb3.js';
 import { impostors, packs, roundShadows, FLATS, VIEWS, TILTS } from './impostor.js';
 import { attachLists } from './attach.js';
 import { zonesOf, zoneLists } from './zones.js';
+import { SkySet } from './sky.js';
 import { reach, FALL, INV } from './moving.js';
 import { solidColor } from '../sector/textures.js';
 import { Texturer, prepare, mapper, unplace } from './texture.js';
@@ -56,11 +56,13 @@ const KEEP = 12, caches = { lit: new Map(), seen: new Map(), reach: new Map() };
 const cached = (name, key, make) => { const m = caches[name], v = m.has(key) ? m.get(key) : make(); m.delete(key); m.set(key, v); if (m.size > KEEP) m.delete(m.keys().next().value); return v; };
 
 export class Baker {
-  constructor(scene, { hide = true, before = 0, inPool } = {}) {
+  constructor(scene, { hide = true, before, inPool, skies = new SkySet([scene], 360), at = 0 } = {}) {
+    before ??= skies.costumes.length; this.skies = skies; this.at = at;
     this.inPool = inPool;
     this.scene = scene; this.hide = hide; this.before = before; this.records = []; // before: how many costumes the levels before this one have
     const s = scene.settings || {};
     this.set = Object.fromEntries(Object.entries(DEFAULT_SETTINGS).map(([k, v]) => [k, { ...v, ...s[k] }]));
+    this.set.sky = skies.levels[at].sky;
     this.mats = new Map(); this.index = new Map(); this.litAt = new Map(); this.view = [];
     this.warnings = []; this.lampColors = []; this.costumes = []; this.look = [];
   }
@@ -329,7 +331,7 @@ export class Baker {
       if (chain.length) extra.push({ idx, o: it.o, dyn: false, chain, map: it.map });
     }
     const NDRAW = geo.oT0.length, T = tree(this.records.filter(r => r.faces), layers); Object.assign(L, T); const TN = T.tA.length;
-    L.mov = this.records.filter(r => !r.faces).map(r => r.id); L.tHas = new Array(TN).fill(0); L.tHead = new Array(TN).fill(0); L.mNext = new Array(NDRAW).fill(0); L.oFront = new Array(NDRAW).fill(0); L.stack = new Array(TN + 2).fill(0);
+    L.mov = this.records.filter(r => !r.faces).map(r => r.id); L.allMov = Z.list.length ? L.mov.slice() : []; L.tHas = new Array(TN).fill(0); L.tHead = new Array(TN).fill(0); L.mNext = new Array(NDRAW).fill(0); L.oFront = new Array(NDRAW).fill(0); L.stack = new Array(TN + 2).fill(0);
     // far away: single objects, and groups of them that touch
     for (const f of distant) f.zone = zoneOf[f.id - 1]; const alone = distant.filter(f => !f.dyn && f.R > 0), { packs: together, rows } = packs(L, new Map(alone.map(f => [f.id, f])), !this.lamps.length); together.forEach((p, i) => { p.id = 'pack ' + i; p.d = p.R * F0 / STAMP * lod; distant.push(p); });
     L.todo = new Array(NDRAW * 3 + 9).fill(0);
@@ -393,16 +395,13 @@ export class Baker {
     L.depth = Array.from({ length: 20001 }, (_, i) => Math.max(1, Math.min(NB, Math.round(A - Bk * Math.log(Math.max(SAFE_NEAR / 2, (i + 0.5) / DEPTH1))))));
     L.hazeAt = this.fogs > 1 ? L.depth.map(b => L.fogOf[b - 1]) : []; // the same for fog
     const clear = L.hazeAt.findIndex(v => v > 0), FOGZ = clear < 0 ? 1e9 : clear / DEPTH1;
-    if (this.set.sky.enabled) { // from the horizon up: one stamp
-      const { top, horizon } = this.set.sky; this.costumes.push(svgAsset('sky', `<svg version="1.1" width="500" height="900" viewBox="0 0 500 900" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="540" x2="0" y2="900"><stop offset="0" stop-color="${top}"/><stop offset="1" stop-color="${horizon}"/></linearGradient></defs><rect width="500" height="900" fill="url(#g)"/></svg>`, 250, 900));
-    }
-    const SKYC = 1 + this.before + this.costumes.length;
+    L.skyD = new Array(LEVELS * this.fogs + 1).fill(0);
     this.consts = {
       NOBJ: NDRAW, ...this.solidCells(), NV, NF, VMAX: NV + SV, FMAX: NF + SF, NB, NEAR, SAFE_NEAR,
       DEPTH1, DEPTH3: DEPTH1 / 3, DEPTH4: DEPTH1 / 4, GROUPS: L.pQ0.length ? 1 : 0,
       ...zoned, ...A_.consts, LAYERS: layers, GROUPED: L.tR.some(r => r > 0) ? 1 : 0, MOVERS: L.mov.length, FOG: this.fogs > 1 ? 1 : 0, FOGZ,
       ...probes, ...pvs, ...moving, STAMPS: imp.at.size || round ? 1 : 0, ROUND: round ? 1 : 0, ROUND0, FLATS, PACKS: L.kN.length ? 1 : 0, TOGETHER: this.packs.length ? 1 : 0, ROWS: rows.length ? 1 : 0, SLOPES: L.qX.length ? 1 : 0, LIVE_STAMPS: distant.some(f => f.dyn && imp.at.has(f.id)) ? 1 : 0, VIEWS, TILT1: Math.tan((TILTS[0] + TILTS[1]) * Math.PI / 360) ** 2, TILT2: Math.tan((TILTS[1] + TILTS[2]) * Math.PI / 360) ** 2, TOP: LEVELS + 0.98 - this.mid, HALFL: this.half, FOGK: LEVELS * Math.max(1, this.fogs - 1), LODS: extra.length ? 1 : 0,
-      SKY: this.set.sky.enabled ? 1 : 0, SKYC, ADAPT: this.set.render.adapt ? 1 : 0,
+      ...this.skies.consts(this.at, L), ADAPT: this.set.render.adapt ? 1 : 0,
       TEX: tx.faces ? 1 : 0, ANIM: L.xN.some(n => n > 1) ? 1 : 0, LEVELS
     };
     this.sunHalf = sun.map(v => v * this.half);
@@ -431,13 +430,13 @@ export class Baker {
   /** Colors as plain decimals: Scratch parses those faster than "#rrggbb" text. */
   finish() {
     const { sky } = this.set, L = this.lists;
-    const hz = rgb(sky.horizon);
+    const soft = this.consts.SKIES ? c => c.map(v => Math.max(4, Math.min(251, v))) : c => c, hz = soft(rgb(sky.horizon)); // when the sky changes a color can be one step off: none may go out of its range
     L.ramp = [];
     for (const key of this.mats.keys()) {
-      if (key[0] === '@') { const cs = this.mats.get(key); for (let f = 0; f < this.fogs; f++) for (let l = 0; l < LEVELS; l++) L.ramp.push(pack(mix(cs[l] || [0, 0, 0], hz, this.fogs > 1 ? f / (this.fogs - 1) : 0))); continue; }
+      if (key[0] === '@') { const cs = this.mats.get(key); for (let f = 0; f < this.fogs; f++) for (let l = 0; l < LEVELS; l++) L.ramp.push(pack(mix(soft(cs[l] || [0, 0, 0]), hz, this.fogs > 1 ? f / (this.fogs - 1) : 0))); continue; }
       const glow = key.endsWith('*'), c = rgb(key);
       for (let f = 0; f < this.fogs; f++) for (let l = 0; l < LEVELS; l++) {
-        L.ramp.push(pack(mix(this.tone(c, glow, l), hz, this.fogs > 1 ? f / (this.fogs - 1) : 0)));
+        L.ramp.push(pack(mix(soft(this.tone(c, glow, l)), hz, this.fogs > 1 ? f / (this.fogs - 1) : 0)));
       }
     }
     // Moving lamps add packed colors: one step is a color whose channels are small whole numbers, so adding it a whole

@@ -1,25 +1,28 @@
 // A map of rooms and the things in it → the lists that sector/runtime.js reads.
 
 import { zonesOf, zoneLists } from '../engine/zones.js';
+import { SkySet, NEW_SKY } from '../engine/sky.js';
 import { buildCells, roomAt } from './map.js';
 import { TEXELS, pictureOf, PICTURES, textureOf, solidColor } from './textures.js';
 
 export const SECTOR_SETTINGS = {
-  sky: { top: '#27324f', horizon: '#c0705a' },
+  sky: { ...NEW_SKY, top: '#27324f', horizon: '#c0705a' },
   light: { color: '#000000', distance: 36 },
   camera: { x: 0, y: 1.6, z: 0, yaw: 0, pitch: 0, fov: 80, far: 60 },
   render: { column: 4, adapt: true }
 };
 export const NEW_ROOM = { floor: 0, ceiling: 3, light: 0.9, sky: false, floorColor: '#6b5f50', ceilingColor: '#4a4640', wallColor: '#9a6a4c', wall: 'brick' };
-const SHADES = 24, ROWH = 6, SKYN = 70, NEAR = 0.05, VIEWS = 6, REACH = 1.3;
+const SHADES = 24, ROWH = 6, NEAR = 0.05, VIEWS = 6, REACH = 1.3;
 const rgb = h => [1, 3, 5].map(k => parseInt(h.slice(k, k + 2), 16)), pack = c => c.reduce((a, v) => a * 256 + Math.max(0, Math.min(255, Math.round(v))), 0), mix = (a, b, t) => a.map((v, k) => v + (b[k] - v) * t);
 const wrong = m => { throw Object.assign(new Error(m), { unit: 'map' }); };
 
 export class SectorBaker {
-  constructor(scene, { shared = { costumes: [], pics: new Map(), picH: [1], picN: [1], picFps: [0] }, inPool } = {}) {
+  constructor(scene, { shared, inPool, skies = new SkySet([scene], 260), at = 0 } = {}) {
+    const k = skies.costumes; shared ??= { costumes: k.slice(), pics: new Map(), picH: [1, ...k.map(() => 1)], picN: [1, ...k.map(() => 1)], picFps: [0, ...k.map(() => 0)] }; this.skies = skies; this.at = at;
     this.inPool = inPool;
     this.shared = shared;
     const s = scene.settings || {}; this.scene = scene; this.set = Object.fromEntries(Object.entries(SECTOR_SETTINGS).map(([k, v]) => [k, { ...v, ...s[k] }]));
+    this.set.sky = skies.levels[at].sky;
     this.costumes = shared.costumes; this.colors = new Map(); this.mats = new Map(); this.lamps = []; this.view = []; this.records = []; this.sunHalf = [0, 1, 0]; this.mid = 0; this.pictures = 0; this.nearFaces = 0;
   }
   /** Where the shades of a color begin in the ramp. */
@@ -53,10 +56,11 @@ export class SectorBaker {
       } });
       return id;
     };
+    this.wall = material;
     // rooms
     list('sF', 'sC', 'sL', 'sFM', 'sCM', 'sWM', 'sSky');
     for (const r of R) { L.sF.push(+r.floor); L.sC.push(Math.max(+r.ceiling, +r.floor)); L.sL.push(+r.light); L.sFM.push(this.color(r.floorColor)); L.sCM.push(this.color(r.ceilingColor)); L.sWM.push(material(r.wall, r.wallColor)); L.sSky.push(r.sky ? 1 : 0); }
-    L.iF = L.sF.slice(); L.iC = L.sC.slice(); L.iL = L.sL.slice();
+    L.iFM = L.sFM.slice(); L.iCM = L.sCM.slice(); L.iWM = L.sWM.slice(); L.iF = L.sF.slice(); L.iC = L.sC.slice(); L.iL = L.sL.slice();
     // tree and cells
     list('nA', 'nB', 'nC', 'nL', 'nR', 'cS', 'cE', 'cEN', 'eX', 'eZ', 'eEX', 'eEZ', 'eIn', 'eTo', 'eFrom', 'eU', 'eLen', 'eK', 'eNX', 'eNZ', 'eD', 'cNear', 'cNearN', 'nearE');
     for (const n of nodes) { L.nA.push(n.a); L.nB.push(n.b); L.nC.push(n.c); L.nL.push(n.left); L.nR.push(n.right); }
@@ -119,10 +123,10 @@ export class SectorBaker {
     });
     for (const k of ['X', 'Y', 'Z', 'RX', 'RY', 'RZ', 'SX', 'SY', 'SZ', 'Vis', 'Live', 'Pic']) L['o' + k] = L['i' + k].slice();
     L.oOn = L.iOn.slice(); for (const k of ['oGround', 'oCell', 'oCX', 'oCZ', 'oPress', 'oPressed']) L[k] = new Array(scene.objects.length).fill(0);
-    const { sky } = this.set; L.skyRow = Array.from({ length: SKYN }, (_, i) => pack(mix(rgb(sky.horizon), rgb(sky.top), Math.min(1, i * 6 / 260))));
+    const some = Z.list.length > 0, n = scene.objects.length; L.allStop = L.solidO.slice(); L.allBut = L.butO.slice(); L.hereO = new Array(some ? n : 0).fill(0); L.isHere = new Array(some ? n : 0).fill(0); L.skyD = [];
     const DIM = SHADES / Math.max(1, this.set.light.distance), fov = Math.max(30, Math.min(120, this.set.camera.fov)); this.set.camera.fov = fov;
     this.nearFaces = edges.filter(e => !e.to).length;
-    this.consts = { ...zoned, NCLIP: 0, NOBJ: scene.objects.length, NSEC: R.length, NCELL: cells.length, ROOT: root, NSOLID: L.solidO.length, NPORT: portals.length, NBUT: L.butO.length, VIEWS: views, PLATE: this.color('#4a4e58'), OFF: this.color('#e0483a'), ON: this.color('#58e078'), SHADES, DIM, ROWH, SKYN, NEAR, STEP: 0.5, COLW: Math.max(2, Math.min(12, Math.round(this.set.render.column))), ADAPT: this.set.render.adapt ? 1 : 0, MOVING: L.mFr.some(n => n > 1) ? 1 : 0, MOVES: 1, NF: this.nearFaces, NV: edges.length };
+    this.consts = { ...zoned, ...this.skies.consts(this.at, L), FOG: 0, OPEN: R.some(r => r.sky) ? 1 : 0, LEVELS: 1, FOGK: 1, NCLIP: 0, NOBJ: scene.objects.length, NSEC: R.length, NCELL: cells.length, ROOT: root, NSOLID: L.solidO.length, NPORT: portals.length, NBUT: L.butO.length, VIEWS: views, PLATE: this.color('#4a4e58'), OFF: this.color('#e0483a'), ON: this.color('#58e078'), SHADES, DIM, ROWH, NEAR, STEP: 0.5, COLW: Math.max(2, Math.min(12, Math.round(this.set.render.column))), ADAPT: this.set.render.adapt ? 1 : 0, MOVING: L.mFr.some(n => n > 1) ? 1 : 0, MOVES: 1, NF: this.nearFaces, NV: edges.length };
     return this;
   }
   finish() {

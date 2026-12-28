@@ -4,11 +4,13 @@
 // lists that differ are written one level after the other in a long list ("fa of all levels"), from which the part of a level
 // is copied when it begins. So the lists that the engine works with only hold the current level.
 import * as B from '../compiler/ir.js';
+import { worldOf } from './world.js';
 
 /** The levels of a project as separate scenes. A project keeps the open one in itself, and the others in `levels`. */
 export function levelsOf(project) {
-  const { levels, level = 0, ...rest } = project; if (!levels?.length) return [{ ...rest, title: project.levelName || 'Level 1' }];
-  return levels.map((l, i) => i === level ? { ...rest, title: l.name } : { type: rest.type, name: rest.name, assets: rest.assets, objects: l.data.objects, settings: l.data.settings, ...(l.data.map && { map: l.data.map }), title: l.name });
+  const { levels, level = 0, ...rest } = project, world = worldOf(project), scripts = world.scripts, set = s => ({ ...s, render: world.render });
+  if (!levels?.length) return [{ ...rest, scripts, settings: set(rest.settings), title: project.levelName || 'Level 1' }];
+  return levels.map((l, i) => i === level ? { ...rest, scripts, settings: set(rest.settings), title: l.name } : { type: rest.type, name: rest.name, assets: rest.assets, screens: rest.screens, scripts, objects: l.data.objects, settings: set(l.data.settings), ...(l.data.map && { map: l.data.map }), title: l.name });
 }
 export const levelNames = project => project.levels?.length ? project.levels.map(l => l.name) : ['Level 1'];
 

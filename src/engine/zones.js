@@ -1,18 +1,22 @@
 // Zones: parts of one continuous world that are loaded when the player gets near, and put away when they are far.
 //
 // All the work is done when a zone changes. Putting it away hides its objects, takes its part out of the drawing tree and stops its
-// scripts, so in the other frames it costs one test for each group of scripts and nothing else.
+// scripts, so in the other frames it costs one test for each group of scripts and nothing else. Nor does the game ask in every frame
+// where the camera is: each time it does, it finds how far the nearest change is, and until the camera has gone that far there is nothing to ask.
 // In Polygon 3D a zone is a box in the scene, and has the objects whose centre is in it. In Sector 3D it is a name given to rooms.
 import { parentsOf } from './attach.js';
 
+/** loading: 'near' (distance from the zone), 'area' (while the camera is in a box of its own) or 'script'. */
 export const NEW_ZONE = { loading: 'near' };
+/** The box that loads a zone 'by area'. Without one, a bit more than the zone itself. */
+export const areaOf = (z, lo, hi) => { const a = z.box; return a ? [['x', 'sx'], ['y', 'sy'], ['z', 'sz']].map(([p, s]) => a[s] === undefined ? [-1e6, 1e6] : [a[p] - Math.abs(a[s]) / 2, a[p] + Math.abs(a[s]) / 2]) : lo.map((v, k) => [v - 2, hi[k] + 2]); };
 
 /** @returns { list: [{ name, lo, hi, auto, on, near }], of: zone of each object, from 1, or 0 for the ones that are always there; rooms: the same for rooms } */
 export function zonesOf(scene, far, inPool = new Set()) {
-  const list = [], scripts = scene.assets?.scripts || {}, sector = scene.type === 'sector', add = (name, z, lo, hi) => list.push({ name, lo, hi, auto: z.loading !== 'script', on: z.on !== false, near: Math.max(0, +(z.near ?? far)) });
+  const list = [], scripts = scene.assets?.scripts || {}, sector = scene.type === 'sector', add = (name, z, lo, hi) => { const area = z.loading === 'area', box = area && areaOf(z, lo, hi); list.push({ name, lo, hi, from: area ? box.map(b => b[0]) : lo, to: area ? box.map(b => b[1]) : hi, auto: z.loading !== 'script', on: z.on !== false, near: area ? 0 : Math.max(0, +(z.near ?? far)), late: area ? 0.3 : Math.max(0, +(z.near ?? far)) * 0.1 + 1 }); };
   // the player, and whatever moves the camera, goes from one zone to the other; so do the copies made by spawn()
   // an object without a look that only has scripts is there for the whole game: rules, texts on screen, music
-  const holders = new Set(scene.objects.map(o => o.parent).filter(Boolean)), rules = o => o.area === undefined && (sector ? (o.picture ?? 'none') === 'none' : o.mesh === 'empty') && !!o.scripts?.length && !holders.has(o.id);
+  const holders = new Set(scene.objects.map(o => o.parent).filter(Boolean)), rules = o => o.area === undefined && (sector ? (o.picture ?? 'none') === 'none' : o.mesh === 'empty') && !!o.scripts?.length && !o.trigger && !o.motion && !holders.has(o.id);
   const roams = (o, i) => rules(o) || o.area === 'always' || inPool.has(i + 1) || (o.layer ?? 1) === 0 || (o.area === undefined && (o.scripts || []).some(s => /\bcamera\s*\./.test(String(scripts[s.asset] ?? '').replace(/\/\/.*/g, ''))));
   let rooms = [];
   if (sector) {
@@ -34,9 +38,9 @@ export function zonesOf(scene, far, inPool = new Set()) {
 
 /** Lists and constants for zoneRuntime. `ids[z]`: objects of each zone, `parts[z]`: entries of the drawing tree, or rooms. */
 export function zoneLists(L, list, of, parts) {
-  const names = ['zX', 'zY', 'zZ', 'zHX', 'zHY', 'zHZ', 'zNear', 'zAuto', 'iZon', 'zFrom', 'zN', 'zIds', 'zPart', 'zPartN', 'zParts']; for (const n of names) L[n] = [];
+  const names = ['zX', 'zY', 'zZ', 'zHX', 'zHY', 'zHZ', 'zNear', 'zLate', 'zAuto', 'iZon', 'zFrom', 'zN', 'zIds', 'zPart', 'zPartN', 'zParts']; for (const n of names) L[n] = [];
   list.forEach((z, i) => {
-    ['X', 'Y', 'Z'].forEach((a, k) => { L['z' + a].push((z.lo[k] + z.hi[k]) / 2); L['zH' + a].push((z.hi[k] - z.lo[k]) / 2); }); L.zNear.push(z.near); L.zAuto.push(z.auto ? 1 : 0); L.iZon.push(z.on ? 1 : 0);
+    ['X', 'Y', 'Z'].forEach((a, k) => { L['z' + a].push((z.from[k] + z.to[k]) / 2); L['zH' + a].push((z.to[k] - z.from[k]) / 2); }); L.zNear.push(z.near); L.zLate.push(z.near + z.late); L.zAuto.push(z.auto ? 1 : 0); L.iZon.push(z.on ? 1 : 0);
     const ids = of.map((v, o) => v === i + 1 ? o + 1 : 0).filter(Boolean); L.zFrom.push(L.zIds.length); L.zN.push(ids.length); L.zIds.push(...ids);
     L.zPart.push(L.zParts.length); L.zPartN.push(parts[i].length); L.zParts.push(...parts[i]);
   });
@@ -45,8 +49,8 @@ export function zoneLists(L, list, of, parts) {
 }
 
 /** The part of the engine that does it, the same for both types of project except for what else goes away: `part` does it for one entry of zParts. */
-export const zoneRuntime = part => String.raw`
-let zTurn = 0, zCX = 0, zCZ = 0;
+export const zoneRuntime = (part, changed = '') => String.raw`
+let zCX = 0, zCY = 0, zCZ = 0, zGap = 0;
 function zoneSet(z, on) {
   if (!($at(zOn, z) == on)) {
     $put(zOn, z, on);
@@ -55,6 +59,7 @@ function zoneSet(z, on) {
     else $repeat($at(zN, z), () => { i += 1; $put(oWant, $at(zIds, i), $at(oVis, $at(zIds, i))); $put(oVis, $at(zIds, i), 0); });
     i = $at(zPart, z);
     $repeat($at(zPartN, z), () => { i += 1; const p = $at(zParts, i); ${part} });
+    ${changed}
   }
 }
 function zoneNear(z) {
@@ -64,18 +69,23 @@ function zoneNear(z) {
     if (dy > d) d = dy;
     if (dz > d) d = dz;
     // a little farther to put it away than to load it, or it would do both again and again at the border
-    if (d < $at(zNear, z)) zoneSet(z, 1); else if (d > $at(zNear, z) * 1.1 + 1) zoneSet(z, 0);
+    if (d < $at(zNear, z)) zoneSet(z, 1); else if (d > $at(zLate, z)) zoneSet(z, 0);
+    if ($at(zOn, z)) d = $at(zLate, z) - d; else d -= $at(zNear, z);
+    if (d < zGap) zGap = d;
   }
 }
-/** One zone per frame, or all of them after a jump. */
+/** Ask again only when the camera has gone as far as the nearest change. */
 function zones() {
-  if (Math.abs(camX - zCX) + Math.abs(camZ - zCZ) > 2) { for (let z = 1; z <= ZONES; z++) zoneNear(z); }
-  else { zTurn += 1; if (zTurn > ZONES) zTurn = 1; zoneNear(zTurn); }
-  zCX = camX; zCZ = camZ;
+  if (Math.abs(camX - zCX) + Math.abs(camY - zCY) + Math.abs(camZ - zCZ) >= zGap) {
+    zGap = 1e6;
+    for (let z = 1; z <= ZONES; z++) zoneNear(z);
+    if (zGap < 0.1) zGap = 0.1;
+    zCX = camX; zCY = camY; zCZ = camZ;
+  }
 }
 function zoneReset() {
+  zGap = 0;
   for (let z = 1; z <= ZONES; z++) { $put(zOn, z, 1); if ($at(zAuto, z)) zoneNear(z); else zoneSet(z, $at(iZon, z)); }
-  zCX = camX; zCZ = camZ;
 }
 /** Show or hide an object that can be in a zone that is not loaded. */
 function setVisible(o, v) {
