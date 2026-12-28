@@ -76,3 +76,9 @@ test('stamps: a far object is one stamp, a near one is drawn in full', async () 
 test('moving lamp: very fine detail still fits in a Scratch list', () => {
   const g = houseGame(); g.settings.bake = { ...g.settings.bake, moving: 1 }; assert.ok(exportSb3(g).data.length > 0); // throws when a list is too long
 });
+test('light: a lamp in the middle of a big floor lights it the same on every side', () => {
+  const g = blankGame(); g.settings.sun = { yaw: 0, pitch: 90, color: '#303040', ambient: 0.2 }; g.assets.scripts = {}; const o = (id, mesh, y, s, extra) => ({ id, name: id, tag: '', mesh, x: 0, y, z: 0, rx: 0, ry: 0, rz: 0, sx: s, sy: 1, sz: s, color: '#808080', mobility: 'static', visible: true, scripts: [], ...extra });
+  g.objects = [o('Floor', 'cube', -0.5, 60, { layer: 0 }), o('Lamp', 'empty', 2.5, 1, { light: { type: 'point', color: '#ffffff', intensity: 1.5, range: 9 } })]; const b = buildGame(g).baked.find(b => b.id === 'Floor');
+  const at = (x, z) => { const f = b.faces.find(f => { const q = f.v.map(i => b.verts[i]), X = q.map(p => p[0]), Z = q.map(p => p[2]); return q.every(p => Math.abs(p[1]) < 0.01) && x > Math.min(...X) && x < Math.max(...X) && z > Math.min(...Z) && z < Math.max(...Z); }); return f.rgb[0]; }, far = at(28, 28);
+  for (const r of [1, 2.5]) { const l = [[r, r], [-r, r], [r, -r], [-r, -r]].map(p => at(...p)); assert.ok(Math.min(...l) > far + 25, `${l} ${far}`); assert.ok(Math.max(...l) - Math.min(...l) < 25, `${l}`); }
+});

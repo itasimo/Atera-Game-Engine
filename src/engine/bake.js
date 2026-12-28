@@ -104,7 +104,7 @@ export class Baker {
     const tile = o => o.tex ? o.tex.size * (o.textureSize || 1) : 0;
     const key = JSON.stringify([sun, bake, lights, statics.map(s => [tile(s.o), s.o.castShadow, s.o.glow, s.o.visible, s.verts, s.faces.map(f => f.v)])]);
     this.last = cached('lit', key, () => {
-      const trees = lightTrees(light, statics.map(s => ({ verts: s.verts, tile: tile(s.o), faces: s.faces.map(f => ({ ...f, glow: s.o.glow })) })), bake.faces);
+      const trees = lightTrees(light, statics.map(s => ({ verts: s.verts, tile: tile(s.o), faces: s.faces.map(f => ({ ...f, glow: s.o.glow, cap: s.o.tex || s.o.hue ? undefined : rgb(f.color && !s.o.overrideColor ? f.color : s.o.color || '#c8c8c8').map(c => Math.min(2, 255 / Math.max(1, c))) })) })), bake.faces);
       return { trees, verts: statics.map(s => s.verts), probes: null };
     }); this.lastKey = key;
     statics.forEach((s, i) => { s.trees = this.last.trees[i]; s.verts = this.last.verts[i]; });

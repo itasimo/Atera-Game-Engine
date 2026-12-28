@@ -103,6 +103,15 @@ Counted in the Scratch VM with `node bench/particles.mjs`, at the block and pen 
 | Rain, streaks | 88 | 13,366 | 2.7 |
 | Any, not seen because of fog | 0 | 342 | 0.05 |
 
+On scratch.mit.edu, in an unshared project (Chrome, same PC), with all nine ready-made emitters on screen at once and the camera still:
+
+| Scene | FPS | Median | 95% under | Frames over 33 ms |
+|---|---|---|---|---|
+| Polygon 3D | 30 | 11.0 ms | 16.8 ms | 3 or 4 in 1,000 |
+| Sector 3D, one room | 30 | 24.2 ms | 29.2 ms | about 3 in 100 |
+
+Nine at once in Sector 3D is close to the limit: leave some of them out of view.
+
 ### Sprites and 3D sound
 ![The Camp in the editor](docs/camp.png)
 
@@ -121,7 +130,7 @@ In Scratch, volume and direction belong to a sprite and not to a sound. So the e
 
 The ms are blocks multiplied by their price on the PC used here, without the time of the stamps themselves (about 0.03 ms each).
 
-*The Camp*, an example with 60 trees, a fire that crackles, a ghost that hums and gems that ring, runs at 30 FPS in the browser on the same PC, turning and walking for 12 seconds: median 16 ms, 90% under 24, 0.5% over 33 ms. On scratch.mit.edu, in an unshared project, with three of its objects changing color twice a second, it runs at 30 FPS too: median 12.4 ms while turning (90% under 16.9, 0.5% over 33 ms) and 11 ms while turning and walking (none over). A room of The Vault with walls, floor and ceiling that change color and a torch that crackles: 30 FPS, median 5.3 ms.
+*The Camp*, an example with 60 trees, a fire that crackles, a ghost that hums and gems that ring, runs at 30 FPS in the browser on the same PC, turning and walking for 12 seconds: median 16 ms, 90% under 24, 0.5% over 33 ms. On scratch.mit.edu, in an unshared project, with three of its objects changing color twice a second, it ran at 30 FPS too: median 12.4 ms while turning (90% under 16.9, 0.5% over 33 ms) and 11 ms while turning and walking (none over). With the particles of the fire and its light on all sides of the lawn, 12 seconds each: 16.2 ms standing still in front of the fire, 11.4 turning, 13.1 turning and walking, 90% under 18.3, 2 frames of 1,092 over 33 ms. A room of The Vault with walls, floor and ceiling that change color and a torch that crackles: 30 FPS, median 5.3 ms.
 
 The sound was measured there on the two channels that come out of Scratch: with the fire on the left the left one was 2.3 times as strong as the right one, and the opposite with the fire on the right; from far away, silence. Nobody judged it by ear yet.
 

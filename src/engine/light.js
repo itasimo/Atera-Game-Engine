@@ -89,7 +89,7 @@ export class Lighting {
   face(verts, v) {
     const q = v.map(i => verts[i]), n = normal(verts, v), P = q.length === 4 ? q : [q[0], q[1], q[2], q[2]];
     const L = Math.max(...q.map((a, i) => { const b = q[(i + 1) % q.length]; return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); }));
-    const N = Math.max(2, Math.min(12, Math.ceil(L / 0.7))), at = (u, w) => [0, 1, 2].map(k => (P[0][k] * (1 - u) + P[1][k] * u) * (1 - w) + (P[3][k] * (1 - u) + P[2][k] * u) * w + n[k] * EPS);
+    const N = Math.max(2, Math.min(12, Math.ceil(L / 0.7)), Math.min(20, Math.ceil(L / 2))), at = (u, w) => [0, 1, 2].map(k => (P[0][k] * (1 - u) + P[1][k] * u) * (1 - w) + (P[3][k] * (1 - u) + P[2][k] * u) * w + n[k] * EPS);
     const M = Math.max(1, Math.ceil(N / 3)), sky = []; for (let i = 0; i < M; i++) for (let j = 0; j < M; j++) { const p = at((i + 0.5) / M, (j + 0.5) / M); sky.push(this.inside(p) ? null : this.sky(p, n)); }
     const known = sky.filter(s => s !== null), mean = known.length ? known.reduce((a, b) => a + b) / known.length : 1;
     const got = []; const lit = dot(n, this.sun) > 0;
@@ -101,8 +101,13 @@ export class Lighting {
     const rgb = [0, 1, 2].map(k => got.reduce((a, c) => a + c[k], 0) / got.length);
     const lum = c => Math.min(1.1, (c[0] + c[1] + c[2]) / 3), m = got.reduce((a, c) => a + lum(c), 0) / got.length;
     const dev = Math.sqrt(got.reduce((a, c) => a + (lum(c) - m) ** 2, 0) / got.length);
+    // a lamp over a big floor lights a small part of it, which the average hides: what counts is also how far the brightest place is from it
+    let peak = 0; if (L > 2 && this.lights.length) {
+      for (const c of got) peak = Math.max(peak, Math.abs(lum(c) - m));
+      for (const l of this.lights) { const h = dot(n, l.pos) - dot(n, q[0]), p = l.pos.map((c, k) => c - n[k] * (h - EPS)); if (h > 0 && h < l.range && q.every((a, i) => { const b = q[(i + 1) % q.length], e = b.map((c, k) => c - a[k]), w = p.map((c, k) => c - a[k]); return dot(n, [e[1] * w[2] - e[2] * w[1], e[2] * w[0] - e[0] * w[2], e[0] * w[1] - e[1] * w[0]]) >= 0; }) && !this.inside(p)) peak = Math.max(peak, Math.abs(lum(this.combine(n, mean, lit && this.sunVisible(p), this.lamps(p))) - m)); }
+    }
     // partly buried: worth splitting, because the buried part does not have to be drawn at all
-    return { rgb, dev: got.length < N * N * 0.9 ? Math.max(dev, 0.12) : dev, size: L };
+    return { rgb, dev: got.length < N * N * 0.9 ? Math.max(dev, 0.12) : dev, peak, size: L };
   }
   /** Six brightness values (±x, ±y, ±z) for a movable object standing at p. */
   probe(p) {
@@ -119,7 +124,7 @@ const area = (V, v) => { let s = 0; for (let i = 1; i + 1 < v.length; i++) { con
  * in every piece and hide small steps of light, so those faces are split less, and between one tile and the next. @returns for each item, a tree per face: { v, f, rgb, size, kids }
  */
 export function lightTrees(light, items, budget) {
-  const heap = [], score = n => n.dev < (n.tile ? 0.1 : 0.05) || n.size < Math.max(0.6, n.tile * 1.3) ? 0 : n.dev * Math.sqrt(area(n.V, n.v)) * Math.sqrt(n.size);
+  const heap = [], score = n => n.dev < (n.tile ? 0.1 : 0.05) && !(n.peak > 0.2) || n.size < Math.max(0.6, n.tile * 1.3) ? 0 : n.dev * Math.sqrt(area(n.V, n.v)) * Math.sqrt(n.size);
   const node = (V, f, mids, tile) => {
     const r = f.glow ? { rgb: [1, 1, 1], dev: 0, size: 0 } : light.face(V, f.v) || { rgb: [light.ambient, light.ambient, light.ambient], dev: 0, size: 0, buried: true };
     const n = { V, f, v: f.v, mids, tile, kids: null, ...r }; n.score = score(n); if (n.score) heap.push(n); return n;
@@ -136,8 +141,9 @@ export function lightTrees(light, items, budget) {
     n.kids = two.map(w => node(V, { ...n.f, v: w }, mids, n.tile));
   }
   // a split that made no visible difference is undone
-  const near = (a, b, most) => a.every((x, k) => Math.abs(Math.min(1, x) - Math.min(1, b[k])) < most);
-  const tidy = n => { if (!n.kids) return; n.kids.forEach(tidy); const [a, b] = n.kids; if (a.kids || b.kids || !a.buried !== !b.buried) return; if (a.buried) { n.kids = null; n.buried = true; } else if (near(a.rgb, b.rgb, n.tile ? 0.1 : 0.04)) n.kids = null; };
+  // (light above 1 still shows on a dark color: `cap` is where each channel of this one is full)
+  const near = (a, b, most, cap) => a.every((x, k) => Math.abs(Math.min(cap[k], x) - Math.min(cap[k], b[k])) < most), WHITE = [1, 1, 1];
+  const tidy = n => { if (!n.kids) return; n.kids.forEach(tidy); const [a, b] = n.kids; if (a.kids || b.kids || !a.buried !== !b.buried) return; if (a.buried) { n.kids = null; n.buried = true; } else if (near(a.rgb, b.rgb, n.tile ? 0.1 : 0.04, n.f.cap || WHITE)) n.kids = null; };
   trees.forEach(t => t.forEach(tidy)); return trees;
 }
 /** Faces to draw, at a level of detail; faces nobody can see are left out. */
