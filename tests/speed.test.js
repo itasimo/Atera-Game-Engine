@@ -16,7 +16,10 @@ test('collisions: looking only at the solids nearby gives the same path as looki
     g.objects = [cube('Floor', [0, -0.5, 0], [60, 1, 60], { solid: true, mobility })]; for (let i = 0; i < 60; i++) g.objects.push(cube('Box ' + i, [R() * 50 - 25, 0.5, R() * 50 - 25], [1 + R() * 3, 1 + R() * 2, 1 + R() * 3], { solid: true, mobility }));
     const at = [[0, 0], [-20, 5], [29.5, -29.5], [12, 18]]; at.forEach(([x, z], i) => g.objects.push(cube('M' + i, [x, 4, z], i === 3 ? [7, 1, 7] : [0.8, 1, 0.8], { mobility: 'movable', scripts: [{ asset: 'Go.as', props: {} }] })));
     g.assets.scripts['Go.as'] = 'var a = 0\nvar k = 0\non update {\n  k += 1\n  if k > 12 {\n    k = 0\n    a += 77\n  }\n  self.slide(0.45 * sin(a), -0.3, 0.45 * cos(a))\n}\n';
-    const vm = await loadVM(exportSb3(g).data); patch(vm, 'pen_clear', () => vm.runtime.requestRedraw()); vm.greenFlag(); const out = []; for (let i = 0; i < 90; i++) { vm.runtime._step(); const V = vars(vm); if (i % 5 === 0) out.push(at.map((_, m) => ['oX', 'oY', 'oZ'].map(k => (+V[k].value[61 + m]).toFixed(4)).join()).join(' ')); } return out;
+    const vm = await loadVM(exportSb3(g).data); const out = []; let frame = 0;
+    // at every frame and not at every step: on a busy computer a step can end before the frame does
+    patch(vm, 'pen_clear', () => { vm.runtime.requestRedraw(); if (frame++ % 5 === 0 && out.length < 18) { const V = vars(vm); out.push(at.map((_, m) => ['oX', 'oY', 'oZ'].map(k => (+V[k].value[61 + m]).toFixed(4)).join()).join(' ')); } });
+    vm.greenFlag(); for (let i = 0; i < 900 && out.length < 18; i++) vm.runtime._step(); assert.equal(out.length, 18); return out;
   };
   const [a, b] = [await path('static'), await path('movable')]; assert.ok(new Set(a).size > 8, 'they move'); assert.deepEqual(a, b);
 });

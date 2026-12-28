@@ -1,5 +1,5 @@
 import { h, icon, menu, dialog, ask, toast, num } from './dom.js';
-import { S, on, emit, commit, undo, redo, openScene, select, selected, chosen, chosenRoots, selectAll, links, newId, uniqueName, history, eachAction, renamed, levels, levelAt, openLevel, addLevel, levelData, renameLevel, moveLevel, removeLevel, everywhere } from './state.js';
+import { S, on, emit, commit, undo, redo, openScene, adopt, select, selected, chosen, chosenRoots, selectAll, links, newId, uniqueName, history, eachAction, renamed, levels, levelAt, openLevel, addLevel, levelData, renameLevel, moveLevel, removeLevel, everywhere } from './state.js';
 import { field, check, pickColor, colorInput, choose, sec, note, button, number, pick, remove as dropButton } from './fields.js';
 import { movement, sound, trigger, colors, machine, areaBox, actionList, hueFields } from './parts.js';
 import { skySection } from './sky.js';
@@ -30,9 +30,8 @@ import { palette } from './palette.js';
 import { thumbnails, meshThumb } from './thumbs.js';
 import { PRIMITIVES, parseObj } from '../engine/meshes.js';
 import { DEFAULT_SETTINGS, DEFAULT_LIGHT, realTime } from '../engine/bake.js';
-import { coinGame, blankGame, houseGame, arenaGame, lavaGame, villageGame } from '../engine/templates.js';
-import { campGame } from '../engine/camp.js';
-import { storyGame, MOVER } from '../engine/story.js';
+import { startScreen, TYPES, blankOf, smallPicture } from './home.js';
+import { MOVER } from '../engine/story.js';
 import { NEW_ZONE, zonesOf } from '../engine/zones.js';
 import { usesOf, COPIES, MOST } from '../engine/spawn.js';
 import { scriptProps } from '../lang/aterascript.js';
@@ -42,34 +41,19 @@ import { PATTERNS, PICTURES, solidColor } from '../sector/textures.js';
 import { texUrl, textures, moving, hueNames } from './textures.js';
 import { NEW_HUES } from '../engine/hues.js';
 import { readImage, readVideo, videoFrom } from './images.js';
-import { vaultGame, blankLevel } from '../sector/levels.js';
 
 const app = document.getElementById('app');
 const NEW_SCRIPT = `// Runs on every object that has this script. "self" is that object.\nprop speed = 90\n\non start {\n\n}\n\non update {\n  self.yaw += speed * dt\n}\n`;
 const sector = () => S.scene?.type === 'sector';
+let disk = null, diskAt = 0, looking = null; // the project file as we last read or wrote it, and when it was written: an AI assistant (mcp/) or another program may change it too
 let ed = null; // the editor's live pieces: { view, code, els }
 let player = null, starting = false, meterTimer = 0;
 const logs = []; let problems = [];
 
 // ---------------------------------------------------------------- start screen
-const TYPES = {
-  polygon: { label: 'Polygon 3D', img: '/polygon.png', alt: 'Low-poly island rendered by Atera', text: 'Free camera, meshes, lighting and fog. For platformers, racing, exploration.', start: [['coin', 'Coin Island (playable example)', coinGame], ['story', 'Story (menu, cutscene, day and night, example)', storyGame], ['camp', 'The Camp (sprites and 3D sound, example)', campGame], ['lava', 'Lava Temple (textures, example)', lavaGame], ['village', 'Villages (characters, prefabs, zones, example)', villageGame], ['arena', 'Arena with enemies (example)', arenaGame], ['house', 'House with lamps (example)', houseGame], ['blank', 'Blank scene', blankGame]] },
-  sector: { label: 'Sector 3D', img: '/sector.png', alt: 'A textured corridor rendered by Atera', text: 'Doom-style rooms with different heights, pixel textures, doors, buttons and portals. Drawn on a map.', start: [['vault', 'The Vault (playable example)', vaultGame], ['level', 'Blank level', blankLevel]] }
-};
-let homeType = 'polygon', homeStart = { polygon: 'coin', sector: 'vault' };
 function home() {
-  stop(); ed = null; document.title = 'Atera'; const T = TYPES[homeType];
-  const name = h('input', { value: 'My Game', id: 'pn' }), tpl = h('select', { id: 'pt', onchange: () => { homeStart[homeType] = tpl.value; } }, T.start.map(([k, l]) => h('option', { value: k }, l))); tpl.value = homeStart[homeType];
-  const create = () => { const s = T.start.find(([k]) => k === tpl.value)[2](); s.name = name.value.trim() || 'My Game'; open(s); };
-  const rec = files.desktop ? files.recents() : [];
-  const lost = h('div'); autosave.kept().then(k => { if (k) lost.replaceChildren(h('h4', {}, 'Not saved'), h('button.recent', { title: 'What was open when Atera closed', onclick: () => { open(k.scene, k.path); S.dirty = true; emit('dirty'); } }, k.name + ', ' + new Date(k.at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })), h('button.btn', { onclick: () => { autosave.drop(); lost.replaceChildren(); } }, 'Discard')); });
-  app.replaceChildren(h('div.home', {},
-    h('aside', {}, h('div.brand', {}, h('img', { src: '/icon.svg', alt: '' }), 'Atera'),
-      h('button.btn', { onclick: openFile }, icon('folder'), 'Open project…'),
-      rec.length ? h('h4', {}, 'Recent') : null, rec.map(r => h('button.recent', { title: r.path, onclick: () => openPath(r.path) }, r.name)), lost, h('span.grow'), h('button.btn', { onclick: () => openSettings() }, icon('tune'), 'Editor Settings')),
-    h('main', {}, h('h1', {}, 'New project'),
-      h('div.types', {}, Object.entries(TYPES).map(([k, t]) => h('button.type' + (k === homeType ? '.on' : ''), { 'aria-pressed': String(k === homeType), onclick: () => { homeType = k; home(); } }, h('img', { src: t.img, alt: t.alt }), h('div', {}, h('b', {}, t.label), h('span', {}, t.text))))),
-      h('div.setup', {}, h('label', { htmlFor: 'pn' }, 'Project name', name), h('label', { htmlFor: 'pt' }, 'Start from', tpl), h('button.btn.primary', { onclick: create }, 'Create')))));
+  stop(); ed = null; document.title = 'Atera';
+  startScreen(app, { open, openFile, openPath, load, recover: k => { open(k.scene, k.path); onDisk(null); S.dirty = true; emit('dirty'); } });
 }
 
 // ---------------------------------------------------------------- project files
@@ -79,11 +63,28 @@ function open(scene, path) {
 }
 async function openFile() { if (!await leave()) return; const [f] = await files.pick(['atera'], 'Atera project'); if (f) load(new TextDecoder().decode(f.bytes), f.path); }
 async function openPath(p) { try { load(await files.readProject(p), p); } catch (e) { toast('Cannot open ' + p + ': ' + (e.message || e), true); files.forget(p); home(); } }
-function load(text, path) { let s; try { s = JSON.parse(text); } catch { return toast('This project file is damaged', true); } open(s, path); if (path) files.remember(path, s.name); }
+function load(text, path) { let s; try { s = JSON.parse(text); } catch { return toast('This project file is damaged', true); } open(s, path); onDisk(path ? text : null); if (path) recall(path, s.type); }
+/** Put the open project first in the list of the start screen, with a picture of how it looks now (the one it had, when it is only opened). */
+function recall(path, opened) {
+  const canvas = opened ? null : sector() ? ed.view.canvas : ed.view.renderer.domElement;
+  files.remember(path, S.scene.name, { type: S.scene.type, levels: levels().length, size: sector() ? S.scene.map.rooms.length : S.scene.objects.length, ...(canvas?.width > 1 && { pic: smallPicture(canvas) }) });
+}
+function onDisk(text) { disk = text; diskAt = 0; }
+/** Has somebody else changed the project file? Then show it as it is now, or ask if there are changes here too. False: do not write over it. */
+async function lookAtDisk(sure) {
+  if (looking) { if (!sure) return true; await looking; } const path = S.path; if (!files.desktop || !ed || !path || document.querySelector('dialog[open]')) return true; let done; looking = new Promise(ok => { done = ok; });
+  try {
+    const at = await files.writtenAt(path); if (!at || (at === diskAt && !sure)) return true; let text, scene; try { text = await files.readProject(path); scene = JSON.parse(text); } catch { return true; } // gone, or half written: next time
+    if (S.path !== path || !ed) return true; diskAt = at; if (disk === null || text === disk) { disk = text; return true; } if (scene.type !== S.scene.type || !Array.isArray(scene.objects)) return true;
+    const r = S.dirty ? await dialog('The project changed on the disk', h('p', {}, `Another program, such as an AI assistant, has changed the file of "${S.scene.name}", and there are changes here that are not saved. Undo brings back the ones that you leave.`), ['Keep mine', 'Load the file']) : 'Load the file';
+    if (r === null) { diskAt = 0; return false; } disk = text; if (r === 'Keep mine') return true;
+    adopt(scene); toast('The project changed on the disk: this is the new one'); return false;
+  } finally { looking = null; done(); }
+}
 async function saveProject(as, quiet) {
   try {
-    const p = await files.save(JSON.stringify(S.scene), S.scene.name, 'atera', 'Atera project', as === true ? null : S.path); if (!p) return false;
-    if (files.desktop) { S.path = p; files.remember(p, S.scene.name); } S.dirty = false; forgetCopy(); emit('dirty'); if (!quiet) toast('Project saved'); return true;
+    if (as !== true && S.path && !await lookAtDisk(true)) return false; const text = JSON.stringify(S.scene), p = await files.save(text, S.scene.name, 'atera', 'Atera project', as === true ? null : S.path); if (!p) return false;
+    if (files.desktop) { S.path = p; onDisk(text); recall(p); } S.dirty = false; forgetCopy(); emit('dirty'); if (!quiet) toast('Project saved'); return true;
   } catch (e) { toast('Could not save: ' + (e.message || e), true); return false; }
 }
 async function leave() {
@@ -632,14 +633,14 @@ function applyPrefs(p, change) {
   if (ed.view.grid) ed.view.grid.visible = prefs.grid; ed.code.settings(); player?.volume(); const m = ed.playbox.querySelector('.meter'); if (m) m.hidden = !prefs.meter; emit('tool'); toolbar(); firstSteps();
 }
 onPrefs(applyPrefs);
-let savedAt = Date.now();
+let savedAt = Date.now(); setInterval(() => { if (!document.hidden && !starting && !player) lookAtDisk(); }, 2000);
 setInterval(() => { if (!prefs.saveEvery || !files.desktop || !ed || !S.dirty || !S.path || Date.now() - savedAt < prefs.saveEvery * 60000) return; savedAt = Date.now(); saveProject(false, true); }, 5000);
 function levelItems() {
   const all = levels(), at = levelAt(), free = n => { let i = all.length + 1; while (all.some(l => l.name === n)) n = 'Level ' + i++; return n; };
   const name = async (title, v) => { const n = (await ask(title, v))?.trim(); if (!n) return null; if (all.some((l, i) => l.name === n && !(title === 'Rename level' && i === at))) { toast('That name is already used', true); return null; } return n; };
-  const blank = () => { const g = TYPES[S.scene.type].start.at(-1)[2](); return { objects: g.objects, settings: g.settings, ...(g.map && { map: g.map }) }; };
+  const blank = () => { const g = blankOf(S.scene.type); return { objects: g.objects, settings: g.settings, ...(g.map && { map: g.map }) }; };
   // the scripts and pictures of the blank level are needed too
-  const fresh = () => { const g = TYPES[S.scene.type].start.at(-1)[2](); for (const k in g.assets) for (const n in g.assets[k]) S.scene.assets[k][n] ??= g.assets[k][n]; return blank(); };
+  const fresh = () => { const g = blankOf(S.scene.type); for (const k in g.assets) for (const n in g.assets[k]) S.scene.assets[k][n] ??= g.assets[k][n]; return blank(); };
   return [{ title: 'Levels' }, ...all.map((l, i) => ({ label: `${i + 1}. ${l.name}`, icon: i === at ? 'check' : null, run: () => openLevel(i) })), '-',
     { label: 'New level…', icon: 'plus', run: async () => { const n = await name('New level', free('Level ' + (all.length + 1))); if (n) addLevel(n, fresh()); } },
     { label: 'Duplicate this level…', run: async () => { const n = await name('New level', free(all[at].name + ' copy')); if (n) addLevel(n, levelData()); } },

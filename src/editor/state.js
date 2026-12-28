@@ -39,12 +39,19 @@ export function commit(key = null, what = 'scene') {
 export const history = () => [past.length, future.length];
 export const undo = () => { if (past.length) { future.push(now); lastKey = null; restore(past.pop()); } };
 export const redo = () => { if (future.length) { past.push(now); lastKey = null; restore(future.pop()); } };
-export function openScene(scene, path = null) {
-  S.scene = scene; S.path = path; S.sel = null; S.more = []; S.dirty = false; S.open = []; S.tab = 'viewport';
+/** Take the project as somebody else has left it on the disk. It is one more step in the history: undo goes back to what was here. */
+export function adopt(scene) {
+  const at = S.scene.level, sel = S.sel; for (const k of Object.keys(S.scene)) delete S.scene[k]; Object.assign(S.scene, scene); fill(S.scene); links.reset(S.scene); S.sel = S.scene.objects.some(o => o.id === sel) ? sel : null; S.more = [];
+  commit(null, 'scene'); if (S.scene.level !== at) emit('level'); emit('scene'); emit('select'); emit('assets'); S.dirty = false; emit('dirty');
+}
+function fill(scene) {
   scene.assets = { scripts: {}, meshes: {}, sounds: {}, textures: {}, images: {}, prefabs: {}, materials: {}, videos: {}, skies: {}, ...scene.assets }; scene.screens ||= []; migrate(scene);
   if (scene.type === 'sector') { scene.map.portals ||= []; scene.map.rooms.forEach(r => { r.id ||= 'r' + newId(); }); }
   scene.objects.forEach(o => { o.id ||= newId(); });
-  links.reset(scene); past = []; future = []; now = snap();
+}
+export function openScene(scene, path = null) {
+  S.scene = scene; S.path = path; S.sel = null; S.more = []; S.dirty = false; S.open = []; S.tab = 'viewport';
+  fill(scene); links.reset(scene); past = []; future = []; now = snap();
   emit('open'); emit('scene'); emit('select'); emit('assets'); emit('dirty');
 }
 // ---------------------------------------------------------------- levels

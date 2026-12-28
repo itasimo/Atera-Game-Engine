@@ -25,7 +25,7 @@ test('zones: near ones are loaded, far ones are not drawn, touched or run, and c
 });
 test('zones: by scripts, with errors that explain', async () => {
   const main = src => scene([zone('Cave', 0, { loading: 'script', on: false }), zone('Auto', 100), o('In', [0, 0, 0]), o('Game', [0, 0, -40], scr('g.as'))], { 'g.as': src });
-  const r = await start(main('var n = 0\non update {\n  n += 1\n  if n == 3 { loadZone("Cave") }\n  if n == 5 { unloadZone("Cave") }\n  log("{$In.visible} {stats.faces}")\n  if n == 7 { restart() }\n}\n')); r.step(7);
+  const r = await start(main('var n = 0\non update {\n  n += 1\n  if n == 3 { loadZone("Cave") }\n  if n == 5 { unloadZone("Cave") }\n  log("{$In.visible} {stats.faces}")\n  if n == 7 { restart() }\n}\n')); for (let i = 0; i < 40 && r.log().length < 7; i++) r.step(1); // on a busy computer a step can end before the frame does
   const seen = r.log().map(l => l.split(' ').map(v => v === 'true' ? 1 : v === 'false' ? 0 : +v)); assert.deepEqual(seen.map(s => s[0]), [0, 0, 1, 1, 0, 0, 0]); assert.equal(seen[2][1], 0); assert.ok(seen[4][1] > 0); assert.equal(seen[6][1], 0);
   assert.throws(() => buildGame(main('on start { loadZone("Auto") }')), /By scripts/); assert.throws(() => buildGame(main('on start { loadZone("Nope") }')), /no zone called "Nope"/);
 });

@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "atera": { "command": "node", "args": ["mcp/server.mjs"] }
+  }
+}

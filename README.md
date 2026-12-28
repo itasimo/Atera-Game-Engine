@@ -2,6 +2,7 @@
 
 A desktop 3D game editor that exports to **vanilla Scratch** (not TurboWarp). Build a scene, script it in AteraScript, press Play, export an `.sb3` and upload it to scratch.mit.edu.
 
+- **Start screen**: recent projects with a picture of each one, and ten scenes to start from, eight of Polygon 3D and two of Sector 3D, with what each one shows. Projects can also be dropped on the window.
 - **Editor**: viewport with gizmos, outliner, details, content browser, code editor with completion and live errors. Ctrl+P finds any command, object, script or level; F1 lists the shortcuts; Editor Settings (Ctrl+,) has the size of the interface, camera speed, snapping steps, code size, automatic saving and volume. They stay on the computer, not in the project.
 - **Play** runs the exported project in Scratch's own VM and renderer, so what you see is what the exported game does. A meter shows the time per frame against Scratch's 33 ms limit.
 - **[AteraScript](docs/aterascript.md)**: a small text language for games, compiled to Scratch blocks. Objects can be made and removed during the game with `spawn()` and `destroy()`. Scripts read and change the variables of other objects (`other.hp -= 1`), send messages with values (`send "hit", 5, self`), stop in the middle (`wait 0.5`) while the game goes on, and have functions that take and give vectors, `match`, `++` and `--`. All of this was tried on scratch.mit.edu too: the same results as in the tests, and The Camp with a script that uses them runs at 30 FPS, median 12.2 to 13.9 ms.
@@ -24,6 +25,8 @@ A desktop 3D game editor that exports to **vanilla Scratch** (not TurboWarp). Bu
 - **Editing**: groups, selection of many objects, prefabs (change one copy and all the others change, in every level), and an automatic copy of what is not saved.
 - **On Scratch**: save codes, cloud records and a leaderboard, and controls on the screen for phones and tablets.
 
+- **AI assistants**: an [MCP server](docs/mcp.md) lets Claude and other programs build a project, write its scripts, look at it from any point, play it and export it. The editor shows their changes as they arrive.
+
 There are two types of project, chosen when you create one:
 - **Polygon 3D**: free camera, meshes, lights and shadows. Most of this page is about it.
 - **[Sector 3D](#sector-3d)**: Doom-style rooms drawn on a map, with different heights, pixel textures, doors, lifts, buttons and portals.
@@ -36,7 +39,18 @@ npm run tauri dev      # desktop app (needs Rust)
 npm run tauri build    # builds the .exe
 npm test
 ```
+![The start screen](docs/start.png)
+
 On Windows without Visual Studio, use the GNU toolchain: `RUSTUP_TOOLCHAIN=stable-x86_64-pc-windows-gnu` with a MinGW gcc on PATH.
+
+## Documents
+- [How Atera works](docs/architecture.md): what Scratch costs, the export, the compiler, the loop of a game, *Keep 30 FPS*
+- [Renderer of Polygon 3D](docs/polygon-renderer.md) and [renderer of Sector 3D](docs/sector-renderer.md), step by step
+- [Kinds of objects](docs/objects.md): what each one becomes in the game, and what it costs
+- [AteraScript](docs/aterascript.md): the language
+- [MCP server](docs/mcp.md): how to connect an AI assistant, and what it can do
+
+The rest of this page has the measures, and the reasons for the main choices.
 
 ## Drawing order
 Scratch has no depth buffer, so what is far must be drawn first. At export Atera builds a tree of planes that keep the static objects apart (a BSP tree). During the game, one test per plane gives their order from wherever the camera is, and each movable object is placed in the same tree. Solid ramps and turned boxes add their slanted sides to the tree, so that what stands on them or in a corner beside them is in front.
