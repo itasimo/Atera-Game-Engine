@@ -94,6 +94,7 @@ export class Compiler {
   declareVar(id, scope, unit, fn, init, isConst) {
     if (id.type !== 'Identifier') this.fail('Destructuring is not supported: declare one variable at a time', id);
     if (scope.has(id.name) && !scope.get(id.name).external) this.fail(`"${id.name}" is already declared in this block`, id);
+    if (unit.runtime && !fn && scope.get(id.name)?.kind === 'list') this.fail(`"${id.name}" is already a list of the engine`, id);
     const base = unit.prefix + (fn ? fn.name + '.' : '') + id.name;
     const b = { kind: 'var', name: id.name, base, isConst, t: null, init, fn };
     const isArr = init && (init.type === 'ArrayExpression' || this.arrayInit(init));

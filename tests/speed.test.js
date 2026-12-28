@@ -41,9 +41,9 @@ test('keep 30 FPS: one hiccup changes nothing, a slow scene is simpler from the 
 });
 test('export: the editor of Scratch opens a small sprite, not the engine', async () => {
   const count = g => buildGame(g, { quick: true }).json.targets.map(t => [t.name, Object.keys(t.blocks).length, t.layerOrder, Object.keys(t.comments).length]);
-  const [stage, hud, game] = count(coinGame()); assert.equal(stage[0], 'Stage'); assert.deepEqual([hud[0], hud[2], hud[3]], ['HUD', 2, 1]); assert.ok(hud[1] < 200); assert.deepEqual([game[0], game[2]], ['Game', 1]); assert.ok(game[1] > 3000);
+  const [stage, hud, touch, game] = count(coinGame()); assert.equal(stage[0], 'Stage'); assert.deepEqual([hud[0], hud[2], hud[3]], ['HUD', 2, 1]); assert.ok(hud[1] < 200); assert.deepEqual([game[0], game[2]], ['Game', 1]); assert.ok(game[1] > 3000); assert.deepEqual([touch[0], touch[2]], ['Buttons', 3]); assert.ok(touch[1] < 60);
   const none = count(blankGame()); assert.deepEqual(none[1], ['Read me', 0, 2, 1], 'also without a HUD'); assert.equal(none[2][0], 'Game');
-  const vm = await loadVM(exportSb3(coinGame(), { quick: true }).data); assert.equal(vm.editingTarget.getName(), 'HUD'); assert.deepEqual(vm.runtime.executableTargets.map(t => t.getName()), ['Stage', 'Game', 'HUD'], 'what runs first is the same as before');
+  const vm = await loadVM(exportSb3(coinGame(), { quick: true }).data); assert.equal(vm.editingTarget.getName(), 'HUD'); assert.deepEqual(vm.runtime.executableTargets.map(t => t.getName()), ['Stage', 'Game', 'HUD', 'Buttons'], 'what runs first is the same as before');
 });
 /** What the clones of the HUD sprite show: [costume, x, y, size]. Without a renderer the size only exists in the list. */
 const shown = vm => vm.runtime.targets.filter(t => t.getName() === 'HUD' && !t.isOriginal && t.visible).map(t => [t.getCurrentCostume().name, Math.round(t.x), Math.round(t.y), Math.round(Object.values(vm.runtime.getTargetForStage().variables).find(v => v.name === 'hudPS').value[Object.values(t.variables).find(v => v.name === 'id').value - 1])]);

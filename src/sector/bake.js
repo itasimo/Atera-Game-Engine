@@ -29,9 +29,9 @@ export class SectorBaker {
     if (!rooms.length) wrong('The map has no rooms: draw one in the Map tab');
     for (const r of R) if (!Array.isArray(r.points) || r.points.length < 3) wrong(`Room "${r.name}" needs at least three corners`);
     const { nodes, cells, root } = this.map = buildCells(R); if (!cells.length) wrong('The map has no rooms: draw one in the Map tab');
-    const list = (...names) => names.forEach(n => { L[n] = []; });
+    const list = (...names) => names.forEach(n => { if (L[n]) throw new Error(`Two lists of the engine are called ${n}`); L[n] = []; });
     // walls
-    list('mFr', 'mFps', 'mCol', 'mSize', 'mFlat', 'mCols', 'mLine', 'mLineN', 'lAt', 'lH', 'lCol', 'tCols', 'tEnd', 'tCol'); const runs = new Map(), hexOf = c => '#' + pack(c).toString(16).padStart(6, '0');
+    list('mFr', 'mFps', 'mCol', 'mSize', 'mFlat', 'mCols', 'mLine', 'mLineN', 'lAt', 'lH', 'lCol', 'tCols', 'tEnd', 'tCol', 'tLen', 'tAfter'); const runs = new Map(), hexOf = c => '#' + pack(c).toString(16).padStart(6, '0');
     const material = (name, hex) => {
       const one = solidColor(scene.assets, name); if (one) return material('plain', one);
       const T = textureOf(scene.assets, name), key = T?.own ? name : name + hex; if (this.mats.has(key)) return this.mats.get(key); const id = L.mSize.length + 1, frames = T?.frames || [null]; this.mats.set(key, id); let flat = 0;
@@ -47,7 +47,7 @@ export class SectorBaker {
         const f = TEXELS / n, common = (x, y) => { const c = new Map(); for (let j = 0; j < f; j++) for (let i = 0; i < f; i++) { const k = pic[y * f + j][x * f + i]; c.set(k, (c.get(k) || 0) + 1); } return [...c].sort((a, b) => b[1] - a[1])[0][0]; };
         for (let x = 0; x < n; x++) {
           const col = Array.from({ length: n }, (_, y) => common(x, y)), k = n + col.join();
-          if (!runs.has(k)) { runs.set(k, L.tEnd.length + 1); col.forEach((c, y) => { if (y === n - 1 || col[y + 1] !== c) { L.tEnd.push((y + 1) / n); L.tCol.push(this.color(c)); } }); }
+          if (!runs.has(k)) { const first = L.tEnd.length + 1; let from = 0; runs.set(k, first); col.forEach((c, y) => { if (y === n - 1 || col[y + 1] !== c) { L.tEnd.push((y + 1) / n); L.tLen.push((from - y - 1) / n); from = y + 1; L.tCol.push(this.color(c)); L.tAfter.push(y === n - 1 ? first : L.tEnd.length + 1); } }); }
           L.tCols.push(runs.get(k));
         }
       } });
@@ -58,14 +58,14 @@ export class SectorBaker {
     for (const r of R) { L.sF.push(+r.floor); L.sC.push(Math.max(+r.ceiling, +r.floor)); L.sL.push(+r.light); L.sFM.push(this.color(r.floorColor)); L.sCM.push(this.color(r.ceilingColor)); L.sWM.push(material(r.wall, r.wallColor)); L.sSky.push(r.sky ? 1 : 0); }
     L.iF = L.sF.slice(); L.iC = L.sC.slice(); L.iL = L.sL.slice();
     // tree and cells
-    list('nA', 'nB', 'nC', 'nL', 'nR', 'cS', 'cE', 'cEN', 'eX', 'eZ', 'eTo', 'eFrom', 'eU', 'eLen', 'eK', 'eNX', 'eNZ', 'eD', 'cNear', 'cNearN', 'nearE');
+    list('nA', 'nB', 'nC', 'nL', 'nR', 'cS', 'cE', 'cEN', 'eX', 'eZ', 'eEX', 'eEZ', 'eIn', 'eTo', 'eFrom', 'eU', 'eLen', 'eK', 'eNX', 'eNZ', 'eD', 'cNear', 'cNearN', 'nearE');
     for (const n of nodes) { L.nA.push(n.a); L.nB.push(n.b); L.nC.push(n.c); L.nL.push(n.left); L.nR.push(n.right); }
     const edges = [];
     cells.forEach((c, i) => {
       L.cS.push(c.room + 1); L.cE.push(edges.length); L.cEN.push(c.edges.length);
       for (const { a, b, to } of c.edges) {
         const len = Math.hypot(b[0] - a[0], b[1] - a[1]), dx = (b[0] - a[0]) / len, dz = (b[1] - a[1]) / len, nx = -dz, nz = dx; edges.push({ a, b, to, from: i + 1 });
-        L.eX.push(a[0]); L.eZ.push(a[1]); L.eTo.push(to); L.eFrom.push(i + 1); const u = a[0] * dx + a[1] * dz; L.eU.push(u - Math.floor(u / 6) * 6 + 60); // every pattern repeats after 6 units
+        L.eX.push(a[0]); L.eZ.push(a[1]); L.eEX.push(b[0]); L.eEZ.push(b[1]); L.eTo.push(to); L.eFrom.push(i + 1); const u = a[0] * dx + a[1] * dz; L.eU.push(u - Math.floor(u / 6) * 6 + 60); // every pattern repeats after 6 units
         L.eLen.push(len); L.eNX.push(nx); L.eNZ.push(nz); L.eD.push(nx * a[0] + nz * a[1]); L.eK.push(Math.abs(nx) * 2.5); // walls that look east and west are a little darker, so corners can be seen
       }
     });
@@ -82,6 +82,7 @@ export class SectorBaker {
       const to = p.to ? portals.findIndex(q => q.name === p.to) : -1; if (p.to && to < 0) wrong(`Portal "${p.name}" leads to "${p.to}", which does not exist`); L.iTo.push(to + 1); L.iOpen.push(p.open === false ? 0 : 1);
     });
     portals.forEach((p, k) => { const j = L.iTo[k] - 1; if (j >= 0 && Math.abs(L.pHalf[j] - L.pHalf[k]) > 0.01) wrong(`Portals "${p.name}" and "${p.to}" must have the same width: they are ${(L.pHalf[k] * 2).toFixed(2)} and ${(L.pHalf[j] * 2).toFixed(2)}`); });
+    L.eIn = edges.map(e => e.to && cells[e.from - 1].room === cells[e.to - 1].room ? 1 : 0); // between two cells of the same room
     L.pOpen = L.iOpen.slice(); L.pTo = L.iTo.slice(); L.pBy = portals.map(() => 0); L.pView = portals.map(() => 0);
     const Z = this.zones = zonesOf(scene, this.set.light.distance, this.inPool); if (Z.list.length) scene.objects.forEach((o, i) => { if (!Z.of[i] && !Z.roams[i]) Z.of[i] = Z.rooms[roomAt(R, o.x || 0, o.z || 0)] || 0; });
     const zoned = zoneLists(L, Z.list, Z.of, Z.list.map((_, k) => Z.rooms.map((z, r) => z === k + 1 ? r + 1 : 0).filter(Boolean))); L.zRoom = Z.rooms; L.zC = Z.list.length ? R.map(() => 0) : [];
@@ -100,7 +101,7 @@ export class SectorBaker {
     for (const n of ['vCell', 'vLo', 'vHi', 'vNear', 'vSmall', 'vFrom', 'vT', 'vB', 'vKid', 'vFirst']) L[n] = new Array(seen).fill(0);
     for (const n of ['gE', 'gX0', 'gX1', 'gL0', 'gL1', 'gS', 'gD', 'gU', 'gV', 'gP', 'skirt']) L[n] = new Array(parts).fill(0);
     for (const n of ['wX', 'wY', 'wZ', 'wC', 'wS', 'wLo', 'wHi', 'wT', 'wB', 'wP', 'wNext', 'wFrom', 'wTo', 'wCur']) L[n] = new Array(views + 1).fill(0);
-    for (const n of ['tO', 'tZ', 'tNext']) L[n] = new Array(scene.objects.length * views + 1).fill(0);
+    for (const n of ['tO', 'tZ', 'tNext']) if (L[n]) throw new Error(`Two lists of the engine are called ${n}`); else L[n] = new Array(scene.objects.length * views + 1).fill(0);
     L.stack = new Array(nodes.length + 4 + views).fill(0);
     const ROWS = 360 / ROWH; L.rowL = new Array(ROWS + 2).fill(0); L.rowR = new Array(ROWS + 2).fill(0);
     // things

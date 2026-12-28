@@ -9,6 +9,11 @@ A desktop 3D game editor that exports to **vanilla Scratch** (not TurboWarp). Bu
 - **Lights**: sun, point lights and spotlights, with shadows and dark interiors, baked into static objects at export. Movable objects have a round shadow below them, and get lighter or darker from a baked light grid, and so does any object with *Bake light* turned off. Lights set to *Movable*, or moved by a script, work in real time: they can move, blink, dim and change color, and walls stop them. Their shadows are approximate, worked out per area of the level, and movable objects cast only the round one below them.
 - **Textures**, still or animated, in both types of project: bricks, wood, tiles, grass, water, lava, monitors and more, in any color, or your own PNG, JPG and GIF.
 
+- **Characters and animations**: objects attached to others, animations made of poses on a timeline, and a ready-made character that walks, runs and jumps.
+- **Big games**: several levels, and zones of one continuous world that are loaded when the camera gets near and put away when it leaves.
+- **Editing**: groups, selection of many objects, prefabs (change one copy and all the others change, in every level), and an automatic copy of what is not saved.
+- **On Scratch**: save codes, cloud records and a leaderboard, and controls on the screen for phones and tablets.
+
 There are two types of project, chosen when you create one:
 - **Polygon 3D**: free camera, meshes, lights and shadows. Most of this page is about it.
 - **[Sector 3D](#sector-3d)**: Doom-style rooms drawn on a map, with different heights, pixel textures, doors, lifts, buttons and portals.
@@ -86,6 +91,11 @@ Two things made most of the difference. How much of the screen a pixel of the te
 
 They are not free. Put them on what is near the player, and leave small or far objects in a single color.
 
+### Zones, characters
+In Scratch the memory of a big world is not the problem: what counts is how many blocks run in each frame. So an object of a zone that is away stays in the lists of the project, but the game does not look at it, draw it, check collisions with it or run its scripts. A long world with 14 villages and 140 villagers went from 84 to 35 ms (same PC, *Keep 30 FPS* off).
+
+A character has six parts that move, and each one is drawn as a movable object. On the slow PC used for these measures (2 cores) a near one takes about 3.3 ms, one at a middle distance 2, a far one 1.1. In a simple scene, count on four or five near ones. *Villages*, an example with zones, prefabs and six villagers who walk around, takes 26 ms (30 without zones). An object with parts that nothing moves costs nothing more.
+
 ### How fast is it in *any* game?
 The time of one example says little: that example can be tuned until it looks good. So `bench/variety.mjs` makes random games (fields, rooms, cities, platforms, hills, corridors, clutter, open maps, with built-in and invented textures, about 60 to 1000 faces). In two random places of each one the camera looks all around in 3 seconds, and every frame counts. These are 8 games for each type of project that were never looked at while working on the engine (seeds 401 to 408, 1440 frames per row):
 
@@ -93,8 +103,8 @@ The time of one example says little: that example can be tuned until it looks go
 |---|---|---|---|---|
 | Polygon 3D, *Keep 30 FPS* off | 21 | 50 | 67 | 33% |
 | Polygon 3D, *Keep 30 FPS* on | 19 | 27 | 38 | 0.6% |
-| Sector 3D, *Keep 30 FPS* off | 25 | 44 | 68 | 29% |
-| Sector 3D, *Keep 30 FPS* on | 21 | 28 | 43 | 2.7% |
+| Sector 3D, *Keep 30 FPS* off | 23 | 41 | 64 | 24% |
+| Sector 3D, *Keep 30 FPS* on | 20 | 27 | 37 | 1.6% |
 
 - The times are estimates: the blocks and pen movements of the real Scratch VM are counted and multiplied by their price on one PC. In the browser the same games were within about 20% of them. A slower computer takes longer. With *Keep 30 FPS* on, the game sees a clock with the hiccups of a real browser.
 - There are limits. Some places take more than 33 ms even with everything reduced: hundreds of faces close to the camera, or in Sector 3D many small rooms, pillars and platforms in sight together.
@@ -110,7 +120,7 @@ In the first one the camera sees mostly sky for half of the turn. Towards the ob
 
 **How *Keep 30 FPS* works.** It draws less: textures lose lines and then disappear, far things get simpler, and in Sector 3D columns and rows get wider. What looks smallest on the screen goes first.
 - It looks at the last two frames and goes at once to about the right level. The faster of the two decides, so one hiccup of the browser changes nothing. Details come back a little at a time, so it is not seen as a jump.
-- When it is known what is in view, and nothing is painted yet, it looks at the clock. If finding it took longer than in the last frame there is more to paint too, and this same frame gets simpler.
+- When it is known what is in view, and nothing is painted yet, this same frame can still get simpler. Polygon 3D looks at the clock: if finding it took longer than in the last frame, there is more to paint too. Sector 3D counts the borders in view, which alone explain about 80% of the differences between one frame and another.
 - While the camera turns fast it keeps 10% of the time aside.
 
 Before this it averaged about ten frames and was late: in another 8 games of each type, with the camera turning, 15% of the frames in Polygon 3D and 17% in Sector 3D were over 33 ms. With this they became 1% and 4%.
@@ -129,7 +139,7 @@ You draw rooms on a map seen from above. Each one has the height of its floor an
 2. For each wall in sight only the two ends are projected. Depth and texture position of all the columns in between are found with sums.
 3. Cells are painted from far to near: floors and ceilings in rows, walls in textured columns, then the things in them. A floor or ceiling seen almost from the side, lower than a row and a half, is a single line.
 
-**Textures** are 32 x 32 pixels. Each column is stored as a list of strokes, one for each change of color, and rows of a single color are drawn along the whole wall. Far walls use versions of 16 and 8 pixels. You can import your own pictures: they are reduced to 12 colors. In **animated** ones each frame is a texture of its own, and the wall picks one by the time: a room full of them took 21 ms, the same room with still bricks 22. Things can be animated too, like the torch.
+**Textures** are 32 x 32 pixels. Each column is stored as a list of strokes, one for each change of color, and rows of a single color are drawn along the whole wall. Far walls use versions of 16 and 8 pixels. A wall that is in view from top to bottom at both ends skips every check, and heights go on by adding: with the same picture, pixel by pixel, this and a shorter visit of the cells run 12 to 14% fewer blocks. You can import your own pictures: they are reduced to 12 colors. In **animated** ones each frame is a texture of its own, and the wall picks one by the time: a room full of them took 21 ms, the same room with still bricks 22. Things can be animated too, like the torch.
 
 **Portals** are one more visit, with the camera moved and turned as if the two walls touched, and only inside the columns of the portal. A portal can show another portal, up to 6 views in a frame.
 

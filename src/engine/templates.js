@@ -289,7 +289,7 @@ export function arenaGame() {
 export function blankGame() {
   n = 0;
   const g = coinGame(); n = 0;
-  return { ...g, name: 'Untitled', objects: [
+  return { ...g, touch: undefined, name: 'Untitled', objects: [
     obj('Floor', 'cube', [0, -0.5, 0], [20, 1, 20], '#8fa3b0', { solid: true, layer: 0 }), obj('Cube', 'cube', [0, 0.5, 0], [1, 1, 1], '#e8833a', { scripts: [] })
   ], assets: { meshes: {}, sounds: {}, scripts: {} } };
 }

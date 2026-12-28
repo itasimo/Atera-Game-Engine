@@ -105,6 +105,7 @@ function makeApi(scene, baker, S) {
     $sin: trig('sin'), $cos: trig('cos'), $tan: trig('tan'), $asin: trig('asin'),
     $atan2: { fn: (cx, a) => cx.atan2(a) },
     $goto: { fn: (cx, a) => { const [x, y] = cx.many(a); cx.emit(B.stack('motion_gotoxy', { X: x, Y: y })); } },
+    $sety: { fn: (cx, a) => { cx.emit(B.stack('motion_sety', { Y: cx.expr(a[0]) })); } },
     $down: { fn: cx => { cx.emit(pen('penDown')); } }, $up: { fn: cx => { cx.emit(pen('penUp')); } }, $clear: { fn: cx => { cx.emit(pen('clear')); } },
     $size: { fn: (cx, a) => { cx.emit(pen('setPenSizeTo', { SIZE: cx.expr(a[0]) })); } },
     // the "set pen color to" block fed with a reporter: takes a decimal RGB number

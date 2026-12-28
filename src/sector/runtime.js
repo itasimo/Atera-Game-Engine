@@ -107,18 +107,14 @@ function visit(c) {
   const yt = $at(cT, c), yb = $at(cB, c);
   $put(vT, nvis, yt); $put(vB, nvis, yb);
   let e = $at(cE, c), close = 1e9, small = 1e9;
-  let px = $at(eX, e + n) - eyeX, pz = $at(eZ, e + n) - eyeZ;
-  // the corner where the last edge begins; every edge ends where the next one begins
-  let ax = 0, az = 0, bx = cy * px - sy_ * pz, bz = sy_ * px + cy * pz;
-  px = $at(eX, e + 1) - eyeX; pz = $at(eZ, e + 1) - eyeZ;
-  const fx = cy * px - sy_ * pz, fz = sy_ * px + cy * pz;
-  ax = fx; az = fz;
+  let px = $at(eX, e + 1) - eyeX, pz = $at(eZ, e + 1) - eyeZ;
+  // every edge ends where the next one begins
+  let ax = cy * px - sy_ * pz, az = sy_ * px + cy * pz, bx = 0, bz = 0;
   $repeat(n, () => {
     e += 1;
-    if (e == $at(cE, c) + n) { bx = fx; bz = fz; }
-    else { px = $at(eX, e + 1) - eyeX; pz = $at(eZ, e + 1) - eyeZ; bx = cy * px - sy_ * pz; bz = sy_ * px + cy * pz; }
+    px = $at(eEX, e) - eyeX; pz = $at(eEZ, e) - eyeZ; bx = cy * px - sy_ * pz; bz = sy_ * px + cy * pz;
     if (az < close) close = az;
-    if (az > NEAR || bz > NEAR) if (ax * bz < bx * az) { // in front, and seen from inside
+    if (ax * bz < bx * az) if (az > NEAR || bz > NEAR) { // in front, and seen from inside
       let sa = 0, xa = 0, ua = $at(eU, e), sb = 0, xb = 0, ub = ua + $at(eLen, e);
       const u0 = ua;
       if (az < NEAR) { const t = (NEAR - az) / (bz - az); sa = F / NEAR; xa = (ax + (bx - ax) * t) * sa; ua += (ub - u0) * t; } else { sa = F / az; xa = ax * sa; }
@@ -140,8 +136,8 @@ function visit(c) {
         if (to > 0 || p > 0) {
           let top = $at(sC, s), low = $at(sF, s);
           if (to > 0) {
-            const q = $at(cS, to);
-            if (q != s) {
+            if ($at(eIn, e) == 0) {
+              const q = $at(cS, to);
               if ($at(sC, q) < top) top = $at(sC, q);
               if ($at(sF, q) > low) low = $at(sF, q);
             }
@@ -284,7 +280,8 @@ function plane(v, side, h, color, light, sky) {
 
     $size(RH + 1);
     const deep = DIMF * h;
-    let y = 180 + HALF - r0 * RH;
+    const step = -side * RH;
+    let y = side * (180 + HALF - r0 * RH), down = H - side * y;
     r = r0;
     let a = 999, b = -999;
     $repeat(r1 - r0 + 1, () => {
@@ -292,10 +289,14 @@ function plane(v, side, h, color, light, sky) {
       if ($at(rowL, r) < 999) a = $at(rowL, r);
       if ($at(rowR, r) > -999) b = $at(rowR, r);
       if (b > a) {
-        if (sky) skyColor(-y); else shadeAt(color, light, H - y, deep);
-        $goto(a, side * y); $down(); $goto(b, side * y); $up();
+        if (sky) skyColor(y); else {
+          let l = light + deep / down;
+          if (l > SHADES) l = SHADES; else if (down < 1) l = SHADES;
+          $color($at(ramp, color + l));
+        }
+        $goto(a, y); $down(); $goto(b, y); $up();
       }
-      y -= RH; r += 1;
+      y += step; down += RH; r += 1;
     });
     if (skirts) {
       let i = 0;
@@ -361,47 +362,69 @@ function fill(g, top, low, mat, light, a, b) {
     x = t; s = z; l += dl;
   });
 }
-/** A texture: one stroke for each column of the screen, that changes color at every change of the picture. Far away a smaller picture takes its place. */
+/**
+ * A texture: one stroke for each column of the screen, that changes color at every change of the picture. Far away a smaller picture takes its place.
+ * What changes evenly along the wall goes on by adding. Most walls are in view from top to bottom at both ends: then no column needs any check.
+ */
 function columns(g, top, low, mat, light) {
-  const s0 = $at(gS, g), sd = $at(gD, g), u0 = $at(gU, g), ud = $at(gV, g), tile = $at(mSize, mat), all = $at(mCol, mat) + 1, flat_ = $at(mFlat, mat), fine = 12, mid = 48 * detail, near = 112 * detail, over = yT + 4, under = yB - 4;
+  const s0 = $at(gS, g), sd = $at(gD, g), tile = $at(mSize, mat), over = yT + 4, under = yB - 4;
   $size(W + 0.7);
   let n = Math.ceil(($at(gX0, g) + 240) / W - 0.5);
   const count = Math.ceil(($at(gX1, g) + 240) / W - 0.5) - n;
-  let x = (n + 0.5) * W - 240, s = s0 + sd * x, u = u0 + ud * x;
-  const ds = sd * W, du = ud * W;
+  if (count > 0) {
+    let x = (n + 0.5) * W - 240, th = s0 + sd * x;
+    let y = hor + top * th + 0.6, end = hor + low * th - 0.6, u = ($at(gU, g) + $at(gV, g) * x) * 32;
+    const ds = sd * W, dy = top * ds, de = low * ds, du = $at(gV, g) * W * 32, y2 = y + dy * (count - 1), e2 = end + de * (count - 1);
+    let whole = 0;
+    if (y <= over) if (y2 <= over) if (end > under) if (e2 > under) if (y - end > 0.01) if (y2 - e2 > 0.01) whole = 1;
+    th *= tile;
+    if (whole) strokes(1, count, x, th, y, end, u, ds * tile, dy, de, du, mat, light, tile, over, under);
+    else strokes(0, count, x, th, y, end, u, ds * tile, dy, de, du, mat, light, tile, over, under);
+  }
+}
+/** th: how high one repetition of the picture looks here. u: which column of the picture, of 32. */
+function strokes(whole, count, x_, th_, y_, end_, u_, dt_, dy, de, du, mat, light, tile, over, under) {
+  "inline";
+  const all = $at(mCol, mat) + 1, flat_ = $at(mFlat, mat), mid = 48 * detail, near = 112 * detail, haze = DIMF * tile;
+  let x = x_, th = th_, y = y_, end = end_, u = u_;
   $repeat(count, () => {
-    let l = light + DIMF / s;
-    if (l > SHADES) l = SHADES;
-    let y = hor + top * s + 0.6;
-    const end = hor + low * s - 0.6, th = tile * s;
-    if (y > end) if (end < yT) if (y > yB) {
-      if (th < fine) {
-        if (y > over) y = over;
-        $color($at(ramp, flat_ + l)); $goto(x, y - wc);
+    let see = 1;
+    if (whole == 0) { see = 0; if (y > end) if (end < yT) if (y > yB) see = 1; }
+    if (whole || see) {
+      let l = light + haze / th;
+      if (l > SHADES) l = SHADES;
+      if (th < 12) {
+        $color($at(ramp, flat_ + l));
+        if (whole || y <= over) $goto(x, y - wc); else $goto(x, over - wc);
         $down();
-        if (end < under) $goto(x, under); else $goto(x, end + wc);
+        if (whole == 0 && end < under) $goto(x, under); else $goto(x, end + wc);
       } else {
-        let from = 0;
-        if (th > near) from = $at(tCols, all + Math.floor(u / th * 32) % 32); else if (th > mid) from = $at(tCols, all + 32 + Math.floor(u / th * 16) % 16); else from = $at(tCols, all + 48 + Math.floor(u / th * 8) % 8);
-        if (y > over) y -= Math.floor((y - over) / th) * th;
-        let p = from, z = 0, stop = end + wc;
-        if (stop < under) stop = under;
-        $until($at(tEnd, p) * th >= y - over, () => { p += 1; });
+        let p = 0, z = y, stop = end + wc;
+        if (th > near) p = $at(tCols, all + Math.floor(u / th) % 32); else if (th > mid) p = $at(tCols, all + 32 + Math.floor(u / th / 2) % 16); else p = $at(tCols, all + 48 + Math.floor(u / th / 4) % 8);
+        if (whole) $goto(x, y - wc);
+        else {
+          if (stop < under) stop = under;
+          if (y > over) {
+            z -= Math.floor((y - over) / th) * th;
+            $until($at(tEnd, p) * th >= z - over, () => { p += 1; });
+            z -= $at(tEnd, p) * th + $at(tLen, p) * th;
+            $goto(x, over);
+          } else $goto(x, y - wc);
+        }
         $color($at(ramp, $at(tCol, p) + l));
-        if (y > over) $goto(x, over); else $goto(x, y - wc);
         $down();
-        z = y - $at(tEnd, p) * th;
+        z += $at(tLen, p) * th;
         $until(z < stop, () => {
-          $goto(x, z);
-          if ($at(tEnd, p) == 1) { y -= th; p = from; } else p += 1;
+          $sety(z);
+          p = $at(tAfter, p);
           $color($at(ramp, $at(tCol, p) + l));
-          z = y - $at(tEnd, p) * th;
+          z += $at(tLen, p) * th;
         });
-        $goto(x, stop);
+        $sety(stop);
       }
       $up();
     }
-    x += W; s += ds; u += du;
+    x += W; th += dt_; y += dy; end += de; u += du;
   });
 }
 /** The parts of a pattern that run along the whole wall, like the joints between rows of bricks: one line instead of a stroke in each column. */
@@ -536,7 +559,9 @@ function paint(v) {
   let g = $at(vFrom, v);
   $repeat($at(vFrom, v + 1) - g, () => {
     g += 1;
-    const e = $at(gE, g), to = $at(eTo, e), shade = light + $at(eK, e);
+    const e = $at(gE, g);
+    if ($at(eIn, e) == 0) { // the room does not end here
+    const to = $at(eTo, e), shade = light + $at(eK, e);
     if (to == 0) {
       if ($at(gP, g) > 0) {
         const q = $at(pSec, $at(pTo, $at(eP, e))), b = low + $at(sC, q) - $at(sF, q);
@@ -548,9 +573,11 @@ function paint(v) {
       if (a - low > 0.001) wall(g, Math.min(a, top), low, m, shade);
       if (top - b > 0.001) if (a < top) if ($at(sSky, s) == 0 || $at(sSky, q) == 0) wall(g, top, Math.max(Math.max(a, b), low), m, shade);
     }
+    }
   });
   things(v, light);
 }
+let worked = 1e9;
 function render() {
   if (ZONES) zones();
   F = 240 / $tan(camFov / 2); DIMF = DIM * F;
@@ -558,12 +585,12 @@ function render() {
   hor = -F * $tan(camPitch);
   for (let i = 1; i <= NBUT; i++) { const o = $at(butO, i); $put(oPressed, o, $at(oPress, o)); $put(oPress, o, 0); }
   look();
-  // everything in view is known and nothing is painted yet. If finding it took longer than in the last frame there is more to paint too:
-  // what this frame will take is known now, so it is this frame that gets simpler, not the next one
+  // everything in view is known and nothing is painted yet. A frame takes about as long as 56 borders, plus those in view (measured on random
+  // maps: this explains four fifths of the differences). So what this frame will take is known now, and it is this frame that gets simpler, not the next one
   if (ADAPT) {
-    const e = $ms(), all = load + Math.min(e - found, 6) * 2 * hurry; // from the faster of the last two frames, and not too much: this can be a hiccup
-    if (load > 0 && all > 30 && e > found + 1) { detail *= all / 26; if (detail > 3) detail = 3; }
-    found = e;
+    const work = ns + 56, all = load * work / worked;
+    if (all > 29 && work > worked * 1.04) { detail *= all / 26; if (detail > 3) detail = 3; }
+    worked = work;
   }
   W = Math.round(COLW * detail); wc = W * 0.35;
   RH = Math.round(ROWH * detail); HALF = RH / 2; ROWS = Math.ceil(360 / RH);
