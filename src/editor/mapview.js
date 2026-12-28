@@ -6,6 +6,7 @@ import { S, on, emit, commit, select, selected, chosen, newId } from './state.js
 import { roomAt, inside } from '../sector/map.js';
 import { NEW_ROOM } from '../sector/bake.js';
 import { PICTURES, pictureOf } from '../sector/textures.js';
+import { placeOf, putCamera, filmFor, shotOf } from './cameras.js';
 
 export const selectedRoom = () => S.scene?.map?.rooms.find(r => r.id === S.sel) || null;
 const imgs = new Map();
@@ -41,7 +42,7 @@ export class MapView {
   snap(v) { const s = S.snap ? prefs.snapMap : 0.05; return +(Math.round(v / s) * s).toFixed(4); }
   at(e) { const r = this.canvas.getBoundingClientRect(); return [(e.clientX - r.left - r.width / 2) / this.k + this.cx, -(e.clientY - r.top - r.height / 2) / this.k + this.cz]; }
   px([x, z]) { return [(x - this.cx) * this.k + this.w / 2, -(z - this.cz) * this.k + this.h / 2]; }
-  thingAt(p) { return S.scene.objects.findLast(o => !o.hiddenInEditor && Math.hypot(o.x - p[0], o.z - p[1]) < Math.max(o.trigger ? 0 : o.sx / 2, 9 / this.k)); }
+  thingAt(p) { return S.scene.objects.findLast(o => !o.hiddenInEditor && ((q = o.camera ? placeOf(o, this) : o) => Math.hypot(q.x - p[0], q.z - p[1]))() < Math.max(o.trigger ? 0 : o.sx / 2, 9 / this.k)); }
   wallAt(p, rooms = S.scene.map.rooms) { let best = null; for (const r of rooms) r.points.forEach((a, i) => { const [d, t] = dist(p, a, r.points[(i + 1) % r.points.length]); if (d * this.k < 8 && (!best || d < best.d - 1e-6 || (Math.abs(d - best.d) < 1e-6 && inside(r.points, ...p)))) best = { r, i, d, t }; }); return best; }
 
   down(e) {
@@ -52,6 +53,7 @@ export class MapView {
     if (S.tool === 'portal') { const w = this.wallAt(p); if (!w) { this.link = null; this.draw(); return; } if (!this.link) this.link = w; else this.join(this.link, w); this.draw(); return; }
     const cam = S.scene.settings.camera; if (Math.hypot(cam.x - p[0], cam.z - p[1]) * this.k < 11) { this.drag = { kind: 'camera' }; return; }
     const own = S.scene.objects.find(o => o.id === S.sel && o.motion?.type === 'path'), n0 = own ? own.motion.points.findIndex(q => Math.hypot(own.x + q[0] - p[0], own.z + q[2] - p[1]) * this.k < 9) : -1; if (n0 >= 0) { this.drag = { kind: 'point', o: own, i: n0 }; return; }
+    const cut = S.scene.objects.find(o => o.id === S.sel && o.camera?.view === 'scene'), n1 = cut ? cut.camera.shots.findIndex(q => Math.hypot(q.x - p[0], q.z - p[1]) * this.k < 9) : -1; if (n1 >= 0) { this.point = { id: cut.id, shot: true, i: n1 }; this.drag = { kind: 'shot', o: cut }; emit('details'); return this.draw(); }
     const o = this.thingAt(p); if (o) { const more = e.ctrlKey || e.metaKey || e.shiftKey; if (more || !(o.id === S.sel || S.more.includes(o.id))) select(o.id, more ? 'toggle' : undefined); this.wall = -1; this.drag = { kind: 'thing', o, dx: o.x - p[0], dz: o.z - p[1] }; return; }
     const r = selectedRoom();
     if (r) {
@@ -65,6 +67,7 @@ export class MapView {
     const p = this.at(e), d = this.drag; this.mouse = p; if (!d) return this.draw(); const q = [this.snap(p[0]), this.snap(p[1])];
     if (d.kind === 'pan') { const x = e.clientX - d.x, y = e.clientY - d.y; if (Math.abs(x) + Math.abs(y) > 2) this.panned = true; this.cx -= x / this.k; this.cz += y / this.k; d.x = e.clientX; d.y = e.clientY; }
     if (d.kind === 'room') d.b = q;
+    if (d.kind === 'shot' || (d.kind === 'thing' && d.o.camera && d.o.camera.view !== 'fixed')) { const v = placeOf(d.o, this), x = d.kind === 'shot' ? q[0] : this.snap(p[0]), z = d.kind === 'shot' ? q[1] : this.snap(p[1]); if (v.x !== x || v.z !== z) { putCamera(d.o, { ...v, x, z }, this); d.moved = true; } return this.draw(); }
     if (d.kind === 'thing') { const x = this.snap(p[0] + d.dx), z = this.snap(p[1] + d.dz), up = d.o.y - this.floorAt(d.o.x, d.o.z); if (x !== d.o.x || z !== d.o.z) { for (const q of chosen()) if (q !== d.o) { const h = q.y - this.floorAt(q.x, q.z); q.x += x - d.o.x; q.z += z - d.o.z; q.y = this.floorAt(q.x, q.z) + h; } d.o.x = x; d.o.z = z; if (d.o.picture === 'button') this.stick(d.o, p); d.o.y = this.floorAt(d.o.x, d.o.z) + up; d.moved = true; emit('transform'); } }
     if (d.kind === 'point') { const w = d.o.motion.points[d.i], x = q[0] - d.o.x, z = q[1] - d.o.z; if (w[0] !== x || w[2] !== z) { w[0] = +x.toFixed(3); w[2] = +z.toFixed(3); d.moved = true; } }
     if (d.kind === 'camera') { const c = S.scene.settings.camera, up = c.y - this.floorAt(c.x, c.z); if (c.x !== q[0] || c.z !== q[1]) { [c.x, c.z] = q; c.y = this.floorAt(...q) + up; d.moved = true; } }
@@ -79,7 +82,7 @@ export class MapView {
   up() {
     const d = this.drag; this.drag = null; if (!d) return;
     if (d.kind === 'room' && d.b && Math.abs(d.a[0] - d.b[0]) > 0.1 && Math.abs(d.a[1] - d.b[1]) > 0.1) { const [x0, x1] = [d.a[0], d.b[0]].sort((a, b) => a - b), [z0, z1] = [d.a[1], d.b[1]].sort((a, b) => a - b); this.addRoom([[x0, z0], [x1, z0], [x1, z1], [x0, z1]]); }
-    if (d.moved) { commit(); if (d.kind === 'point') emit('details'); } this.draw();
+    if (d.moved) { commit(); if (d.kind === 'point' || d.o?.camera) emit('details'); } this.draw();
   }
   double(e) {
     if (S.tool === 'poly') return this.closePoly(); if (S.tool !== 'translate') return; const r = selectedRoom(), p = this.at(e), w = r && this.wallAt(p, [r]);
@@ -90,6 +93,11 @@ export class MapView {
     if (i >= 0 && r.points.length > 3) items.push({ label: 'Remove corner', run: () => { r.points.splice(i, 1); S.scene.map.portals = S.scene.map.portals.filter(q => !(q.room === r.id && (q.wall === i || q.wall === (i + r.points.length) % (r.points.length + 1)))); for (const q of S.scene.map.portals) if (q.room === r.id && q.wall > i) q.wall--; commit(); emit('select'); } });
     if (o) select(o.id); else if (i < 0) select(S.scene.map.rooms[roomAt(S.scene.map.rooms, ...p)]?.id || null);
     if (S.sel) items.push(...this.actions()); if (items.length) menu(e.clientX, e.clientY, items);
+  }
+  camera(g, o) {
+    const on = o.id === S.sel || S.more.includes(o.id), v = placeOf(o, this), [x, y] = this.px([v.x, v.z]), a = v.yaw * Math.PI / 180, f = v.fov / 2 * Math.PI / 180, col = on ? '#f0a83c' : '#ffc24d'; g.save(); g.globalAlpha = on ? 0.3 : 0.13; g.fillStyle = col; g.beginPath(); g.moveTo(x, y); g.arc(x, y, 38, a - f - Math.PI / 2, a + f - Math.PI / 2); g.fill(); g.globalAlpha = on ? 1 : 0.8;
+    if (o.camera.view === 'scene') { const film = filmFor(o); g.strokeStyle = col; g.lineWidth = 1.5; if (film) { g.beginPath(); for (let t = 0; t <= film.seconds; t += 0.1) { const q = film.at(t); g.lineTo(...this.px([q.x, q.z])); } g.stroke(); } if (on) o.camera.shots.forEach((s, i) => { const [u, w] = this.px([s.x, s.z]); g.fillStyle = i === shotOf(o, this) ? '#fff' : col; g.beginPath(); g.arc(u, w, 5, 0, 7); g.fill(); g.fillStyle = '#ffd08a'; g.font = '10.5px system-ui,sans-serif'; g.fillText(i + 1, u, w - 11); }); }
+    g.fillStyle = col; g.translate(x, y); g.rotate(a); g.fillRect(-5, -4, 10, 10); g.beginPath(); g.moveTo(-6, -10); g.lineTo(6, -10); g.lineTo(2, -4); g.lineTo(-2, -4); g.fill(); g.restore(); if (on || this.k > 34) { g.font = '10.5px system-ui,sans-serif'; g.fillStyle = on ? '#ffd08a' : 'rgba(255,255,255,.6)'; g.fillText(o.name, x, y + 18); }
   }
   addRoom(points) {
     const M = S.scene.map, like = selectedRoom() || M.rooms.at(-1), look = like ? Object.fromEntries(Object.keys(NEW_ROOM).map(k => [k, like[k] ?? NEW_ROOM[k]])) : { ...NEW_ROOM }, r = { id: 'r' + newId(), name: uniqueIn(M.rooms, 'Room'), points, ...look };
@@ -131,7 +139,7 @@ export class MapView {
       const s = o.motion?.type === 'path' && samples(o.motion); if (s) { const on = o.id === S.sel; g.strokeStyle = on ? '#ff7ad9' : 'rgba(255,122,217,.45)'; g.lineWidth = 2; g.beginPath(); s.x.forEach((x, i) => g[i ? 'lineTo' : 'moveTo'](...this.px([o.x + x, o.z + s.z[i]]))); g.stroke(); if (on) for (const p of o.motion.points) { g.fillStyle = '#ff7ad9'; g.beginPath(); g.arc(...this.px([o.x + p[0], o.z + p[2]]), 5, 0, 7); g.fill(); } }
     }
     for (const o of S.scene.objects) {
-      if (o.hiddenInEditor) continue; const [x, y] = this.px([o.x, o.z]), a = (o.ry || 0) * Math.PI / 180, R = o.trigger ? 8 : Math.max(8, o.sx * k / 2), on = o.id === S.sel || S.more.includes(o.id);
+      if (o.hiddenInEditor) continue; if (o.camera) { this.camera(g, o); continue; } const [x, y] = this.px([o.x, o.z]), a = (o.ry || 0) * Math.PI / 180, R = o.trigger ? 8 : Math.max(8, o.sx * k / 2), on = o.id === S.sel || S.more.includes(o.id);
       if (o.picture === 'button') { const tx = Math.cos(a) * R * 0.8, ty = Math.sin(a) * R * 0.8; g.strokeStyle = on ? '#f0a83c' : o.on ? '#58e078' : '#ff6a5a'; g.lineWidth = 5; g.beginPath(); g.moveTo(x - tx, y - ty); g.lineTo(x + tx, y + ty); g.stroke(); g.lineWidth = 2; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.sin(a) * 9, y - Math.cos(a) * 9); g.stroke(); continue; }
       g.beginPath(); g.arc(x, y, R, 0, 7); g.fillStyle = on ? 'rgba(240,168,60,.28)' : 'rgba(20,22,26,.55)'; g.fill(); g.strokeStyle = on ? '#f0a83c' : o.picture && o.picture !== 'none' ? 'rgba(255,255,255,.5)' : '#6db3ff'; g.lineWidth = on ? 2 : 1; g.stroke();
       g.beginPath(); g.moveTo(x + Math.sin(a) * R, y - Math.cos(a) * R); g.lineTo(x + Math.sin(a) * (R + 7), y - Math.cos(a) * (R + 7)); g.stroke();

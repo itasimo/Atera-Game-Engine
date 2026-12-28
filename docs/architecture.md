@@ -31,7 +31,8 @@ Not used: several sprites that draw at the same time. Scratch runs them one afte
 ## From a project to a game
 ```mermaid
 flowchart LR
-  P[".atera project"] --> C["Settings without code<br>become scripts"]
+  P[".atera project"] --> E["on export runs:<br>values, objects, pictures"]
+  E --> C["Settings without code<br>become scripts"]
   C --> S["Copies for spawn()"]
   S --> B["Bake: geometry, light,<br>order, visibility"]
   B --> K["Compile engine + scripts"]
@@ -43,6 +44,8 @@ flowchart LR
 | Step | File | What it does |
 |---|---|---|
 | Levels | `engine/levels.js` | Each level is a scene with its own objects and settings |
+| Early code | `engine/atexport.js`, `engine/raster.js` | Runs the `on export` of the scripts with an interpreter in JavaScript, on a copy of the project, and draws its pictures. Then the code is taken out of the scripts, with the functions that only it uses |
+| Cameras | `engine/camera.js` | Each camera becomes a script; the film of a cutscene becomes lists |
 | Components | `engine/components.js` | Movements, triggers, colors, state machines and properties become AteraScript |
 | Copies | `engine/spawn.js` | Finds the names in `spawn("…")` and adds copies that are switched off |
 | Bake | `engine/bake.js`, `sector/bake.js` | Everything that can be known before the game starts |

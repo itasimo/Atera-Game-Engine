@@ -122,6 +122,43 @@ state Chase {
 }
 ```
 
+## Before the game: on export
+`on export` runs once, inside the engine, while the project is exported. The game only gets the result, so it can be slow and it still costs nothing in the game, not even at the start.
+
+```
+prop trees = 40
+var heights = []
+
+on export {
+  for i in 0..trees {                       // a wood, never the same place twice
+    var x = random(-30, 30)
+    var z = random(-30, 30)
+    place("Tree", (x, heightAt(x, z), z), random(0, 360))
+  }
+  newImage("Map", 120, 90, #203040)         // a picture, from the bottom left corner
+  drawMap(0, 0, 80)                         // the level from above, 80 units wide
+  drawText("NORTH", 44, 80, 8, #ffffff)
+  for i in 0..100 { heights.push(sin(i * 3.6) * 2) }   // a table ready to be read
+  log("trees: {count("Tree")}")             // in the Output Log of the editor
+}
+
+on gui { image("Map", 130, 95, 100) }
+```
+
+| Use | When it runs | For |
+|---|---|---|
+| `on export` | once, in the engine | what is always the same: maps, pictures, tables, objects placed by a rule |
+| `on start` | each time the game starts, behind the loading screen | what depends on the player or has to change each time: a random dungeon, a saved code |
+| `on update` | every frame | what moves |
+
+What stays in the game: the values of the `var`s of the script and of `game.*`, the objects as they were left (place, size, color, removed or added with `place`), the start camera, rooms (`room("Hall").floorColor = …`), and the pictures and textures that were made, which can be used by sprites, materials, screens and `image()` like imported ones. They appear in the Content Browser, and are made again at each export.
+
+What there is only here: `place`, `heightAt`, `newImage`, `newTexture`, `drawRect`, `drawCircle`, `drawLine`, `drawText`, `drawImage`, `drawMap`, `pixelAt`, `rgb`, `mix`, `seed`. The API panel has all of them. What there is not: anything that needs the game to be running, like `key()`, `wait`, `spawn()` or messages.
+
+- `random` gives the same numbers at each export, so the level does not change under your hands. `seed(2)` gives others.
+- Functions that only `on export` uses are not in the game.
+- Limits: 20 seconds, 2000 objects, pictures of 480 pixels. A loop that never ends is stopped, with the line.
+
 ## Objects made during the game
 ```
 every 0.25 {
@@ -216,7 +253,31 @@ Details has these sections for an object. Each one becomes a small script at exp
 - **Changing colors**: from one to the next every so many frames, at once or blended; also for the floor, ceiling or walls of a room. `$Lamp.startColors()`, `$Lamp.stopColors()`. In a script, `self.tint(k, #ff0000, #00ff00)` takes the color number `k`, from 0.
 - **Changing textures**: a texture that is a single color going through a list, every so many frames, at once or blended. It is made in the Content Browser (*Changing texture*) or from the list of textures, and goes on any object, wall, floor or ceiling: all the things that have it change together. It can start with the game, or when anything asks: a trigger, a button, the end of a movement or a script, with `startTexture("Colors")`, `stopTexture("Colors")` and `setTexture("Colors", 1)`, that stops on the color number 1, from 0. Static objects stay static. An imported GIF whose frames are all of one color works in the same way.
 - **Sound**: a sound that comes from the object, once or again and again. See [Sounds from a place](#sounds-from-a-place).
-- `camera.from($Eye)` looks from an object until `camera.back()`.
+- `camera.from($Eye, 1)` looks from a camera or any other object, gliding there in a second, until `camera.back()`. See [Cameras and cutscenes](#cameras-and-cutscenes).
+
+## Cameras and cutscenes
+A camera is an object: *Add > Camera*. Without any, scripts move the camera (`camera.pos`, `camera.follow`), or it stays at the start camera of the level.
+
+| Kind | What it does |
+|---|---|
+| First person | from the eyes of who it follows |
+| Third person, over the shoulder | behind, at a distance, height and side of your choice. Walls can stop it |
+| From the side, from above | does not turn with who it follows (only Polygon 3D) |
+| Stays where it is | a security camera; it can look at somebody, or move with *Movement* or attached to an object |
+| Cutscene | a list of shots: place, direction, field of view, how long to get there, how long to stay, or a cut |
+
+The one *at the start of the level* is in use first. The others take over with the action *Change camera* of a trigger, or in a script:
+
+```
+on touch "Door" { camera.from($Hall, 1.5) }     // glides there in 1.5 seconds; without the number, at once
+on message "out" { camera.back(1) }              // back to the scripts
+on message "boss" { $Intro.startCutscene() }     // and stopCutscene()
+on update {
+  if key("z") { $Back.distance = 3 } else { $Back.distance = 7 }   // zoom of the camera called Back
+}
+```
+
+`.distance`, `.height`, `.side` and `.fov` of a camera that follows can be changed while it is in use; `.side` only if it is not 0 in the Details. `camera.object` is the one in use (0: the scripts), `camera.cutscene` is 1 during a cutscene. A cutscene can stop the game, show black bars and be skipped with a key; at its end the camera before comes back and a list of actions runs.
 
 ## Sprites in the 3D scene
 In Polygon 3D, *Add > Sprites* or a picture dragged into the scene makes a flat picture that always faces the camera: trees, coins, flames, enemies. (In Sector 3D all the objects are like this.)

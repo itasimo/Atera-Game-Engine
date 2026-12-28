@@ -17,7 +17,9 @@ for (const [group, list] of API) for (const [name, snippet] of list) test(`${gro
     try { assert.ok(buildGame(s).stats.blocks > 100); } catch (x) { x.message += '\n' + s.assets.scripts['T.as']; throw x; }
     return;
   }
-  if (name === 'a variable') src = 'var hp = 3\non start { for c in all("Cube") { c.hp -= 1 } log(self.hp) }';
+  if (group === 'Only in on export') src = `on export {\n  var x = 1\n  var y = 1\n  var z = 1\n  var w = 1\n  var h = 1\n  newImage("Pic", 20, 20)\n  ${code.replace('"Tree"', '"Player"')}\n}`;
+  else if (name === 'image') src = 'on gui { image("key", 0, 0, 32) }';
+  else if (name === 'a variable') src = 'var hp = 3\non start { for c in all("Cube") { c.hp -= 1 } log(self.hp) }';
   else if (name === 'wait' || name === 'match' || name === '++ and --') src = `on start {\n${code}\n}`;
   else if (group === 'Events') src = name === 'after' ? `on start {\n${code.replace('{  }', '{ self.x = 1 }')}\n}` : code;
   else if (name === 'send') src = `on message "hi" { self.x = 1 }\non start { ${code} }`;
@@ -27,13 +29,14 @@ for (const [group, list] of API) for (const [name, snippet] of list) test(`${gro
   else if (name === 'readCode' || name === 'validCode') src = `on start {\n  var code = "123"\n  log(${code})\n}`;
   else if (name === 'game') src = 'on start { game.lives = 3 }';
   else {
-    const e = group === 'Object' || /Motion|Colors|tint|tSound$|pSound$/.test(name) ? 'self.' + code : code;
+    const e = group === 'Object' || /Motion|Colors|tint|Cutscene|tSound$|pSound$/.test(name) ? 'self.' + code : code;
     src = `on update {\n  ${snippet && !/^(key|pressed|touches|distanceTo|random|clamp|lerp|sin|cos|tan|atan2|abs|floor|ceil|round|sqrt|zoneLoaded|screenShown|clicked|min|max|sign)/.test(name) ? e : /\.pos$|\.rot$|\.size$/.test(e) ? `var p = ${e}` : `log(${e.replace('()', '(1)')})`}\n}`;
   }
   src = src.replace(/(atan2|min|max)\((1?)\)/, '$1(1, 2)').replace(/(sin|cos|tan|abs|floor|ceil|round|sqrt|sign)\(\)/, '$1(1)');
   const s = blankGame(); s.assets.textures = { Colors: { colors: ['#ff0000', '#0000ff'], every: 5 } }; s.objects[1].scripts = [{ asset: 'T.as', props: {} }]; s.objects[1].mobility = 'movable';
   s.objects.push({ ...s.objects[1], id: 'p', name: 'Player', tag: 'Coin', scripts: [] });
   if (group === 'Screens and videos') { s.screens = [{ name: 'Menu', items: [{ id: 'b', type: 'button', name: 'Play', x: 0, y: 0, w: 60, h: 20, text: 'Play', size: 12, fill: '#ff0000' }] }]; s.assets.videos = { Intro: { frames: ['', ''], format: 'jpg', w: 4, h: 3, fps: 10 } }; }
+  s.objects.push({ ...s.objects[1], id: 'lens', name: 'Lens', tag: '', mesh: 'empty', scripts: [] }); if (/Cutscene/.test(name)) s.objects[1].camera = { view: 'scene', shots: [{ x: 0, y: 1, z: 0, yaw: 0, pitch: 0 }, { x: 5, y: 1, z: 0, yaw: 0, pitch: 0 }] };
   if (/Sound$/.test(name)) s.objects[1].sound = { name: 'ding' };
   if (/Motion|Colors/.test(name)) Object.assign(s.objects[1], { motion: { type: 'spin', speed: 10 }, colors: { list: ['#ff0000', '#00ff00'], every: 5 } });
   if (/^emit/.test(name)) Object.assign(s.objects[1], { mesh: 'empty', particles: {} });

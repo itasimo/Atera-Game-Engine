@@ -11,6 +11,7 @@ import base from '../engine/runtime.js';
 import { zoneRuntime } from '../engine/zones.js';
 import { skyRuntime } from '../engine/sky.js';
 import { uiRuntime } from '../engine/screens.js';
+import { reachSector } from '../engine/camera.js';
 import { soundRuntime } from '../engine/sound.js';
 import { hueRuntime } from '../engine/hues.js';
 import { particleRuntime } from '../engine/particles.js';
@@ -788,6 +789,6 @@ function sees(o, p) {
   });
   return c > 0 && c == end;
 }
-`, ...['moveForward', 'moveRight', 'distanceTo', 'lookAt', 'cameraLookAt', 'cameraFollow', 'overlap', 'touches', 'fillQuad', 'quad', 'triangle', 'fillTri', 'hudText'].map(grab), hudVars,
+` + reachSector, ...['moveForward', 'moveRight', 'distanceTo', 'lookAt', 'cameraLookAt', 'cameraFollow', 'overlap', 'touches', 'fillQuad', 'quad', 'triangle', 'fillTri', 'hudText'].map(grab), hudVars,
 ...['hudReset', 'hudSame', 'hudMoving', 'hudBarStep', 'hudSet', 'hudPlace', 'hudPiece', 'hudEnd', 'hudRect', 'hudBar'].map(grab),
 grab('spawnCopy').replace('$put(oMat, o, 0); ', '$put(oPic, o, $at(iPic, o)); $put(oCX, o, 1e9); ')].join('\n');

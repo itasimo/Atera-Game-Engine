@@ -6,7 +6,7 @@
 export const KEYWORDS = ['var', 'const', 'prop', 'fn', 'on', 'state', 'become', 'if', 'else', 'while', 'for', 'in', 'repeat', 'return', 'break', 'continue', 'every', 'after', 'send', 'and', 'or', 'not', 'true', 'false', 'self', 'other'];
 /** They have a meaning only where an instruction begins, so they are also good names for variables. */
 export const WORDS = ['wait', 'match'];
-export const EVENTS = ['start', 'update', 'gui', 'press', 'key', 'touch', 'message', 'enter', 'leave'];
+export const EVENTS = ['export', 'start', 'update', 'gui', 'press', 'key', 'touch', 'message', 'enter', 'leave'];
 
 import { toSteps, hasWait } from './steps.js';
 
@@ -162,6 +162,7 @@ class Parser {
     const e = this.toks[this.p++];
     if (!EVENTS.includes(e.v)) this.fail(`Unknown event "${e.v}". Events: ${EVENTS.join(', ')}`, e);
     if ((e.v === 'enter' || e.v === 'leave') && !this.state) this.fail(`"on ${e.v}" only makes sense inside a state`, e);
+    if (e.v === 'export' && this.state) this.fail('on export runs before the game exists: put it outside the states', e);
     let arg = null;
     if (['key', 'message', 'touch'].includes(e.v)) {
       const a = this.tok;
@@ -171,7 +172,7 @@ class Parser {
     const params = e.v === 'touch' ? [this.id('other', tok)] : [];
     if (e.v === 'message' && this.eat('(')) { while (!this.is(')')) { const p = this.ident('a name for the value'); params.push(this.id(p.v, p)); if (!this.eat(',')) break; } this.need(')'); }
     this.handlers.push({ type: e.v, arg, fn: name, state: this.state, line: tok.line });
-    this.event(body, name, params, tok, e.v === 'update', e.v === 'gui' ? 'wait cannot be used in on gui, which draws every frame' : e.v === 'leave' ? 'wait cannot be used in on leave: the state is already over' : null);
+    this.event(body, name, params, tok, e.v === 'update', e.v === 'gui' ? 'wait cannot be used in on gui, which draws every frame' : e.v === 'export' ? 'wait cannot be used in on export: no time passes there' : e.v === 'leave' ? 'wait cannot be used in on leave: the state is already over' : null);
   }
   /** The function of an event. With a wait in it, it becomes several, see steps.js. */
   event(out, name, params, tok, once, noWait = null, state = this.state) {

@@ -4,6 +4,7 @@
 import * as B from '../compiler/ir.js';
 import { svgAsset } from '../compiler/sb3.js';
 import { textCostume, LETTERS } from './font.js';
+import { PICTURES, pictureOf } from '../sector/textures.js';
 
 const SLOTS = 100, PIECES = 280; // Scratch allows 300 clones
 export const BAR = 50; // pictures of a bar, besides the empty one
@@ -20,6 +21,11 @@ export class Hud {
   get(key, ok, make) { if (!this.known.has(key)) { if (!ok) return 0; this.known.set(key, this.costumes.length + 1); this.costumes.push(...make()); } return this.known.get(key); }
   letters(hex) { return this.get('font ' + hex, this.fonts < 4, () => { this.fonts++; return LETTERS.map(ch => textCostume(ch, hex)); }); }
   label(text, hex) { return this.get(`text ${hex} ${text}`, this.known.size < 250 && text.length <= 80, () => [{ ...textCostume(text, hex), name: `"${text}" ${hex}` }] /* Scratch refuses two identical costumes */); }
+  /** A picture of the project, from its bottom left corner: { k: its number, w, h } or null. */
+  image(assets, name) {
+    const own = assets?.images?.[name], P = PICTURES[name]; if (!own && !P) return null; const w = own ? own.w : 100, h = own ? own.h : P.h, label = `image ${name}`;
+    return { w, h, k: this.get(label, true, () => [own ? { name: label, data: Uint8Array.from(atob(own.data), c => c.charCodeAt(0)), format: own.format, res: 1, cx: 0, cy: h } : { ...pictureOf(name), name: label, cx: 0, cy: h }]) };
+  }
   rect(w, h, c) { return this.get(`rect ${w} ${h} ${c}`, this.known.size < 250, () => [svg(`rect ${w}x${h} ${c}`, w, h, box(0, 0, w, h, c))]); }
   bar(w, h, c, back) { return this.get(`bar ${w} ${h} ${c} ${back}`, this.bars < 6, () => { this.bars++; return Array.from({ length: BAR + 1 }, (_, i) => svg(`bar ${w}x${h} ${c} ${i}`, w, h, box(0, 0, w, h, back) + (i ? box(2, 2, (w - 4) * i / BAR, h - 4, c) : ''))); }); }
   /** One place in a script that shows something. first: number before the letter A when positive, or minus the number of a single picture. w, h: in units of the text size. */

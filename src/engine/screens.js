@@ -4,6 +4,7 @@
 // while it is shown. Parts that move (animations, buttons, films) run a few blocks each in their own clone, never in the engine. What
 // changes with the game, like "Score {game.score}", is a text() of the HUD, which already changes only the letters that are different.
 // The user can ask for a part to be drawn by the pen instead.
+import { cameraRuntime } from './camera.js';
 import * as B from '../compiler/ir.js';
 import { svgAsset } from '../compiler/sb3.js';
 import { actionCode } from './components.js';
@@ -143,8 +144,8 @@ export class Screens {
 }
 
 /** The part of it in the engine: which screens are shown, and what stops because of them. */
-export const uiRuntime = String.raw`
-let paused = 0, halt = 0, hudOff = 0, penned = 0, redraw = 1, camBy = 0;
+export const uiRuntime = cameraRuntime + String.raw`
+let paused = 0, halt = 0, hudOff = 0, penned = 0, redraw = 1;
 function uiCount() {
   let p = halt, h = 0, w = 0;
   for (let i = 1; i <= NSCREEN; i++) if ($at(scOn, i)) { p += $at(scP, i); h += $at(scH, i); }
@@ -168,8 +169,4 @@ function screensAt(when) {
   uiCount(); $screens();
 }
 function setHalt(v) { halt = v; uiCount(); }
-function setCamera(o) { camBy = o; }
-function cameraFrom() {
-  if (camBy > 0) { camX = $at(oX, camBy); camY = $at(oY, camBy); camZ = $at(oZ, camBy); camYaw = $at(oRY, camBy); camPitch = $at(oRX, camBy); }
-}
 `;

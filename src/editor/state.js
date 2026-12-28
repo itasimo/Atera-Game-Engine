@@ -35,6 +35,14 @@ export function commit(key = null, what = 'scene') {
   now = s; future = []; lastKey = key; lastAt = t; S.dirty = true;
   emit(what); emit('dirty');
 }
+/** Pictures and textures that on export has made: they are kept with the others, without a step to undo. */
+export function keepMade(made) {
+  let any = false; for (const k of ['images', 'textures']) {
+    const has = S.scene.assets[k], next = made?.[k] || {}, same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
+    for (const n of Object.keys(has)) if (has[n]?.made && !next[n]) { delete has[n]; if (now?.[k]) { now[k] = { ...now[k] }; delete now[k][n]; } any = true; }
+    for (const n of Object.keys(next)) if (!same(has[n], next[n])) { has[n] = next[n]; if (now?.[k]) now[k] = { ...now[k], [n]: next[n] }; any = true; }
+  } if (any) { emit('assets'); emit('scene'); }
+}
 /** How many steps can be undone, and done again. */
 export const history = () => [past.length, future.length];
 export const undo = () => { if (past.length) { future.push(now); lastKey = null; restore(past.pop()); } };

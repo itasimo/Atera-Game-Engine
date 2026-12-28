@@ -15,13 +15,14 @@ import { zoneRuntime } from './zones.js';
 import { attachRuntime } from './attach.js';
 import { skyRuntime } from './sky.js';
 import { uiRuntime } from './screens.js';
+import { reachPolygon } from './camera.js';
 import { soundRuntime } from './sound.js';
 import { hueRuntime } from './hues.js';
 import { spriteRuntime } from './sprites.js';
 import { particleRuntime } from './particles.js';
 
 // movable objects of zones that are away are not even looked at
-export default zoneRuntime('$put(tOff, p, 1 - on);', 'zDirty = 1;').replace(/function setCeiling[^]*$/, '') + attachRuntime + skyRuntime + uiRuntime + soundRuntime + hueRuntime('if (w == 0) $put(shade, f, c); else if (w == 1) $put(fmat, f, c); else if (w == 2) $put(kImp, f, c); else $put(oImp, f, c);') + spriteRuntime + particleRuntime(false) + String.raw`
+export default zoneRuntime('$put(tOff, p, 1 - on);', 'zDirty = 1;').replace(/function setCeiling[^]*$/, '') + attachRuntime + skyRuntime + uiRuntime + reachPolygon + soundRuntime + hueRuntime('if (w == 0) $put(shade, f, c); else if (w == 1) $put(fmat, f, c); else if (w == 2) $put(kImp, f, c); else $put(oImp, f, c);') + spriteRuntime + particleRuntime(false) + String.raw`
 let F = 0, near = 0;
 let m1 = 0, m3 = 0, m4 = 0, m5 = 0, m6 = 0, m7 = 0, m8 = 0, m9 = 0;
 let a1 = 0, a2 = 0, a3 = 0, a4 = 0, a5 = 0, a6 = 0, a7 = 0, a8 = 0, a9 = 0, b1 = 0, b2 = 0, b3 = 0;

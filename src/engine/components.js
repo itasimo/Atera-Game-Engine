@@ -4,6 +4,7 @@
 // in both types of project, zones and spawn() treat them as they treat scripts, and a game that does not use them has nothing more.
 import { parentsOf } from './attach.js';
 import { stepsOf } from './hues.js';
+import { cameraCode, follows } from './camera.js';
 
 export const NEW_MOTION = { type: 'path', start: 'auto', points: [[0, 0, 4]], speed: 2, mode: 'once', smooth: true, face: true, clip: 'auto' };
 export const NEW_TRIGGER = { who: 'Player', once: false, key: '', actions: [], leave: [] };
@@ -12,7 +13,7 @@ export const NEW_COLORS = { list: ['#ff5050', '#5080ff'], every: 15, smooth: fal
 /** Kinds of actions, for triggers, buttons and the end of a movement: name → [label, what it asks]. */
 export const ACTIONS = {
   message: ['Send a message', ['name']], motion: ['Start or stop a movement', ['target', 'on']], animate: ['Play an animation', ['target', 'clip']], colors: ['Start or stop colors', ['target', 'on']], show: ['Show or hide an object', ['target', 'on']],
-  camera: ['Look through an object', ['target']], cameraBack: ['Give the camera back', []], sky: ['Change the sky', ['sky', 'seconds']], zone: ['Load or put away a zone', ['zone', 'on']], level: ['Go to a level', ['level']], next: ['Go to the next level', []], restart: ['Begin the level again', []],
+  camera: ['Change camera', ['target', 'seconds']], cameraBack: ['Give the camera back', ['seconds']], cutscene: ['Play or stop a cutscene', ['target', 'on']], sky: ['Change the sky', ['sky', 'seconds']], zone: ['Load or put away a zone', ['zone', 'on']], level: ['Go to a level', ['level']], next: ['Go to the next level', []], restart: ['Begin the level again', []],
   screen: ['Show or hide a screen', ['screen', 'on']], video: ['Play a video', ['video']], sound: ['Play a sound', ['sound', 'from', 'range']], hum: ['Start or stop the sound of an object', ['target', 'on']], emit: ['Start or stop particles', ['target', 'on']], burst: ['Emit particles again', ['target']], texture: ['Start or stop a changing texture', ['texture', 'on']], hue: ['Stop a texture on a color', ['texture', 'number']], wait: ['Wait', ['seconds']], code: ['Run a line of code', ['code']]
 };
 
@@ -31,7 +32,7 @@ export function actionCode(list, nameOf, pad = '  ') {
     }
     const line = {
       message: () => a.name && `send ${q(a.name)}`, motion: () => `${to}.${on ? 'startMotion' : 'stopMotion'}()`, animate: () => a.clip && `${to}.animate(${q(a.clip)})`, colors: () => `${to}.${on ? 'startColors' : 'stopColors'}()`, show: () => `${to}.${on ? 'show' : 'hide'}()`,
-      camera: () => `camera.from(${to})`, cameraBack: () => 'camera.back()', sky: () => `setSky(${q(a.sky)}, ${N(a.seconds ?? 2)})`, zone: () => a.zone && `${on ? 'loadZone' : 'unloadZone'}(${q(a.zone)})`, level: () => a.level && `loadLevel(${q(a.level)})`, next: () => 'nextLevel()', restart: () => 'restartLevel()',
+      camera: () => `camera.from(${to}${a.seconds > 0 ? ', ' + N(a.seconds) : ''})`, cameraBack: () => `camera.back(${a.seconds > 0 ? N(a.seconds) : ''})`, cutscene: () => `${to}.${on ? 'startCutscene' : 'stopCutscene'}()`, sky: () => `setSky(${q(a.sky)}, ${N(a.seconds ?? 2)})`, zone: () => a.zone && `${on ? 'loadZone' : 'unloadZone'}(${q(a.zone)})`, level: () => a.level && `loadLevel(${q(a.level)})`, next: () => 'nextLevel()', restart: () => 'restartLevel()',
       screen: () => a.screen && `${on ? 'showScreen' : 'hideScreen'}(${q(a.screen)})`, sound: () => { const from = a.sound && a.from && nameOf(a.from); return a.sound && (from ? `$"${from}".play(${q(a.sound)}, ${N(a.range ?? 20)})` : `play(${q(a.sound)})`); }, emit: () => `${to}.emitting = ${on}`, burst: () => `${to}.emit()`, hum: () => `${to}.${on ? 'startSound' : 'stopSound'}()`, texture: () => a.texture && `${on ? 'startTexture' : 'stopTexture'}(${q(a.texture)})`, hue: () => a.texture && `setTexture(${q(a.texture)}, ${N((a.number || 1) - 1)})`, code: () => String(a.code || '').trim()
     }[a.do](); if (line) out.push(line);
   }
@@ -174,15 +175,18 @@ function varsCode(o) {
 }
 /** The scene with one more script for each of these things. What moves goes first, and the machine last: it looks at how the object has moved. */
 export function withComponents(scene) {
-  const R = scene.type === 'sector' ? scene.map?.rooms || [] : [], some = scene.objects.some(o => o.motion || o.trigger || o.colors || o.machine || o.vars?.length) || R.some(r => r.colors) || scene.scripts?.length; if (!some) return scene;
+  const R = scene.type === 'sector' ? scene.map?.rooms || [] : [], some = scene.objects.some(o => o.motion || o.trigger || o.colors || o.machine || o.camera || o.vars?.length) || R.some(r => r.colors) || scene.scripts?.length; if (!some) return scene;
   const scripts = { ...scene.assets?.scripts }, sector = scene.type === 'sector', parents = sector ? scene.objects.map(() => -1) : parentsOf(scene.objects), by = new Map(scene.objects.map(o => [o.id, o])), nameOf = id => by.get(id)?.name ?? (String(id).startsWith('room:') ? R.find(r => 'room:' + r.id === id)?.colors && 'Colors of ' + R.find(r => 'room:' + r.id === id).name : null);
   const add = (o, what, src) => { const n = `${what} of ${o.name}`; scripts[n] = tidy(src); return { asset: n, props: {} }; };
+  const cam0 = scene.objects.find(o => o.camera && o.camera.view !== 'scene' && o.camera.start !== false), seen = new Set(scene.objects.filter(o => follows(o.camera)).map(o => o.camera.target));
   const objects = scene.objects.map((o, i) => {
-    if (!(o.motion || o.trigger || o.colors || o.machine || o.vars?.length)) return o; const first = [], last = [];
+    if (seen.has(o.id) && o.area === undefined) o = { ...o, area: 'always' }; // who the camera follows is never put away with its zone
+    if (!(o.motion || o.trigger || o.colors || o.machine || o.camera || o.vars?.length)) return o; const first = [], last = [], film = o.camera?.view === 'scene';
     if (o.vars?.length) first.push({ ...add(o, 'Properties', varsCode(o)), props: Object.fromEntries(o.vars.map(v => [v.name, v.value])) });
-    if (o.motion) first.push(add(o, 'Movement', motionCode(o, { ...NEW_MOTION, ...o.motion }, parents[i] >= 0, nameOf))); if (o.trigger) last.push(add(o, 'Trigger', triggerCode(o, { ...NEW_TRIGGER, ...o.trigger }, scene, nameOf)));
+    if (o.motion && !film) first.push(add(o, 'Movement', motionCode(o, { ...NEW_MOTION, ...o.motion }, parents[i] >= 0, nameOf))); if (o.trigger) last.push(add(o, 'Trigger', triggerCode(o, { ...NEW_TRIGGER, ...o.trigger }, scene, nameOf)));
     if (o.colors && !sector) last.push(add(o, 'Colors', colorCode(o, o.colors))); if (o.machine) last.push(add(o, 'States', machineCode(o, o.machine, sector)));
-    return { ...o, scripts: [...first, ...(o.scripts || []), ...last] };
+    if (o.camera) last.push({ ...add(o, 'Camera', cameraCode(o, scene, nameOf, film ? actionCode(o.camera.then, nameOf) : '', o === cam0)), late: true });
+    return { ...o, ...(o.camera && !sector && { mobility: 'movable' }), ...(film && { cutscene: true, area: 'always', always: o.camera.pause !== false }), scripts: [...first, ...(o.scripts || []), ...last] };
   });
   // rooms have no scripts: an object without a look does it for them
   const thing = (name, extra) => ({ id: 'made ' + name, name, tag: '', ...(sector ? { picture: 'none' } : { mesh: 'empty' }), x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0, sx: 1, sy: 1, sz: 1, visible: true, scripts: [], ...extra });

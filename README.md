@@ -15,6 +15,8 @@ A desktop 3D game editor that exports to **vanilla Scratch** (not TurboWarp). Bu
 - **3D sound** in both types of project: a sound comes from an object, louder when the camera is near, on the left or on the right.
 
 - **Characters and animations**: objects attached to others, animations made of poses on a timeline, and a ready-made character that walks, runs and jumps.
+- **Cameras** as objects: first person, third person, over the shoulder, from the side, from above, still, and cutscenes made of shots, with a preview in the editor. They follow softly, stop at walls, and glide from one to the other.
+- **Code before the game**: `on export` runs in the engine while the project is exported, to place objects, draw a map or a picture, or fill a table. The game only has the result.
 - **Big games**: several levels, and zones of one continuous world that are loaded when the camera gets near and put away when it leaves.
 - **Screens and scenes**: a UI editor for menus, HUDs and loading screens made of sprites, videos for cutscenes, triggers with actions, characters and objects that move along paths, and state machines that choose the animations. No code needed.
 - **Assets tab**: textures, materials, sprites, animations and videos in one place. Textures and sprites are painted here, one frame or up to 12 (brush, fill, change a color everywhere, mirror, the frame before in transparency), and are saved exactly as if they had been imported. What comes with Atera can be copied and changed. A material is one look for many objects: change it once, in every level. Animations of 3D characters are made here too: the character alone in the 3D view, its parts turned and moved pose by pose on a timeline, and any animation copied to another character.

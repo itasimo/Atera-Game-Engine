@@ -16,6 +16,7 @@ What each kind of object becomes at export, what the game does with it in each f
 | [Zone](#zones) | both | a switch on the lists | nothing until the camera has moved enough |
 | [Trigger, movement, state machine](#triggers-movements-colors-state-machines) | both | scripts | 0.005 to 0.055 ms each |
 | [Copies of `spawn()`](#copies-made-by-spawn) | both | objects switched off | nothing while off |
+| [Camera](#cameras) | both | a script | only the one in use |
 | [Text, bars](#texts-and-bars), [screens](#screens-and-videos) | both | clones | a clone that does not change runs no blocks |
 | [Sky](#skies) | both | one to three stamps | |
 
@@ -108,6 +109,14 @@ Each one becomes a script in AteraScript at export, and is compiled like the oth
 
 ## Copies made by spawn()
 Scratch cannot make new objects, so the export adds copies that are switched off: 10 for each object that some script spawns, or as many as *Copies* says, 100 at most. `spawn()` takes a free one, and `destroy()` gives it back. If none is free, nothing appears. Scripts of a copy that is off do not run.
+
+## Cameras
+Each one becomes a script that runs after all the others of the frame, so it sees where everybody has gone. It places its object, and the engine looks from there. The scripts of the cameras that are not in use only check that.
+
+- **Following** is an exponential approach, `1 - exp(-softness * dt)`, so it is the same at 20 and at 30 frames a second.
+- **Walls**: a line from who is followed to the camera is tested against the boxes of the solid objects (Polygon 3D) or walked room by room (Sector 3D), and the camera stops before what it meets. Only the camera in use does it.
+- **A cutscene** is worked out at export: a smooth curve through the shots, as 15 places a second for each value that changes. The game reads two of them and takes the point between. A film of 20 seconds is up to 6 lists of 300 numbers.
+- **Gliding** from one camera to another mixes the two places for the time that was asked.
 
 ## Texts and bars
 Clones of the sprite *HUD*, in front of the 3D picture. Each frame the game compares what scripts ask for with what is there, and wakes only the clones that differ. There is room for 100 texts, boxes and bars, and 280 letters or pieces, because Scratch allows 300 clones. `watch()` uses the variable boxes of Scratch.
