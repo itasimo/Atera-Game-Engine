@@ -1,6 +1,6 @@
 // The map of a game made of rooms, seen from above: draw rooms, move corners and walls, place things, join walls with portals.
 import { h, menu, toast } from './dom.js';
-import { S, on, emit, commit, select, selected, newId } from './state.js';
+import { S, on, emit, commit, select, selected, chosen, newId } from './state.js';
 import { roomAt, inside } from '../sector/map.js';
 import { NEW_ROOM } from '../sector/bake.js';
 import { PICTURES, pictureOf } from '../sector/textures.js';
@@ -47,7 +47,7 @@ export class MapView {
     if (S.tool === 'poly') { const d = this.draft ||= []; if (d.length > 2 && same(d[0], q)) this.closePoly(); else if (!d.length || !same(d.at(-1), q)) d.push(q); this.draw(); return; }
     if (S.tool === 'portal') { const w = this.wallAt(p); if (!w) { this.link = null; this.draw(); return; } if (!this.link) this.link = w; else this.join(this.link, w); this.draw(); return; }
     const cam = S.scene.settings.camera; if (Math.hypot(cam.x - p[0], cam.z - p[1]) * this.k < 11) { this.drag = { kind: 'camera' }; return; }
-    const o = this.thingAt(p); if (o) { select(o.id); this.wall = -1; this.drag = { kind: 'thing', o, dx: o.x - p[0], dz: o.z - p[1] }; return; }
+    const o = this.thingAt(p); if (o) { const more = e.ctrlKey || e.metaKey || e.shiftKey; if (more || !(o.id === S.sel || S.more.includes(o.id))) select(o.id, more ? 'toggle' : undefined); this.wall = -1; this.drag = { kind: 'thing', o, dx: o.x - p[0], dz: o.z - p[1] }; return; }
     const r = selectedRoom();
     if (r) {
       const i = r.points.findIndex(c => Math.hypot(c[0] - p[0], c[1] - p[1]) * this.k < 9); if (i >= 0) { this.drag = { kind: 'corner', r, i }; return; }
@@ -60,7 +60,7 @@ export class MapView {
     const p = this.at(e), d = this.drag; this.mouse = p; if (!d) return this.draw(); const q = [this.snap(p[0]), this.snap(p[1])];
     if (d.kind === 'pan') { const x = e.clientX - d.x, y = e.clientY - d.y; if (Math.abs(x) + Math.abs(y) > 2) this.panned = true; this.cx -= x / this.k; this.cz += y / this.k; d.x = e.clientX; d.y = e.clientY; }
     if (d.kind === 'room') d.b = q;
-    if (d.kind === 'thing') { const x = this.snap(p[0] + d.dx), z = this.snap(p[1] + d.dz), up = d.o.y - this.floorAt(d.o.x, d.o.z); if (x !== d.o.x || z !== d.o.z) { d.o.x = x; d.o.z = z; if (d.o.picture === 'button') this.stick(d.o, p); d.o.y = this.floorAt(d.o.x, d.o.z) + up; d.moved = true; emit('transform'); } }
+    if (d.kind === 'thing') { const x = this.snap(p[0] + d.dx), z = this.snap(p[1] + d.dz), up = d.o.y - this.floorAt(d.o.x, d.o.z); if (x !== d.o.x || z !== d.o.z) { for (const q of chosen()) if (q !== d.o) { const h = q.y - this.floorAt(q.x, q.z); q.x += x - d.o.x; q.z += z - d.o.z; q.y = this.floorAt(q.x, q.z) + h; } d.o.x = x; d.o.z = z; if (d.o.picture === 'button') this.stick(d.o, p); d.o.y = this.floorAt(d.o.x, d.o.z) + up; d.moved = true; emit('transform'); } }
     if (d.kind === 'camera') { const c = S.scene.settings.camera, up = c.y - this.floorAt(c.x, c.z); if (c.x !== q[0] || c.z !== q[1]) { [c.x, c.z] = q; c.y = this.floorAt(...q) + up; d.moved = true; } }
     if (d.kind === 'corner' && !same(d.r.points[d.i], q)) { d.r.points[d.i] = q; d.moved = true; }
     if (d.kind === 'wall') { // along its own direction
@@ -120,7 +120,7 @@ export class MapView {
     g.textAlign = 'center'; g.textBaseline = 'middle';
     for (const r of M.rooms) { const X = r.points.map(p => p[0]), Z = r.points.map(p => p[1]), W = (Math.max(...X) - Math.min(...X)) * k, T = (Math.max(...Z) - Math.min(...Z)) * k; if (W < 56 || T < 30) { if (r !== sel) continue; } const [x, y] = this.px([(Math.min(...X) + Math.max(...X)) / 2, Math.max(...Z)]); g.font = '11.5px system-ui,sans-serif'; g.fillStyle = r === sel ? '#ffd08a' : 'rgba(255,255,255,.75)'; g.fillText(r.name, x, y + 12); if (T > 44) { g.font = '10.5px system-ui,sans-serif'; g.fillStyle = 'rgba(255,255,255,.45)'; g.fillText(+r.ceiling <= +r.floor ? 'closed' : `${+(+r.floor).toFixed(2)} to ${+(+r.ceiling).toFixed(2)}${r.sky ? ' (sky)' : ''}`, x, y + 26); } }
     for (const o of S.scene.objects) {
-      if (o.hiddenInEditor) continue; const [x, y] = this.px([o.x, o.z]), a = (o.ry || 0) * Math.PI / 180, R = Math.max(8, o.sx * k / 2), on = o.id === S.sel;
+      if (o.hiddenInEditor) continue; const [x, y] = this.px([o.x, o.z]), a = (o.ry || 0) * Math.PI / 180, R = Math.max(8, o.sx * k / 2), on = o.id === S.sel || S.more.includes(o.id);
       if (o.picture === 'button') { const tx = Math.cos(a) * R * 0.8, ty = Math.sin(a) * R * 0.8; g.strokeStyle = on ? '#f0a83c' : o.on ? '#58e078' : '#ff6a5a'; g.lineWidth = 5; g.beginPath(); g.moveTo(x - tx, y - ty); g.lineTo(x + tx, y + ty); g.stroke(); g.lineWidth = 2; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.sin(a) * 9, y - Math.cos(a) * 9); g.stroke(); continue; }
       g.beginPath(); g.arc(x, y, R, 0, 7); g.fillStyle = on ? 'rgba(240,168,60,.28)' : 'rgba(20,22,26,.55)'; g.fill(); g.strokeStyle = on ? '#f0a83c' : o.picture && o.picture !== 'none' ? 'rgba(255,255,255,.5)' : '#6db3ff'; g.lineWidth = on ? 2 : 1; g.stroke();
       g.beginPath(); g.moveTo(x + Math.sin(a) * R, y - Math.cos(a) * R); g.lineTo(x + Math.sin(a) * (R + 7), y - Math.cos(a) * (R + 7)); g.stroke();

@@ -72,6 +72,26 @@ A project can have several levels: the menu with the name of the level, in the t
 - Only the current level is in the lists that the engine works with, so a game with many levels is as fast as one with that level alone. They all count for the 5 MB that Scratch accepts.
 - Scripts are checked in every level: `$Door` has to exist wherever the script is used.
 
+## Objects attached to others
+An object attached to another goes and turns with it: an arm with a body, a wheel with a car, a sword with a hand. Drag it onto the other in the Outliner, or use *Details > Attached to*.
+
+- Scripts move it from there: `$Arm.localRot.x = 30`, `self.localPos.y += dt`. Its `pos` and `rot` tell where it is in the world.
+- `self.part("Arm")` is what is attached to this object, by name. Copies made by `spawn` or Duplicate each find their own.
+- `$Sword.attach($Hand)` and `$Sword.detach()` do it during the game.
+- Hiding or destroying an object does the same to what is attached to it.
+
+**Animations** are poses at some times. Select the object, open the *Animation* panel, choose a time, and turn the parts in the viewport. Then:
+
+```
+on update {
+  if walk != 0 { self.animate("Walk") } else { self.animate("Idle") }
+}
+```
+
+`animate` can be called in every frame: it begins again only when the animation changes, and goes from one pose to the other in a moment. One that does not loop stays at its last pose; `self.animating("Jump")` tells if it is still playing. All the poses in between are worked out at export.
+
+*Add > Character* makes a person with Idle, Walk, Run and Jump. Each one near the camera takes about 2 to 4 ms of the 33 of a frame on a slow computer, much less when it is far: five or six near ones are fine in a simple scene.
+
 ## Zones of one big world
 A zone is a part of a level that is loaded when the camera gets near, and put away when it is far. While it is away it is not drawn, it stops nobody and its scripts wait. When it comes back everything is as it was, so an enemy that was destroyed does not return.
 

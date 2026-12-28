@@ -889,7 +889,7 @@ function piece(shape, z3, mid, fine, across, side, flat, Ux, Uy, Uz, Vx, Vy, Vz)
   }
 }
 
-let litBy = 0, litX = 0, litY = 0, litZ = 0, litO = 0;
+let litBy = 0, litX = 0, litY = 0, litZ = 0, litGlow = 0;
 function render() {
   if (ZONES) zones();
   if (ATT) attached();
@@ -973,8 +973,8 @@ function render() {
                 if (PROBES) { probe(by); lx = $at(oPX, by); ly = $at(oPY, by); lz = $at(oPZ, by); glo = $at(oPO, by); }
                 else { lx = sunX; ly = sunY; lz = sunZ; glo = 0; }
                 if (DYN) lampsOn(by);
-                if (ATT) { litBy = by; litX = lx; litY = ly; litZ = lz; litO = glo; }
-              } else { lx = litX; ly = litY; lz = litZ; glo = litO; }
+                if (ATT) { litBy = by; litX = lx; litY = ly; litZ = lz; litGlow = glo; }
+              } else { lx = litX; ly = litY; lz = litZ; glo = litGlow; }
               const wx = lx, wy = ly, wz = lz;
               lx = wx * r1 + wy * r4 + wz * r7; ly = wx * r2 + wy * r5 + wz * r8; lz = wx * r3 + wy * r6 + wz * r9;
               mat = $at(oMat, o);

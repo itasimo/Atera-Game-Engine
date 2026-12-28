@@ -121,7 +121,7 @@ export class SectorBaker {
     const { sky } = this.set; L.skyRow = Array.from({ length: SKYN }, (_, i) => pack(mix(rgb(sky.horizon), rgb(sky.top), Math.min(1, i * 6 / 260))));
     const DIM = SHADES / Math.max(1, this.set.light.distance), fov = Math.max(30, Math.min(120, this.set.camera.fov)); this.set.camera.fov = fov;
     this.nearFaces = edges.filter(e => !e.to).length;
-    this.consts = { ...zoned, NOBJ: scene.objects.length, NSEC: R.length, NCELL: cells.length, ROOT: root, NSOLID: L.solidO.length, NPORT: portals.length, NBUT: L.butO.length, VIEWS: views, PLATE: this.color('#4a4e58'), OFF: this.color('#e0483a'), ON: this.color('#58e078'), SHADES, DIM, ROWH, SKYN, NEAR, STEP: 0.5, COLW: Math.max(2, Math.min(12, Math.round(this.set.render.column))), ADAPT: this.set.render.adapt ? 1 : 0, MOVING: L.mFr.some(n => n > 1) ? 1 : 0, MOVES: 1, NF: this.nearFaces, NV: edges.length };
+    this.consts = { ...zoned, NCLIP: 0, NOBJ: scene.objects.length, NSEC: R.length, NCELL: cells.length, ROOT: root, NSOLID: L.solidO.length, NPORT: portals.length, NBUT: L.butO.length, VIEWS: views, PLATE: this.color('#4a4e58'), OFF: this.color('#e0483a'), ON: this.color('#58e078'), SHADES, DIM, ROWH, SKYN, NEAR, STEP: 0.5, COLW: Math.max(2, Math.min(12, Math.round(this.set.render.column))), ADAPT: this.set.render.adapt ? 1 : 0, MOVING: L.mFr.some(n => n > 1) ? 1 : 0, MOVES: 1, NF: this.nearFaces, NV: edges.length };
     return this;
   }
   finish() {

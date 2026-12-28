@@ -30,6 +30,7 @@ for (const [group, list] of API) for (const [name, snippet] of list) test(`${gro
   const s = blankGame(); s.objects[1].scripts = [{ asset: 'T.as', props: {} }]; s.objects[1].mobility = 'movable';
   s.objects.push({ ...s.objects[1], id: 'p', name: 'Player', tag: 'Coin', scripts: [] });
   if (/zone/i.test(name)) s.objects.push({ ...s.objects[1], id: 'z', name: 'Cave', mesh: 'empty', zone: { loading: 'script' }, scripts: [] });
+  if (/^(animate|animating|stopAnimation|localPos|localRot|part|attach|detach)$/.test(name)) { const me = s.objects[1]; s.objects.push({ ...me, id: 'arm', name: 'Arm', scripts: [], parent: me.id }); me.clips = [{ name: 'Walk', length: 1, keys: [{ t: 0, pose: {} }, { t: 0.5, pose: { arm: [30, 0, 0, 0, 0, 0] } }] }]; if (name.startsWith('local')) me.parent = 'p'; }
   s.assets.sounds.ding = { data: '', format: 'wav', rate: 22050, samples: 1 }; s.assets.scripts['T.as'] = src;
   try { assert.ok(buildGame(s).stats.blocks > 100); } catch (e) { e.message += '\n' + src; throw e; }
 });

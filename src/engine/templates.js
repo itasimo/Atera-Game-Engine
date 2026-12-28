@@ -1,4 +1,6 @@
 // Starter content for new projects.
+import { character, CHARACTER } from './character.js';
+import { copyTree } from './attach.js';
 const PLAYER = `// Third-person player. Props show up in the Details panel.
 prop speed = 7
 prop turn = 150
@@ -290,4 +292,50 @@ export function blankGame() {
   return { ...g, name: 'Untitled', objects: [
     obj('Floor', 'cube', [0, -0.5, 0], [20, 1, 20], '#8fa3b0', { solid: true, layer: 0 }), obj('Cube', 'cube', [0, 0.5, 0], [1, 1, 1], '#e8833a', { scripts: [] })
   ], assets: { meshes: {}, sounds: {}, scripts: {} } };
+}
+
+const VILLAGER = `// Walks around, stops now and then, and says hello to the player.
+prop speed = 1.6
+var wait = 0
+var moving = false
+
+on update {
+  wait -= dt
+  if self.distanceTo($Player) < 2.5 {
+    self.lookAt(($Player.x, self.y, $Player.z))
+    self.animate("Hello")
+    wait = 0.5
+    moving = false
+  } else if wait < 0 {
+    moving = not moving
+    wait = random(1, 4)
+    self.yaw = random(0, 360)
+  } else if moving {
+    self.animate("Walk", 0.6)
+    self.slide(sin(self.yaw) * speed * dt, -0.05, cos(self.yaw) * speed * dt)
+  } else {
+    self.animate("Idle")
+  }
+}
+`;
+const MILL = 'prop speed = 40\n\non update { self.roll += speed * dt }\n';
+const SIGN = 'on gui {\n  text("Three villages in a row: only the near ones are loaded", -228, 160, 9, #ffffff)\n  watch("FPS", round(fps), 150, 174)\n}\n';
+/** Characters with animations, prefabs and zones: a long world where only the near part is loaded. */
+export function villageGame() {
+  const g = coinGame(); n = 0; const S = { solid: true }, scr = asset => ({ scripts: [{ asset, props: {} }] }), id = () => 'o' + (++n), objects = [];
+  const whole = (name, prefab, x, z, parts, extra) => { const top = obj(name, 'empty', [x, 0, z], [1, 1, 1], '#ffffff', { prefab, ...extra }); return [top, ...parts.map(([part, mesh, p, size, color, more]) => obj(part, mesh, [x + p[0], p[1], z + p[2]], size, color, { parent: top.id, part, ...more }))]; };
+  const house = (i, x, z) => whole('House ' + i, 'House', x, z, [['Walls', 'cube', [0, 1.4, 0], [4.4, 2.8, 3.6], '#e6d3b0', S], ['Roof', 'pyramid', [0, 3.6, 0], [5.2, 1.6, 4.4], '#b4503c'], ['Door', 'cube', [0, 0.95, -1.82], [0.9, 1.9, 0.1], '#7a5230'], ['Window', 'cube', [1.4, 1.6, -1.82], [0.8, 0.8, 0.06], '#8fc6e8']]);
+  const tree = (i, x, z) => whole('Tree ' + i, 'Tree', x, z, [['Trunk', 'cylinder', [0, 0.7, 0], [0.45, 1.4, 0.45], '#7a5230', S], ['Leaves', 'cone', [0, 2.6, 0], [2.3, 3, 2.3], '#3f9b4f']]);
+  const player = character(id, { name: 'Player', pos: [0, 0.9, -5], shirt: '#d8503c' }); player[0].ry = 90; objects.push(...player, obj('Game', 'empty', [0, 0, 0], [1, 1, 1], '#ffffff', scr('Sign.as')));
+  const [body, ...parts] = character(id, { name: 'Villager 1', pos: [0, 0.9, 0], shirt: '#4a9a6a', trousers: '#5a4a3a', script: 'Villager.as' }); body.prefab = 'Villager'; for (const p of parts) p.part = p.name;
+  const arm = parts.find(p => p.name === 'Right arm').id, still = body.clips[0].keys[0].pose, up = a => ({ ...still, [arm]: [a, 0, 20, ...still[arm].slice(3)] }); body.clips = [...body.clips.slice(0, 2), { name: 'Hello', length: 0.8, keys: [{ t: 0, pose: up(150) }, { t: 0.4, pose: up(185) }] }];
+  for (let v = 0; v < 3; v++) {
+    const X = v * 44; objects.push(obj(['West', 'Middle', 'East'][v] + ' village', 'empty', [X, 5, 0], [43, 14, 30], '#46d9ff', { zone: { loading: 'near', near: 14 } }), obj('Ground ' + (v + 1), 'cube', [X, -0.5, 0], [44, 1, 26], v === 1 ? '#b9a25e' : '#6cb05a', { ...S, layer: 0 }), obj('Road ' + (v + 1), 'plane', [X, 0.02, -5], [44, 1, 3], '#c9b98f', { layer: 0 }));
+    objects.push(...house(v * 2 + 1, X - 8, 3), ...house(v * 2 + 2, X + 5, 4), ...tree(v * 3 + 1, X - 1, 6), ...tree(v * 3 + 2, X + 12, 0), ...tree(v * 3 + 3, X - 15, -9));
+    for (let k = 0; k < 2; k++) { const c = v || k ? copyTree([body, ...parts], id) : [body, ...parts], x = X - 4 + k * 9, z = -1 - k * 2; if (v || k) for (const p of c) { p.x += x + 4; p.z += z + 1; } if (v || k) c[0].name = 'Villager ' + (v * 2 + k + 1); objects.push(...c); }
+  }
+  for (const p of [body, ...parts]) { p.x -= 4; p.z -= 1; } // the first one was the model for the others
+  const top = whole('Windmill', undefined, 49, 9, [['Tower', 'cylinder', [0, 2.5, 0], [2.4, 5, 2.4], '#e4ddcf', S], ['Cap', 'cone', [0, 5.6, 0], [2.8, 1.2, 2.8], '#8a4a3a']]); delete top[0].prefab; for (const p of top) delete p.part;
+  const hub = obj('Sails', 'cube', [49, 4.6, 7.6], [0.4, 0.4, 0.4], '#5a4a3a', { mobility: 'movable', ...scr('Mill.as') }); objects.push(...top, hub, ...[0, 90, 180, 270].map(a => obj('Sail ' + (a / 90 + 1), 'cube', [49 + Math.sin(a * Math.PI / 180) * 1.6, 4.6 + Math.cos(a * Math.PI / 180) * 1.6, 7.5], a % 180 ? [2.6, 0.6, 0.08] : [0.6, 2.6, 0.08], '#f2ead8', { parent: hub.id, mobility: 'movable' })));
+  return { ...g, name: 'Villages', settings: { ...g.settings, camera: { x: -6, y: 3.5, z: -5, yaw: 90, pitch: -12, fov: 75, far: 50 } }, objects, assets: { meshes: {}, sounds: {}, scripts: { 'Character.as': CHARACTER, 'Villager.as': VILLAGER, 'Mill.as': MILL, 'Sign.as': SIGN } } };
 }

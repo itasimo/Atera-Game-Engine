@@ -1,6 +1,10 @@
 import { h, icon, menu, dialog, ask, toast, num } from './dom.js';
-import { S, on, emit, commit, undo, redo, openScene, select, selected, newId, uniqueName, levels, levelAt, openLevel, addLevel, levelData, renameLevel, moveLevel, removeLevel, everywhere } from './state.js';
+import { S, on, emit, commit, undo, redo, openScene, select, selected, chosen, chosenRoots, selectAll, links, newId, uniqueName, levels, levelAt, openLevel, addLevel, levelData, renameLevel, moveLevel, removeLevel, everywhere } from './state.js';
 import * as autosave from './autosave.js';
+import { animator, animated, closeAnimator, posed, refresh as redrawPose } from './animator.js';
+import { isGroup, topmost } from './links.js';
+import { below, copyTree, parentsOf } from '../engine/attach.js';
+import { character, CHARACTER } from '../engine/character.js';
 import { Viewport } from './viewport.js';
 import { CodeEditor } from './code.js';
 import { API } from '../lang/api.js';
@@ -9,7 +13,7 @@ import * as files from './files.js';
 import { thumbnails, meshThumb } from './thumbs.js';
 import { PRIMITIVES, parseObj } from '../engine/meshes.js';
 import { DEFAULT_SETTINGS, DEFAULT_LIGHT, realTime } from '../engine/bake.js';
-import { coinGame, blankGame, houseGame, arenaGame, lavaGame } from '../engine/templates.js';
+import { coinGame, blankGame, houseGame, arenaGame, lavaGame, villageGame } from '../engine/templates.js';
 import { NEW_ZONE, zonesOf } from '../engine/zones.js';
 import { usesOf, COPIES, MOST } from '../engine/spawn.js';
 import { scriptProps } from '../lang/aterascript.js';
@@ -29,7 +33,7 @@ const logs = []; let problems = [];
 
 // ---------------------------------------------------------------- start screen
 const TYPES = {
-  polygon: { label: 'Polygon 3D', img: '/polygon.png', alt: 'Low-poly island rendered by Atera', text: 'Free camera, meshes, lighting and fog. For platformers, racing, exploration.', start: [['coin', 'Coin Island (playable example)', coinGame], ['lava', 'Lava Temple (textures, example)', lavaGame], ['arena', 'Arena with enemies (example)', arenaGame], ['house', 'House with lamps (example)', houseGame], ['blank', 'Blank scene', blankGame]] },
+  polygon: { label: 'Polygon 3D', img: '/polygon.png', alt: 'Low-poly island rendered by Atera', text: 'Free camera, meshes, lighting and fog. For platformers, racing, exploration.', start: [['coin', 'Coin Island (playable example)', coinGame], ['lava', 'Lava Temple (textures, example)', lavaGame], ['village', 'Villages (characters, prefabs, zones, example)', villageGame], ['arena', 'Arena with enemies (example)', arenaGame], ['house', 'House with lamps (example)', houseGame], ['blank', 'Blank scene', blankGame]] },
   sector: { label: 'Sector 3D', img: '/sector.png', alt: 'A textured corridor rendered by Atera', text: 'Doom-style rooms with different heights, pixel textures, doors, buttons and portals. Drawn on a map.', start: [['vault', 'The Vault (playable example)', vaultGame], ['level', 'Blank level', blankLevel]] }
 };
 let homeType = 'polygon', homeStart = { polygon: 'coin', sector: 'vault' };
@@ -152,11 +156,12 @@ function roomDetails(r) {
   ].filter(Boolean));
 }
 function thingDetails(o) {
-  const put = (k, v) => { o[k] = v; commit(o.id + k); }, n3 = (label, ks, step, min) => field(label, h('div.v3', {}, ks.map((k, i) => { const f = num(o[k] || 0, v => put(k, v), { step, axis: 'xyz'[i], label: `${label} ${k}`, min }); live.push([f, k]); return f; })));
+  const all = chosen(), put = (k, v) => { const was = o[k] || 0; for (const q of all) q[k] = q !== o && 'xyz'.includes(k) ? +(q[k] + v - was).toFixed(4) : v; commit(o.id + k); }, n3 = (label, ks, step, min) => field(label, h('div.v3', {}, ks.map((k, i) => { const f = num(o[k] || 0, v => put(k, v), { step, axis: 'xyz'[i], label: `${label} ${k}`, min }); live.push([f, k]); return f; })));
   const button = o.picture === 'button', pics = [['none', 'None (only scripts)'], ['button', 'Button (on a wall)'], ...Object.entries(PICTURES).map(([k, p]) => [k, p.label]), ...Object.keys(S.scene.assets.images).map(k => [k, k])]; const dir = num(o.ry || 0, v => put('ry', v), { step: 5, label: 'Direction' }); live.push([dir, 'ry']);
   ed.details.replaceChildren(...[
     h('div.dhead', {}, icon('cube'), h('input', { value: o.name, 'aria-label': 'Name', onchange: e => { const v = e.target.value.trim(); if (!v) return void (e.target.value = o.name); o.name = v === o.name ? v : uniqueName(v); commit(); } })),
     sec('Transform', n3('Location', ['x', 'y', 'z'], 0.25), field('Direction', dir), n3('Width, height', ['sx', 'sy'], 0.1, 0.05), h('div.note', {}, h('button.btn', { onclick: () => { put('y', ed.view.floorAt(o.x, o.z) + (button ? 1.1 : 0)); details(); } }, 'Put on the floor'))),
+    prefabNote(o),
     sec('Look', choose('Picture', o.picture || 'none', pics, v => { o.picture = v; if (v === 'button') ed.view.stick(o, [o.x, o.z]); commit(); details(); }), button ? check('On at the start', !!o.on, v => put('on', v)) : check('Glow (not darkened)', !!o.glow, v => put('glow', v)), check('Visible', o.visible !== false, v => put('visible', v)), button ? h('div.note', {}, 'The player presses it with self.use() when it is in front. In the script of the button: on press { ... }, self.on, self.pressed.') : null),
     sec('Gameplay', S.scene.map.rooms.some(r => r.zone) ? check('Always loaded', o.area === 'always', v => { if (v) o.area = 'always'; else delete o.area; commit(); }) : null, button ? null : check('Solid', !!o.solid, v => put('solid', v)), field('Tag', h('input', { value: o.tag || '', placeholder: 'e.g. Enemy', 'aria-label': 'Tag', onchange: e => put('tag', e.target.value.trim()) })),
       ...(!spawned(o.name) ? [] : [field('Copies', num(o.copies ?? COPIES, v => put('copies', Math.round(v)), { step: 1, min: 1, max: MOST, label: 'Copies' })), check('There at the start', !!o.atStart, v => put('atStart', v))])),
@@ -193,13 +198,42 @@ function add(mesh, at) {
   if (mesh === 'plane') o.sx = o.sz = 4;
   S.scene.objects.push(o); S.sel = o.id; commit(); emit('select');
 }
-const objectMenuItems = () => [{ label: 'Focus', key: 'F', run: () => ed.view.focus() }, { label: 'Duplicate', key: 'Ctrl+D', run: duplicate }, { label: 'Delete', key: 'Del', run: remove }];
-function duplicate() { const q = sector() && selectedRoom(); if (q) { const c = { ...structuredClone(q), id: 'r' + newId(), name: uniqueIn(S.scene.map.rooms, q.name) }, w = Math.max(...c.points.map(p => p[0])) - Math.min(...c.points.map(p => p[0])); c.points = c.points.map(p => [p[0] + w + 1, p[1]]); S.scene.map.rooms.push(c); S.sel = c.id; commit(); emit('select'); return; } const o = selected(); if (!o) return; const c = { ...structuredClone(o), id: newId(), name: uniqueName(o.name), x: o.x + 1 }; S.scene.objects.splice(S.scene.objects.indexOf(o) + 1, 0, c); S.sel = c.id; commit(); emit('select'); }
-function remove() { const q = sector() && selectedRoom(); if (q) { const M = S.scene.map, gone = new Set(M.portals.filter(p => p.room === q.id).map(p => p.name)); M.rooms = M.rooms.filter(x => x !== q); M.portals = M.portals.filter(p => !gone.has(p.name)); for (const p of M.portals) if (gone.has(p.to)) delete p.to; S.sel = null; commit(); emit('select'); return; } const o = selected(); if (!o) return; S.scene.objects = S.scene.objects.filter(x => x !== o); S.sel = null; commit(); emit('select'); }
+/** The selected objects with what is attached to them. */
+const wholes = () => topmost(S.scene.objects, chosen()).flatMap(o => [o, ...below(S.scene.objects, o.id)]);
+/** Put copies in the scene, a little aside, and select them. */
+function insert(list, by = 1) {
+  const names = list.map(o => o.name), inside = new Set(list.map(o => o.id)), tops = list.filter(o => !inside.has(o.parent)), made = copyTree(list, newId), at = S.scene.objects.findIndex(o => o.id === list.at(-1).id);
+  made.forEach((c, i) => { if (tops.includes(list[i])) { c.x += by; if (!S.scene.objects.some(o => o.id === c.parent)) delete c.parent; } }); const place = at < 0 ? S.scene.objects.length : at + 1; const later = S.scene.objects.splice(place);
+  made.forEach((c, i) => { if (tops.includes(list[i])) c.name = uniqueName(names[i]); S.scene.objects.push(c); }); S.scene.objects.push(...later); const ids = made.filter((c, i) => tops.includes(list[i])).map(c => c.id); commit(); selectAll(ids);
+}
+function group() {
+  const list = chosenRoots(); if (list.length < 2) return toast('Select more objects first: Ctrl + click', true); const mid = k => Math.round(list.reduce((s, o) => s + o[k], 0) / list.length * 2) / 2, up = list.every(o => o.parent === list[0].parent) ? list[0].parent : undefined;
+  const g = { id: newId(), name: uniqueName('Group'), tag: '', mesh: 'empty', x: mid('x'), y: Math.min(...list.map(o => o.y)), z: mid('z'), rx: 0, ry: 0, rz: 0, sx: 1, sy: 1, sz: 1, color: '#c8ccd2', mobility: 'static', solid: false, visible: true, layer: 1, scripts: [], ...(up && { parent: up }) };
+  S.scene.objects.splice(S.scene.objects.indexOf(list[0]), 0, g); for (const o of list) o.parent = g.id; commit(); select(g.id);
+}
+const canUngroup = () => { const o = selected(); return !!o && isGroup(o) && S.scene.objects.some(q => q.parent === o.id); };
+function ungroup() { const o = selected(), kids = S.scene.objects.filter(q => q.parent === o.id); for (const q of kids) { if (o.parent) q.parent = o.parent; else delete q.parent; } if (!o.scripts?.length) S.scene.objects = S.scene.objects.filter(q => q !== o); commit(); selectAll(kids.map(q => q.id)); }
+/** Attach objects to another one, or let them go. */
+function attachTo(list, id) {
+  list = topmost(S.scene.objects, list).filter(o => o.id !== id && !below(S.scene.objects, o.id).some(q => q.id === id)); if (!list.length) return; for (const o of list) if (id) o.parent = id; else delete o.parent; if (id) unfolded.add(id); commit(); outliner(); details();
+}
+async function makePrefab() {
+  const o = selected(); const n = (await ask('Name of the prefab', o.name.replace(/ \d+$/, '')))?.trim(); if (!n) return; if (S.scene.assets.prefabs[n]) return toast('That name is already used', true);
+  links.make(S.scene, o, n); Object.assign(S.scene.assets.prefabs[n], { size: Object.fromEntries(['sx', 'sy', 'sz'].filter(k => o[k] !== undefined).map(k => [k, o[k]])), height: sector() ? 0 : +(o.y - Math.min(...wholes().filter(q => q.mesh !== 'empty').map(q => q.y - q.sy * (q.mesh === 'limb' ? 1 : 0.5)), o.y)).toFixed(3) }); commit(null, 'assets'); emit('scene'); toast(`${n} is a prefab: change one copy and the others change too`);
+}
+const unlink = o => { delete o.prefab; commit(); details(); };
+function addPrefab(n, at) { const p = at || ed.view.dropPoint(), up = S.scene.assets.prefabs[n].height ?? 0; const id = links.place(S.scene, n, [p[0], p[1] + up, p[2]], uniqueName(n)); commit(); select(id); }
+function addCharacter(at) {
+  const [x, y, z] = at || ed.view.dropPoint(), A = S.scene.assets.scripts; A['Character.as'] ??= CHARACTER; const list = character(newId, { name: uniqueName('Character'), pos: [x, y + 0.9, z] }); S.scene.objects.push(...list); commit(null, 'assets'); emit('scene'); select(list[0].id);
+}
+const objectMenuItems = () => [{ label: 'Focus', key: 'F', run: () => ed.view.focus() }, ...(sector() || !selected() ? [] : [{ label: 'Group', key: 'Ctrl+G', off: chosenRoots().length < 2, run: group }, { label: 'Ungroup', key: 'Ctrl+Shift+G', off: !canUngroup(), run: ungroup }, { label: 'Detach', off: !chosen().some(o => o.parent), run: () => attachTo(chosen(), null) }]), ...(selected() ? [selected().prefab ? { label: 'Unlink from the prefab', run: () => unlink(selected()) } : { label: 'Make a prefab…', off: chosen().length > 1, run: makePrefab }] : []), '-', { label: 'Duplicate', key: 'Ctrl+D', run: duplicate }, { label: 'Delete', key: 'Del', run: remove }];
+function duplicate() { const q = sector() && selectedRoom(); if (q) { const c = { ...structuredClone(q), id: 'r' + newId(), name: uniqueIn(S.scene.map.rooms, q.name) }, w = Math.max(...c.points.map(p => p[0])) - Math.min(...c.points.map(p => p[0])); c.points = c.points.map(p => [p[0] + w + 1, p[1]]); S.scene.map.rooms.push(c); S.sel = c.id; commit(); emit('select'); return; } if (selected()) insert(wholes()); }
+function remove() { const q = sector() && selectedRoom(); if (q) { const M = S.scene.map, gone = new Set(M.portals.filter(p => p.room === q.id).map(p => p.name)); M.rooms = M.rooms.filter(x => x !== q); M.portals = M.portals.filter(p => !gone.has(p.name)); for (const p of M.portals) if (gone.has(p.to)) delete p.to; S.sel = null; commit(); emit('select'); return; } if (!selected()) return; const gone = new Set(wholes()); S.scene.objects = S.scene.objects.filter(x => !gone.has(x)); S.sel = null; S.more = []; commit(); emit('select'); }
 let clip = null;
-const paste = () => { if (!clip) return; const c = { ...structuredClone(clip), id: newId(), name: uniqueName(clip.name), x: clip.x + 1 }; S.scene.objects.push(c); S.sel = c.id; commit(); emit('select'); };
+const copy = () => { clip = structuredClone(wholes()); }, paste = () => { if (!clip) return; for (const o of clip) if (o.prefab && !S.scene.assets.prefabs[o.prefab]) delete o.prefab; insert(clip); };
 const objectMenu = e => { e.preventDefault(); menu(e.clientX, e.clientY, objectMenuItems()); };
-const addItems = () => sector() ? thingItems() : [{ title: 'Shapes' }, ...Object.entries(PRIMITIVES).map(([k, p]) => ({ label: p.label, icon: 'cube', run: () => add(k) })), '-', { title: 'Lights' }, { label: 'Point light', icon: 'bulb', run: () => addLight('point') }, { label: 'Spotlight', icon: 'spot', run: () => addLight('spot') }, '-', { label: 'Empty (for scripts)', icon: 'empty', run: () => add('empty') }, { label: 'Zone (loaded when near)', icon: 'zone', run: addZone }, ...(Object.keys(S.scene.assets.meshes).length ? ['-', { title: 'Imported meshes' }, ...Object.keys(S.scene.assets.meshes).map(k => ({ label: k, icon: 'cube', run: () => add(k) }))] : [])];
+const prefabItems = () => Object.keys(S.scene.assets.prefabs).length ? ['-', { title: 'Prefabs' }, ...Object.keys(S.scene.assets.prefabs).map(k => ({ label: k, icon: 'prefab', run: () => addPrefab(k) }))] : [];
+const addItems = () => sector() ? [...thingItems(), ...prefabItems()] : [{ title: 'Shapes' }, ...Object.entries(PRIMITIVES).map(([k, p]) => ({ label: p.label, icon: 'cube', run: () => add(k) })), '-', { title: 'Lights' }, { label: 'Point light', icon: 'bulb', run: () => addLight('point') }, { label: 'Spotlight', icon: 'spot', run: () => addLight('spot') }, '-', { label: 'Character (with animations)', icon: 'person', run: () => addCharacter() }, { label: 'Empty (for scripts)', icon: 'empty', run: () => add('empty') }, { label: 'Zone (loaded when near)', icon: 'zone', run: addZone }, ...(Object.keys(S.scene.assets.meshes).length ? ['-', { title: 'Imported meshes' }, ...Object.keys(S.scene.assets.meshes).map(k => ({ label: k, icon: 'cube', run: () => add(k) }))] : []), ...prefabItems()];
 
 // ---------------------------------------------------------------- assets
 async function importFiles() {
@@ -240,9 +274,9 @@ async function newScript(attach) {
 function openScript(n) { if (!S.open.includes(n)) S.open.push(n); setTab(n); }
 function closeScript(n) { S.open = S.open.filter(x => x !== n); if (S.tab === n) setTab('viewport'); else tabs(); }
 async function deleteAsset(kind, n) {
-  const { objects, rooms } = everywhere(), used = objects.filter(o => kind === 'meshes' ? o.mesh === n : kind === 'scripts' && (o.scripts || []).some(s => s.asset === n));
-  if (used.length && await dialog(`Delete ${n}?`, h('p', {}, `It is used by ${used.length} object${used.length > 1 ? 's' : ''}. ${kind === 'meshes' ? 'They will become cubes.' : 'It will be removed from them.'}`), ['Cancel', 'Delete']) !== 'Delete') return;
-  for (const o of used) if (kind === 'meshes') o.mesh = 'cube'; else o.scripts = o.scripts.filter(s => s.asset !== n);
+  const { objects, rooms } = everywhere(), used = objects.filter(o => kind === 'prefabs' ? o.prefab === n : kind === 'meshes' ? o.mesh === n : kind === 'scripts' && (o.scripts || []).some(s => s.asset === n));
+  if (used.length && await dialog(`Delete ${n}?`, h('p', {}, `It is used by ${used.length} object${used.length > 1 ? 's' : ''}. ${kind === 'prefabs' ? 'They stay, but one no longer changes the others.' : kind === 'meshes' ? 'They will become cubes.' : 'It will be removed from them.'}`), ['Cancel', 'Delete']) !== 'Delete') return;
+  for (const o of used) if (kind === 'prefabs') delete o.prefab; else if (kind === 'meshes') o.mesh = 'cube'; else o.scripts = o.scripts.filter(s => s.asset !== n);
   if (kind === 'textures') { for (const q of rooms) if (q.wall === n) q.wall = NEW_ROOM.wall; for (const o of objects) if (o.texture === n) delete o.texture; }
   if (kind === 'images') for (const o of objects) if (o.picture === n) o.picture = 'none';
   delete S.scene.assets[kind][n]; S.open = S.open.filter(x => x !== n); if (S.tab === n) setTab('viewport'); commit(null, 'assets'); emit('scene');
@@ -250,7 +284,7 @@ async function deleteAsset(kind, n) {
 async function renameAsset(kind, n) {
   let v = await ask('Rename', n.replace(/\.as$/, '')); if (!v) return; if (kind === 'scripts') v = v.replace(/\.as$/, '') + '.as'; const A = S.scene.assets[kind];
   if (v === n) return; if (v in A || PRIMITIVES[v] || v === 'empty' || PATTERNS[v] || (sector() && (PICTURES[v] || v === 'button'))) return toast('That name is already used', true);
-  const { objects, rooms } = everywhere(); A[v] = A[n]; delete A[n]; if (kind === 'textures') { for (const q of rooms) if (q.wall === n) q.wall = v; for (const o of objects) if (o.texture === n) o.texture = v; } if (kind === 'images') for (const o of objects) if (o.picture === n) o.picture = v; for (const o of objects) { if (kind === 'meshes' && o.mesh === n) o.mesh = v; if (kind === 'scripts') (o.scripts || []).forEach(s => { if (s.asset === n) s.asset = v; }); }
+  const { objects, rooms } = everywhere(); A[v] = A[n]; delete A[n]; if (kind === 'textures') { for (const q of rooms) if (q.wall === n) q.wall = v; for (const o of objects) if (o.texture === n) o.texture = v; } if (kind === 'images') for (const o of objects) if (o.picture === n) o.picture = v; for (const o of objects) { if (kind === 'prefabs' && o.prefab === n) o.prefab = v; if (kind === 'meshes' && o.mesh === n) o.mesh = v; if (kind === 'scripts') (o.scripts || []).forEach(s => { if (s.asset === n) s.asset = v; }); }
   S.open = S.open.map(x => x === n ? v : x); if (S.tab === n) setTab(v); commit(null, 'assets'); emit('scene');
 }
 
@@ -265,18 +299,21 @@ let live = [];
 const zones = () => S.scene.objects.filter(o => o.zone);
 function details() {
   if (!ed) return; live = []; const o = selected(); if (sector()) { const q = selectedRoom(); return q ? roomDetails(q) : o ? thingDetails(o) : mapSettings(); } if (!o) return worldSettings();
-  const put = (k, v, key = k) => { o[k] = v; commit(o.id + key); };
-  const n3 = (label, ks, step, min) => field(label, h('div.v3', {}, ks.map((k, i) => { const f = num(o[k], v => put(k, v), { step, axis: 'xyz'[i], label: label + ' ' + 'XYZ'[i], min }); live.push([f, k]); return f; })));
+  const all = chosen(), others = all.slice(1), put = (k, v, key = k) => { for (const q of all) q[k] = v; commit(o.id + key); };
+  const move = (k, v) => { const was = o[k]; o[k] = v; for (const q of chosenRoots()) if (q !== o) q[k] = +(k[0] === 's' ? q[k] * (was ? v / was : 1) : q[k] + v - was).toFixed(4); commit(o.id + k); };
+  const n3 = (label, ks, step, min) => field(label, h('div.v3', {}, ks.map((k, i) => { const f = num(o[k], v => move(k, v), { step, axis: 'xyz'[i], label: label + ' ' + 'XYZ'[i], min }); live.push([f, k]); return f; })));
   const meshes = [...Object.entries(PRIMITIVES).map(([k, p]) => [k, p.label]), ['empty', 'None (empty)'], ...Object.keys(S.scene.assets.meshes).map(k => [k, k])];
   const imported = S.scene.assets.meshes[o.mesh]?.faces.some(f => f.color);
   ed.details.replaceChildren(...[
     h('div.dhead', {}, icon(o.zone ? 'zone' : o.light ? (o.light.type === 'spot' ? 'spot' : 'bulb') : o.mesh === 'empty' ? 'empty' : 'cube'), h('input', { value: o.name, 'aria-label': 'Name', onchange: e => { const v = e.target.value.trim(); if (!v) return void (e.target.value = o.name); const was = o.name; o.name = v === was ? v : uniqueName(v); if (o.zone) for (const x of S.scene.objects) if (x.area === was) x.area = o.name; commit(); } })),
-    sec('Transform', n3('Location', ['x', 'y', 'z'], 0.25), n3('Rotation', ['rx', 'ry', 'rz'], 5), n3('Scale', ['sx', 'sy', 'sz'], 0.25, 0)),
+    sec('Transform', n3('Location', ['x', 'y', 'z'], 0.25), n3('Rotation', ['rx', 'ry', 'rz'], 5), n3('Scale', ['sx', 'sy', 'sz'], 0.25, 0), o.zone ? null : choose('Attached to', o.parent && S.scene.objects.some(q => q.id === o.parent) ? o.parent : '', [['', 'Nothing'], ...(() => { const no = new Set(all.flatMap(q => [q, ...below(S.scene.objects, q.id)])); return S.scene.objects.filter(q => !no.has(q) && !q.zone).map(q => [q.id, q.name]); })()], v => attachTo(all, v || null)), others.length ? h('div.note', {}, `${others.length + 1} objects are selected: what you change here changes in all of them.`) : null),
+    prefabNote(o),
+    !o.clips?.length && !S.scene.objects.some(q => q.parent === o.id) && !animated(o)?.clips ? null : isGroup(o) && !o.clips?.length && !o.scripts?.length ? null : sec('Animations', h('div.note', {}, (animated(o)?.clips || []).map(c => c.name).join(', ') || 'None yet. The parts attached to this object can move from pose to pose.'), h('div.note', {}, h('button.btn', { onclick: () => { ed.bottomTab = 'anim'; bottom(); } }, icon('person', 14), 'Edit animations'))),
     o.zone ? sec('Zone', ...zoneFields(o.name, o.zone, S.scene.settings.camera?.far ?? DEFAULT_SETTINGS.camera.far), h('div.note', {}, 'It has the objects whose centre is in the box. The player, and any object with a script that moves the camera, is never put away.')) : null,
     o.light ? lightSection(o) : null,
-    o.light || o.zone ? null : sec('Mesh', choose('Mesh', o.mesh, meshes, v => { o.mesh = v; commit(); }),
-      ...(o.mesh === 'empty' ? [] : textureFields('Texture', o.texture, o.color || '#c8c8c8', v => { if (v) o.texture = v; else delete o.texture; commit(); }, true)), o.texture ? field('Texture scale', num(o.textureSize ?? 1, v => put('textureSize', v), { step: 0.25, min: 0.1, label: 'Texture scale' })) : null,
-      imported && !o.texture ? check('Single color', !!o.overrideColor, v => { o.overrideColor = v; commit(); }) : null,
+    o.light || o.zone ? null : sec('Mesh', choose('Mesh', o.mesh, meshes, v => put('mesh', v)),
+      ...(o.mesh === 'empty' ? [] : textureFields('Texture', o.texture, o.color || '#c8c8c8', v => { for (const q of all) if (v) q.texture = v; else delete q.texture; commit(); }, true)), o.texture ? field('Texture scale', num(o.textureSize ?? 1, v => put('textureSize', v), { step: 0.25, min: 0.1, label: 'Texture scale' })) : null,
+      imported && !o.texture ? check('Single color', !!o.overrideColor, v => put('overrideColor', v)) : null,
       S.scene.assets.textures[o.texture] ? null : !imported || o.overrideColor || o.texture ? pickColor('Color', o.color, v => put('color', v)) : null,
       check('Glow (no shading)', !!o.glow, v => put('glow', v)), check('Double-sided', !!o.doubleSided, v => put('doubleSided', v)), !realTime(o) || o.mobility === 'movable' ? check(realTime(o) ? 'Round shadow' : 'Casts shadows', o.castShadow !== false, v => put('castShadow', v)) : null, check('Visible', o.visible !== false, v => put('visible', v))),
     o.light || o.zone ? null : sec('Lighting', check('Bake light', !realTime(o), v => { put('bake', v); details(); }, o.mobility === 'movable'), h('div.note', {}, o.mobility === 'movable' ? 'Movable objects are always lit in real time.' : realTime(o) ? 'Lit in real time by where it is and by the lamps near it. It costs more, and casts no baked shadow.' : 'Light and shadows are computed at export and cost nothing in the game. Turn it off to light this object in real time.')),
@@ -284,7 +321,7 @@ function details() {
       field('Tag', h('input', { value: o.tag || '', placeholder: 'e.g. Coin', 'aria-label': 'Tag', onchange: e => put('tag', e.target.value.trim()) })),
       ...(!spawned(o.name) ? [] : [field('Copies', num(o.copies ?? COPIES, v => put('copies', Math.round(v)), { step: 1, min: 1, max: MOST, label: 'Copies' })), check('There at the start', !!o.atStart, v => put('atStart', v)),
         h('div.note', {}, 'A script makes this object with spawn(). Copies: how many can be in the game together. Each one makes the project bigger, but costs almost nothing while it is not in the game.')]),
-      zones().length ? choose('Zone', o.area ?? '', [['', `Automatic (${automatic(o)})`], ['always', 'Always loaded'], ...zones().map(z => [z.name, z.name])], v => { if (v) o.area = v; else delete o.area; commit(); }) : null,
+      zones().length ? choose('Zone', o.area ?? '', [['', `Automatic (${automatic(o)})`], ['always', 'Always loaded'], ...zones().map(z => [z.name, z.name])], v => { for (const q of all) if (v) q.area = v; else delete q.area; commit(); }) : null,
       choose('Draw order', String(o.layer ?? 1), [['0', 'Background (floors)'], ['1', 'Normal'], ['2', 'Foreground']], v => put('layer', +v))),
     o.zone ? null : scriptSection(o)].filter(Boolean));
 }
@@ -312,30 +349,39 @@ function worldSettings() {
       h('div.note', {}, h('button.btn', { onclick: () => { Object.assign(st.camera, ed.view.view()); commit(); } }, icon('camera', 14), 'Set from this view'))),
     sec('Rendering', n('render', 'lod', 'LOD distance', { step: 0.25, min: 0, max: 10 }), b('bake', 'occlusion', 'Skip hidden objects'), b('render', 'stamps', 'Stamp far objects'), b('render', 'round', 'Round shadows'), b('render', 'adapt', 'Keep 30 FPS'), h('div.note', {}, 'When a computer is too slow, the game switches to simpler objects and pictures sooner, and goes back when there is time.'), h('div.note', {}, 'Static objects behind walls are not drawn, and far ones become a single picture, chosen from 48 directions. This is worked out when you press Play or export.'), h('div.note', {}, 'Objects that look small use simpler meshes, made automatically. Higher keeps detail for longer; 0 turns it off.'), n('render', 'maxFace', 'Split faces over', { step: 1, min: 1, max: 100 }), h('div.note', {}, 'Big faces are cut into pieces of this size so they sort correctly. Smaller is more accurate and slower.')));
 }
+const prefabNote = o => { const by = new Map(S.scene.objects.map(q => [q.id, q])); let r = o; while (r && !r.prefab && r.part) r = by.get(r.parent); if (!r?.prefab) return null; return sec('Prefab', h('div.note', {}, r === o ? `A copy of "${r.prefab}". Place, size and name are its own; anything else changes in all the copies, in every level.` : `Part of a copy of "${r.prefab}": a change here changes all the copies.`), h('div.note', {}, h('button.btn', { onclick: () => unlink(r) }, 'Unlink this copy'))); };
 const spawned = name => S.scene.objects.some(o => (o.scripts || []).some(s => usesOf(String(S.scene.assets.scripts[s.asset] ?? '')).names.includes(name)));
 let filter = '';
+const unfolded = new Set(); let anchor = null;
 function outliner() {
   if (!ed) return; const f = filter.toLowerCase();
   const rooms = !sector() ? [] : S.scene.map.rooms.filter(r => !f || r.name.toLowerCase().includes(f)).map(r => h('div.item' + (r.id === S.sel ? '.on' : ''), { role: 'option', tabIndex: -1, 'aria-selected': r.id === S.sel, onclick: () => { ed.view.wall = -1; select(r.id); }, ondblclick: () => { select(r.id); ed.view.focus(); }, oncontextmenu: e => { select(r.id); objectMenu(e); } }, h('span.gap'), h('img.sw', { src: texUrl(r.wall || NEW_ROOM.wall, r.wallColor || NEW_ROOM.wallColor), alt: '' }), h('span.nm', {}, r.name), h('span.ty', {}, S.scene.map.portals.some(p => p.room === r.id) ? 'portal' : 'room')));
-  ed.outliner.replaceChildren(...rooms, ...S.scene.objects.filter(o => !f || (o.name + ' ' + o.tag + ' ' + (o.mesh || o.picture)).toLowerCase().includes(f)).map(o => h('div.item' + (o.id === S.sel ? '.on' : ''), { role: 'option', tabIndex: -1, 'aria-selected': o.id === S.sel, onclick: () => select(o.id), ondblclick: () => { select(o.id); ed.view.focus(); }, oncontextmenu: e => { select(o.id); objectMenu(e); } },
-    h('button', { title: 'Hide in editor', 'aria-label': 'Hide in editor', onclick: e => { e.stopPropagation(); o.hiddenInEditor = !o.hiddenInEditor; commit(); } }, icon(o.hiddenInEditor ? 'eyeoff' : 'eye', 14)), h('span.sw', { style: `background:${o.light ? o.light.color : o.mesh === 'empty' ? 'transparent' : o.color || '#6db3ff'}` }), h('span.nm', {}, o.name), h('span.ty', {}, o.tag || (o.scripts?.length ? o.scripts[0].asset : '')))));
+  // what is attached to something is under it
+  const all = S.scene.objects, p = parentsOf(all), kids = all.map(() => []), rows = [], on = new Set(chosen().map(o => o.id)); p.forEach((k, i) => { if (k >= 0) kids[k].push(i); }); for (const id of on) for (let k = p[all.findIndex(o => o.id === id)]; k >= 0; k = p[k]) unfolded.add(all[k].id);
+  const go = (i, deep) => { rows.push([all[i], deep, kids[i].length]); if (unfolded.has(all[i].id)) kids[i].forEach(k => go(k, deep + 1)); }; if (f) all.forEach(o => { if ((o.name + ' ' + o.tag + ' ' + (o.mesh || o.picture)).toLowerCase().includes(f)) rows.push([o, 0, 0]); }); else p.forEach((k, i) => { if (k < 0) go(i, 0); });
+  const pick = (o, e) => { if (e.shiftKey && anchor) { const a = rows.findIndex(r => r[0].id === anchor), b = rows.findIndex(r => r[0] === o); if (a >= 0) { const ids = rows.slice(Math.min(a, b), Math.max(a, b) + 1).map(r => r[0].id).filter(id => id !== o.id); return selectAll([...ids, o.id]); } } if (!e.shiftKey) anchor = o.id; select(o.id, e.ctrlKey || e.metaKey ? 'toggle' : undefined); };
+  const drop = o => sector() ? {} : { draggable: true, ondragstart: e => { e.stopPropagation(); e.dataTransfer.setData('atera-objects', JSON.stringify(on.has(o.id) ? [...on] : [o.id])); }, ondragover: e => { if (e.dataTransfer.types.includes('atera-objects')) { e.preventDefault(); e.stopPropagation(); e.currentTarget.classList.add('drop'); } }, ondragleave: e => e.currentTarget.classList.remove('drop'), ondrop: e => { const d = e.dataTransfer.getData('atera-objects'); e.currentTarget.classList.remove('drop'); if (!d) return; e.preventDefault(); e.stopPropagation(); const ids = JSON.parse(d); attachTo(all.filter(q => ids.includes(q.id)), o.id); } };
+  ed.outliner.replaceChildren(...rooms, ...rows.map(([o, deep, many]) => h('div.item' + (o.id === S.sel ? '.on' : on.has(o.id) ? '.also' : ''), { role: 'option', tabIndex: -1, 'aria-selected': on.has(o.id), onclick: e => pick(o, e), ondblclick: () => { select(o.id); ed.view.focus(); }, oncontextmenu: e => { if (!on.has(o.id)) select(o.id); objectMenu(e); }, ...drop(o) },
+    p.some(k => k >= 0) && !f ? h('button.fold', { style: `margin-left:${deep * 14}px;visibility:${many ? 'visible' : 'hidden'}`, 'aria-label': unfolded.has(o.id) ? 'Fold' : 'Unfold', onclick: e => { e.stopPropagation(); if (!unfolded.delete(o.id)) unfolded.add(o.id); outliner(); } }, icon(unfolded.has(o.id) ? 'down' : 'right', 10)) : null,
+    h('button', { title: 'Hide in editor', 'aria-label': 'Hide in editor', onclick: e => { e.stopPropagation(); o.hiddenInEditor = !o.hiddenInEditor; commit(); } }, icon(o.hiddenInEditor ? 'eyeoff' : 'eye', 14)), h('span.sw', { style: `background:${o.light ? o.light.color : o.mesh === 'empty' ? 'transparent' : o.color || '#6db3ff'}` }), h('span.nm', {}, o.name), h('span.ty', {}, o.prefab ? 'prefab' : o.tag || (o.scripts?.length ? o.scripts[0].asset : '')))));
   ed.count.textContent = sector() ? `${rooms.length} rooms, ${S.scene.objects.length} things` : `${S.scene.objects.length} objects`; ed.outliner.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
 }
 let cat = 'all';
 function bottom() {
-  if (!ed) return; ed.contentTab.classList.toggle('on', ed.bottomTab === 'content'); ed.logTab.classList.toggle('on', ed.bottomTab === 'log'); if (ed.bottomTab === 'log') return drawLog();
+  if (!ed) return; ed.contentTab.classList.toggle('on', ed.bottomTab === 'content'); ed.logTab.classList.toggle('on', ed.bottomTab === 'log'); ed.animTab.classList.toggle('on', ed.bottomTab === 'anim'); if (ed.bottomTab === 'anim') { const box = h('div.anim'); ed.bottom.replaceChildren(box); return animator(box, ed.view); } closeAnimator(); if (ed.bottomTab === 'log') return drawLog();
   const A = S.scene.assets, show = k => cat === 'all' || cat === k;
   const card = (k, n, label, ty, th, opts = {}) => h('button.asset', { 'data-k': k, title: opts.tip || label, draggable: !!opts.drag, ondragstart: e => e.dataTransfer.setData('atera', JSON.stringify({ k, n })), ondblclick: opts.open, onkeydown: e => { if (e.key === 'Enter') opts.open?.(); }, oncontextmenu: e => { e.preventDefault(); if (opts.kind) menu(e.clientX, e.clientY, [{ label: 'Rename…', run: () => renameAsset(opts.kind, n) }, { label: 'Delete', run: () => deleteAsset(opts.kind, n) }]); } }, h('span.th', {}, th), h('span.nm', {}, label), h('span.ty', {}, ty));
   const img = (k) => h('img', { src: k in PRIMITIVES ? thumbnails()[k] : meshThumb(S.scene, k), alt: '', draggable: false });
-  ed.bottom.replaceChildren(h('div.bar', {}, h('button.btn.primary', { onclick: importFiles }, 'Import…'), h('button.btn', { onclick: () => newScript() }, icon('plus', 14), 'Script'), h('span.sep'), (sector() ? [['all', 'All'], ['picture', 'Things'], ['texture', 'Wall textures'], ['script', 'Scripts'], ['sound', 'Sounds']] : [['all', 'All'], ['shape', 'Shapes'], ['mesh', 'Meshes'], ['texture', 'Textures'], ['script', 'Scripts'], ['sound', 'Sounds']]).map(([k, l]) => h('button.cat' + (cat === k ? '.on' : ''), { onclick: () => { cat = k; bottom(); } }, l)), h('span.grow'), h('span.dim', {}, sector() ? 'Drag things onto the map and textures onto a room' : 'Drag onto the scene, or double-click. Textures go onto an object')),
+  ed.bottom.replaceChildren(h('div.bar', {}, h('button.btn.primary', { onclick: importFiles }, 'Import…'), h('button.btn', { onclick: () => newScript() }, icon('plus', 14), 'Script'), h('span.sep'), (sector() ? [['all', 'All'], ['picture', 'Things'], ['texture', 'Wall textures'], ['prefab', 'Prefabs'], ['script', 'Scripts'], ['sound', 'Sounds']] : [['all', 'All'], ['shape', 'Shapes'], ['mesh', 'Meshes'], ['texture', 'Textures'], ['prefab', 'Prefabs'], ['script', 'Scripts'], ['sound', 'Sounds']]).map(([k, l]) => h('button.cat' + (cat === k ? '.on' : ''), { onclick: () => { cat = k; bottom(); } }, l)), h('span.grow'), h('span.dim', {}, sector() ? 'Drag things onto the map and textures onto a room' : 'Drag onto the scene, or double-click. Textures go onto an object')),
     h('div.assets', {},
       show('script') && Object.entries(A.scripts).map(([n, s]) => card('script', n, n, `${s.split('\n').length} lines`, icon('code', 34), { drag: 1, open: () => openScript(n), kind: 'scripts', tip: n + ': drag onto an object to attach' })),
       !sector() && show('mesh') && Object.entries(A.meshes).map(([n, m]) => card('mesh', n, n, `${m.faces.length} faces`, img(n), { drag: 1, open: () => add(n), kind: 'meshes' })),
+      show('prefab') && Object.entries(A.prefabs).map(([n, p]) => card('prefab', n, n, `prefab, ${p.form.length} part${p.form.length > 1 ? 's' : ''}`, icon('prefab', 34), { drag: 1, open: () => addPrefab(n), kind: 'prefabs' })),
       show('sound') && Object.entries(A.sounds).map(([n, s]) => card('sound', n, n, `${(s.samples / s.rate).toFixed(1)} s`, icon('sound', 34), { open: () => new Audio(`data:audio/${s.format === 'mp3' ? 'mpeg' : 'wav'};base64,${s.data}`).play(), kind: 'sounds', tip: `play("${n}")` })),
       sector() && show('picture') && [['button', { label: 'Button' }], ...Object.entries(PICTURES), ...Object.keys(A.images).map(k => [k, null])].map(([n, p]) => card('picture', n, p?.label || n, p ? 'thing' : 'imported', n === 'button' ? h('span.btnpic') : h('img.fit', { src: pictureUrl(S.scene, n), alt: '', draggable: false }), { drag: 1, open: () => addThing(n), kind: p ? null : 'images' })),
       show('texture') && textures().map(([n, l]) => card('texture', n, l.replace(' (animated)', ''), moving(n) ? 'animated' : A.textures[n] ? 'imported' : 'any color', h('img.pix', { src: texUrl(n, (sector() ? selectedRoom()?.wallColor : selected()?.color) || '#a08470'), alt: '', draggable: false }), { drag: 1, open: () => { const q = sector() ? selectedRoom() : selected(); if (!q || q.mesh === 'empty') return toast(sector() ? 'Select a room first' : 'Select an object first', true); q[sector() ? 'wall' : 'texture'] = n; commit(); details(); }, kind: A.textures[n] ? 'textures' : null })),
       !sector() && show('shape') && Object.entries(PRIMITIVES).map(([n, p]) => card('shape', n, p.label, `${p.make().faces.length} faces`, img(n), { drag: 1, open: () => add(n) })),
-      (cat === 'mesh' && !Object.keys(A.meshes).length) ? h('div.note', {}, 'Import an .obj file, together with its .mtl for colors.') : cat === 'sound' && !Object.keys(A.sounds).length ? h('div.note', {}, 'Import .wav or .mp3 files, then use play("name") in a script.') : null));
+      (cat === 'mesh' && !Object.keys(A.meshes).length) ? h('div.note', {}, 'Import an .obj file, together with its .mtl for colors.') : cat === 'prefab' && !Object.keys(A.prefabs).length ? h('div.note', {}, 'Right-click an object and choose Make a prefab. Change one copy, and all the others change.') : cat === 'sound' && !Object.keys(A.sounds).length ? h('div.note', {}, 'Import .wav or .mp3 files, then use play("name") in a script.') : null));
 }
 function tabs() {
   if (!ed) return;
@@ -377,7 +423,7 @@ function title() { if (!ed) return; ed.pname.textContent = S.scene.name + (S.dir
 
 const MENUS = {
   File: () => [{ label: 'New project…', run: goHome }, { label: 'Open project…', key: 'Ctrl+O', run: openFile }, '-', { label: 'Save', key: 'Ctrl+S', run: () => saveProject() }, { label: 'Save as…', run: () => saveProject(true) }, { label: 'Rename project…', run: async () => { const n = await ask('Project name', S.scene.name); if (n) { S.scene.name = n; commit(); } } }, '-', { label: 'Import…', run: importFiles }, { label: 'Export to Scratch…', key: 'Ctrl+E', run: exportGame }],
-  Edit: () => [{ label: 'Undo', key: 'Ctrl+Z', run: undo }, { label: 'Redo', key: 'Ctrl+Y', run: redo }, '-', { label: 'Copy', key: 'Ctrl+C', off: !selected(), run: () => { clip = structuredClone(selected()); } }, { label: 'Paste', key: 'Ctrl+V', off: !clip, run: paste }, { label: 'Duplicate', key: 'Ctrl+D', off: !selected(), run: duplicate }, { label: 'Delete', key: 'Del', off: !selected(), run: remove }],
+  Edit: () => [{ label: 'Undo', key: 'Ctrl+Z', run: undo }, { label: 'Redo', key: 'Ctrl+Y', run: redo }, '-', { label: 'Copy', key: 'Ctrl+C', off: !selected(), run: copy }, { label: 'Paste', key: 'Ctrl+V', off: !clip, run: paste }, { label: 'Duplicate', key: 'Ctrl+D', off: !selected(), run: duplicate }, { label: 'Delete', key: 'Del', off: !selected(), run: remove }, { label: 'Select all', key: 'Ctrl+A', run: () => selectAll(S.scene.objects.filter(o => !o.parent).map(o => o.id)) }, ...(sector() ? [] : ['-', { label: 'Group', key: 'Ctrl+G', off: chosen().length < 2, run: group }, { label: 'Ungroup', key: 'Ctrl+Shift+G', off: !canUngroup(), run: ungroup }])],
   Add: addItems,
   Help: () => sector() ? [{ label: 'Map controls', run: () => dialog('Map controls', h('div', {}, ['Drag a room to move it, with the things in it. Drag its orange corners, or a wall of the selected room.', 'Double-click a wall of the selected room to add a corner; right-click a corner to remove it.', 'R: draw a room. C: draw it corner by corner. P: portal, click two walls. W: back to select. F: show the selection, or everything.', 'Right or middle mouse button pans, the wheel zooms.', 'A room drawn over another takes its place there: use it for platforms, pits and pillars.'].map(x => h('p', {}, x))), ['Close']) }] : [{ label: 'Viewport controls', run: () => dialog('Viewport controls', h('div', {}, ['Hold right mouse and use W A S D, Q and E to fly. Shift is faster.', 'Middle mouse pans, the wheel moves forward, Alt + left mouse orbits the selection.', 'W, E, R: move, rotate, scale. F: focus the selection.', 'Drag sideways on any number to change it.'].map(x => h('p', {}, x))), ['Close']) }]
 };
@@ -385,22 +431,22 @@ function build() {
   const e = ed = { bottomTab: 'content' };
   e.pname = h('span.pname'); e.toolbar = h('div.toolbar', { role: 'toolbar' }); e.tabs = h('div.tabs'); e.viewBox = h('div.view'); e.playbox = h('div.playbox', { hidden: true }); const cm = h('div.cm');
   e.codeBox = h('div.code', { hidden: true }, cm, h('div.api', {}, API.filter(([g]) => sector() || !g.startsWith('Rooms')).map(([g, list]) => h('div', {}, h('h4', {}, g), list.map(a => h('button', { title: 'Copy', onclick: () => { const v = e.code.view, x = (a[1] || a[0]).replace(/\$\{([^{}]*)\}/g, '$1').replace(/\t/g, '  '); v.dispatch(v.state.replaceSelection(x)); v.focus(); } }, h('code', {}, a[0]), a[2] ? h('small', {}, a[2]) : null))))));
-  e.outliner = h('div.list', { role: 'listbox', 'aria-label': 'Outliner' }); e.count = h('span.dim'); e.details = h('div.details'); e.bottom = h('div.panel.grow', { style: 'min-height:0' }); e.status = h('div.status');
-  e.contentTab = h('button.tab', { onclick: () => { e.bottomTab = 'content'; bottom(); } }, 'Content Browser'); e.logTab = h('button.tab', { onclick: showLog }, 'Output Log');
+  e.outliner = h('div.list', { role: 'listbox', 'aria-label': 'Outliner', ondragover: x => { if (x.dataTransfer.types.includes('atera-objects')) x.preventDefault(); }, ondrop: x => { const d = x.dataTransfer.getData('atera-objects'); if (d) { x.preventDefault(); const ids = JSON.parse(d); attachTo(S.scene.objects.filter(q => ids.includes(q.id)), null); } } }); e.count = h('span.dim'); e.details = h('div.details'); e.bottom = h('div.panel.grow', { style: 'min-height:0' }); e.status = h('div.status');
+  e.contentTab = h('button.tab', { onclick: () => { e.bottomTab = 'content'; bottom(); } }, 'Content Browser'); e.logTab = h('button.tab', { onclick: showLog }, 'Output Log'); e.animTab = h('button.tab', { hidden: sector(), onclick: () => { e.bottomTab = 'anim'; bottom(); } }, 'Animation');
   const stage = h('div.stage', {}, e.viewBox, e.playbox, e.codeBox);
   const root = h('div.ed', {}, h('div.menubar', { role: 'menubar' }, h('img', { src: '/icon.svg', alt: '' }), Object.entries(MENUS).map(([n, f]) => h('button', { onclick: x => { const r = x.currentTarget.getBoundingClientRect(); menu(r.left, r.bottom + 2, f()); } }, n)), e.pname), e.toolbar,
     h('div.center', {}, e.tabs, stage),
     h('div.side', {}, h('div.panel', {}, h('div.tabs', {}, h('span.tab.on', {}, 'Outliner')), h('div.search', {}, icon('search', 14), h('input', { placeholder: 'Search', 'aria-label': 'Search objects', oninput: x => { filter = x.target.value; outliner(); } }), e.count), e.outliner), h('div.panel', {}, h('div.tabs', {}, h('span.tab.on', {}, 'Details')), e.details)),
-    h('div.panel.bottom', {}, h('div.tabs', {}, e.contentTab, e.logTab), e.bottom), e.status);
+    h('div.panel.bottom', {}, h('div.tabs', {}, e.contentTab, e.logTab, e.animTab), e.bottom), e.status);
   app.replaceChildren(root); splitters(root);
   if (sector()) { e.view = shared.map ||= new MapView(); e.view.actions = objectMenuItems; e.view.wall = -1; e.view.cancel(); e.viewBox.append(e.view.host, e.view.hint = h('div.overlay')); }
-  else { e.view = shared.view ||= new Viewport(h('div', { style: 'position:absolute;inset:0' })); e.viewBox.append(e.view.host); e.view.host.oncontextmenu = null; e.viewBox.append(h('div.overlay', {}, 'Right mouse + WASD to fly')); }
+  else { e.view = shared.view ||= new Viewport(h('div', { style: 'position:absolute;inset:0' })); e.viewBox.append(e.view.host); e.view.onPose = posed; e.view.host.oncontextmenu = null; e.viewBox.append(h('div.overlay', {}, 'Right mouse + WASD to fly')); }
   e.code = new CodeEditor(cm, (n, src) => { S.scene.assets.scripts[n] = src; commit('code' + n, 'code'); });
   const over = x => { if (x.dataTransfer.types.includes('atera')) { x.preventDefault(); stage.classList.add('drop'); } };
   stage.addEventListener('dragover', over); stage.addEventListener('dragleave', () => stage.classList.remove('drop'));
   stage.addEventListener('drop', x => {
     stage.classList.remove('drop'); const raw = x.dataTransfer.getData('atera'); if (!raw || S.tab !== 'viewport') return; x.preventDefault(); const { k, n } = JSON.parse(raw);
-    if (k === 'script') { const id = e.view.hit(x)?.id; const o = S.scene.objects.find(y => y.id === id); if (!o) return toast('Drop the script on an object', true); if (!o.scripts?.some(s => s.asset === n)) (o.scripts ||= []).push({ asset: n, props: {} }); S.sel = o.id; commit(); emit('select'); } else if (k === 'picture') addThing(n, e.view.hit(x).point); else if (k === 'texture' && !sector()) { const id = e.view.hit(x)?.id, o = S.scene.objects.find(y => y.id === id); if (!o || o.mesh === 'empty') return toast('Drop the texture on an object', true); o.texture = n; S.sel = o.id; commit(); emit('select'); } else if (k === 'texture') { const q = e.view.hit(x).room; if (!q) return toast('Drop the texture on a room', true); q.wall = n; S.sel = q.id; commit(); emit('select'); } else add(n, e.view.hit(x)?.point);
+    if (k === 'script') { const id = e.view.hit(x)?.id; const o = S.scene.objects.find(y => y.id === id); if (!o) return toast('Drop the script on an object', true); if (!o.scripts?.some(s => s.asset === n)) (o.scripts ||= []).push({ asset: n, props: {} }); S.sel = o.id; commit(); emit('select'); } else if (k === 'prefab') addPrefab(n, e.view.hit(x)?.point); else if (k === 'picture') addThing(n, e.view.hit(x).point); else if (k === 'texture' && !sector()) { const id = e.view.hit(x)?.id, o = S.scene.objects.find(y => y.id === id); if (!o || o.mesh === 'empty') return toast('Drop the texture on an object', true); o.texture = n; S.sel = o.id; commit(); emit('select'); } else if (k === 'texture') { const q = e.view.hit(x).room; if (!q) return toast('Drop the texture on a room', true); q.wall = n; S.sel = q.id; commit(); emit('select'); } else add(n, e.view.hit(x)?.point);
   });
   root.addEventListener('dragover', x => { if (x.dataTransfer.types.includes('Files')) x.preventDefault(); });
   root.addEventListener('drop', async x => { if (!x.dataTransfer.files.length) return; x.preventDefault(); importList(await Promise.all([...x.dataTransfer.files].map(async f => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) })))); });
@@ -415,8 +461,8 @@ function splitters(root) {
 
 // ---------------------------------------------------------------- wiring
 on('open', () => { problems = []; ed.code.reset(); setTab('viewport'); title(); toolbar(); });
-on('scene', () => { if (!ed) return; outliner(); if (!ed.details.contains(document.activeElement) || !document.activeElement.matches('input')) details(); later(); });
-on('select', () => { if (ed) { outliner(); details(); if (sector() && ed.bottomTab === 'content') bottom(); } });
+on('scene', () => { if (!ed) return; if (ed.bottomTab === 'anim') redrawPose(); outliner(); if (!ed.details.contains(document.activeElement) || !document.activeElement.matches('input')) details(); later(); });
+on('select', () => { if (ed) { if (ed.bottomTab === 'anim') redrawPose(); outliner(); details(); if (sector() && ed.bottomTab === 'content') bottom(); } });
 on('transform', () => { const o = selected(); if (o) for (const [f, k] of live) f.refresh(o[k]); });
 on('assets', () => { if (!ed) return; if (S.tab !== 'viewport') { if (S.scene.assets.scripts[S.tab] == null) setTab('viewport'); else ed.code.open(S.tab, S.scene.assets.scripts[S.tab]); } tabs(); bottom(); details(); later(); });
 on('code', later); on('dirty', () => { title(); keepCopy(); });
@@ -427,12 +473,12 @@ addEventListener('keydown', e => {
   if (c && k === 's') return go(() => saveProject(e.shiftKey)); if (c && k === 'e') return go(exportGame); if (c && k === 'o') return go(openFile); if (e.altKey && k === 'p') return go(play);
   if (player) { if (k === 'escape') go(stop); return; }
   if (typing) return;
-  if (c) { if (k === 'z') return go(e.shiftKey ? redo : undo); if (k === 'y') return go(redo); if (k === 'd') return go(duplicate); if (k === 'c' && selected()) return go(() => { clip = structuredClone(selected()); }); if (k === 'v') return go(paste); return; }
+  if (c) { if (k === 'z') return go(e.shiftKey ? redo : undo); if (k === 'y') return go(redo); if (k === 'd') return go(duplicate); if (k === 'c' && selected()) return go(copy); if (k === 'g' && !sector()) return go(e.shiftKey ? () => { if (canUngroup()) ungroup(); } : group); if (k === 'a') return go(() => selectAll(S.scene.objects.filter(o => !o.parent).map(o => o.id))); if (k === 'v') return go(paste); return; }
   if (S.tab !== 'viewport' || ed.view.mode === 'fly') return;
   if (sector()) { const t = { w: 'translate', r: 'room', c: 'poly', p: 'portal' }[k]; if (t) return setTool(t); if (k === 'escape') { if (!ed.view.cancel()) { if (S.tool !== 'translate') setTool('translate'); else select(null); } return; } if (k === 'enter' && S.tool === 'poly') return ed.view.closePoly(); if (k !== 'delete' && k !== 'f') return; }
   if (k === 'delete') go(remove); else if (k === 'f') ed.view.focus(); else if (k === 'w') setTool('translate'); else if (k === 'e') setTool('rotate'); else if (k === 'r') setTool('scale'); else if (k === 'escape') select(null);
 });
 if (files.desktop) import('@tauri-apps/api/window').then(({ getCurrentWindow }) => { const w = getCurrentWindow(); w.onCloseRequested(async e => { if (S.dirty && ed) { e.preventDefault(); if (await leave()) w.destroy(); } }); });
 else addEventListener('beforeunload', e => { if (S.dirty && ed) e.preventDefault(); });
-window.atera = { S, get ed() { return ed; }, get player() { return player; }, get problems() { return problems; } };
+window.atera = { S, commit, get ed() { return ed; }, get player() { return player; }, get problems() { return problems; } };
 home();

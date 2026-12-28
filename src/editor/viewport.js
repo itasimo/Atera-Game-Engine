@@ -5,7 +5,7 @@ import { meshOf, DEFAULT_SETTINGS, DEFAULT_LIGHT, realTime } from '../engine/bak
 import { normal } from '../engine/meshes.js';
 import { mapper } from '../engine/texture.js';
 import { strip } from './textures.js';
-import { S, on, select, commit, emit } from './state.js';
+import { S, on, select, commit, emit, selected, chosenRoots, links } from './state.js';
 
 const D = Math.PI / 180;
 const LAMPS = 'for (int i = 0; i < 8; i++) { if (i >= nl) break; vec3 v = lp[i].xyz - q; float r = length(v); if (r < lp[i].w) { v /= r; float a = 1. - r * r / (lp[i].w * lp[i].w); a *= a; if (ld[i].w > -1.5) a *= pow(smoothstep(ld[i].w, ld[i].w + (1. - ld[i].w) * .4, -dot(v, ld[i].xyz)), 1.5); m += lc[i] * a * max(0., dot(normalize(n), v)); } }';
@@ -78,7 +78,7 @@ export class Viewport {
       if (!it) { it = new THREE.Mesh(undefined, this.material()); it.userData.id = o.id; it.rotation.order = 'YXZ'; this.items.set(o.id, it); this.scene.add(it); }
       const g = this.geometry(o);
       if (it.geometry !== g || it.userData.empty !== !!g.empty || it.userData.zone !== !!o.zone) { it.geometry = g; it.userData.empty = !!g.empty; it.userData.zone = !!o.zone; it.getObjectByName('mark')?.removeFromParent(); if (g.empty) { it.add(o.zone ? this.zoneMark() : this.emptyMark()); } this.outline(it); }
-      if (!this.dragging || this.gizmo.object !== it) { it.position.set(o.x, o.y, -o.z); it.rotation.set(o.rx * D, -o.ry * D, o.rz * D); it.scale.set(o.sx || 0.001, o.sy || 0.001, o.sz || 0.001); }
+      this.put(it, o);
       const look = [o.texture && strip(o.texture, o.color || '#c8c8c8', true).key, o.textureSize].join(); if (it.userData.look !== look) { it.userData.look = look; it.material.dispose(); it.material = this.material(this.texture(o)); }
       const u = it.material.uniforms; u.color.value.set(o.color || '#c8c8c8'); u.over.value = o.overrideColor ? 1 : 0; u.glow.value = o.glow ? 1 : 0;
       it.material.side = o.doubleSided ? THREE.DoubleSide : THREE.FrontSide; it.visible = !o.hiddenInEditor; this.lampShape(it, o); this.useBaked(it, o);
@@ -87,6 +87,10 @@ export class Viewport {
     const c = st.camera; this.camIcon.position.set(c.x, c.y, -c.z); this.camIcon.rotation.set(c.pitch * D, -c.yaw * D, 0, 'YXZ');
     this.pick();
   }
+  put(it, o) { if (this.dragging && this.gizmo.object === it) return; const p = this.pose?.get(o.id) || o; it.position.set(p.x, p.y, -p.z); it.rotation.set(p.rx * D, -p.ry * D, p.rz * D); it.scale.set(o.sx || 0.001, o.sy || 0.001, o.sz || 0.001); }
+  place() { for (const o of S.scene.objects) { const it = this.items.get(o.id); if (it) { this.put(it, o); this.useBaked(it, o); } } }
+  /** Show some objects in other places (id → place): the pose of an animation. */
+  setPose(pose) { if (!pose && !this.pose) return; this.pose = pose; if (S.scene) this.place(); }
   /** Show static objects exactly as they were lit for the game, until they are edited. */
   setBaked(list) {
     if (!list) return; const live = new Set();
@@ -109,7 +113,7 @@ export class Viewport {
   }
   shapeKey(o) { return JSON.stringify([o.x, o.y, o.z, o.rx, o.ry, o.rz, o.sx, o.sy, o.sz, o.mesh, o.color, o.glow, o.doubleSided, o.overrideColor, realTime(o), o.texture && strip(o.texture, o.color || '#c8c8c8', true).key, o.textureSize]); }
   dropBaked(id) { const m = this.baked.get(id); if (m) { m.removeFromParent(); m.geometry.dispose(); this.baked.delete(id); } }
-  useBaked(it, o) { const b = this.baked.get(o.id), ok = !!b && b.userData.key === this.shapeKey(o); if (b) b.visible = ok && it.visible; it.material.visible = !ok; }
+  useBaked(it, o) { const b = this.baked.get(o.id), ok = !!b && !this.pose?.has(o.id) && b.userData.key === this.shapeKey(o); if (b) b.visible = ok && it.visible; it.material.visible = !ok; }
   /** Range sphere or cone of a lamp, visible while it is selected. */
   lampShape(it, o) {
     const l = o.light && { ...DEFAULT_LIGHT, ...o.light }, key = l ? [l.type, l.range, l.angle, l.color, o.sx, o.sy, o.sz].join() : ''; if (it.userData.lamp === key) return; it.userData.lamp = key; it.getObjectByName('sel')?.removeFromParent(); const mk = it.getObjectByName('mark');
@@ -124,16 +128,24 @@ export class Viewport {
   zoneMark() { const l = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), new THREE.LineBasicMaterial({ color: 0x46d9ff })); l.name = 'mark'; return l; }
   outline(it) { it.getObjectByName('sel')?.removeFromParent(); if (it.userData.empty) return; const e = new THREE.LineSegments(new THREE.EdgesGeometry(it.geometry, 10), new THREE.LineBasicMaterial({ color: 0xffa31a })); e.name = 'sel'; e.visible = false; it.add(e); }
   skyTexture(s) { const k = s.enabled + s.top + s.horizon; if (this.skyKey === k) return this.scene.background; this.skyKey = k; const c = document.createElement('canvas'); c.width = 2; c.height = 256; const x = c.getContext('2d'), g = x.createLinearGradient(0, 0, 0, 256); g.addColorStop(0, s.enabled ? s.top : s.horizon); g.addColorStop(0.6, s.horizon); x.fillStyle = g; x.fillRect(0, 0, 2, 256); return new THREE.CanvasTexture(c); }
-  pick() { for (const [id, it] of this.items) { const l = it.getObjectByName('sel'); if (l) l.visible = id === S.sel; } const it = this.items.get(S.sel); if (it) this.gizmo.attach(it); else this.gizmo.detach(); }
+  pick() { for (const [id, it] of this.items) { const l = it.getObjectByName('sel'); if (l) { const on = id === S.sel || S.more.includes(id); l.visible = on; } } const it = this.items.get(S.sel); if (it) this.gizmo.attach(it); else this.gizmo.detach(); }
   tool() { const g = this.gizmo; g.enabled = S.tool !== 'select'; g.getHelper().visible = S.tool !== 'select'; if (S.tool !== 'select') g.setMode(S.tool); g.setSpace(S.tool === 'translate' ? 'world' : 'local'); g.setTranslationSnap(S.snap ? 0.25 : null); g.setRotationSnap(S.snap ? 15 * D : null); g.setScaleSnap(S.snap ? 0.25 : null); }
   applyGizmo(done) {
-    const it = this.gizmo.object, o = it && S.scene.objects.find(x => x.id === it.userData.id); if (!o) return; const r = v => +v.toFixed(4);
+    const it = this.gizmo.object, o = it && S.scene.objects.find(x => x.id === it.userData.id); if (!o) return; const r = v => +v.toFixed(4), e = new THREE.Euler().setFromQuaternion(it.quaternion, 'YXZ'), was = { ...o };
+    if (this.pose?.has(o.id)) { if (S.tool !== 'scale') { this.onPose?.(o.id, { x: r(it.position.x), y: r(it.position.y), z: r(-it.position.z), rx: r(e.x / D), ry: r(-e.y / D), rz: r(e.z / D) }); if (done) commit(); return; } }
     if (S.tool === 'translate') { o.x = r(it.position.x); o.y = r(it.position.y); o.z = r(-it.position.z); }
-    if (S.tool === 'rotate') { const e = new THREE.Euler().setFromQuaternion(it.quaternion, 'YXZ'); o.rx = r(e.x / D); o.ry = r(-e.y / D); o.rz = r(e.z / D); }
+    if (S.tool === 'rotate') { o.rx = r(e.x / D); o.ry = r(-e.y / D); o.rz = r(e.z / D); }
     if (S.tool === 'scale') { o.sx = r(it.scale.x); o.sy = r(it.scale.y); o.sz = r(it.scale.z); }
-    this.useBaked(it, o); emit('transform'); if (done) commit();
+    // the others that are selected do the same
+    const turn = S.tool === 'rotate' && it.quaternion.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(was.rx * D, -was.ry * D, was.rz * D, 'YXZ')).invert());
+    for (const q of chosenRoots()) if (q !== o) {
+      if (S.tool === 'translate') for (const k of ['x', 'y', 'z']) q[k] = r(q[k] + o[k] - was[k]);
+      if (S.tool === 'scale') for (const k of ['sx', 'sy', 'sz']) q[k] = r(q[k] * (was[k] ? o[k] / was[k] : 1));
+      if (turn) { const v = new THREE.Vector3(q.x - o.x, q.y - o.y, o.z - q.z).applyQuaternion(turn), a = new THREE.Euler().setFromQuaternion(new THREE.Quaternion().setFromEuler(new THREE.Euler(q.rx * D, -q.ry * D, q.rz * D, 'YXZ')).premultiply(turn), 'YXZ'); q.x = r(o.x + v.x); q.y = r(o.y + v.y); q.z = r(o.z - v.z); q.rx = r(a.x / D); q.ry = r(-a.y / D); q.rz = r(a.z / D); }
+    }
+    links.follow(S.scene); this.place(); emit('transform'); if (done) commit();
   }
-  focus() { const it = this.items.get(S.sel); if (!it) return; const s = new THREE.Box3().setFromObject(it).getBoundingSphere(new THREE.Sphere()); const f = new THREE.Vector3(); this.cam.getWorldDirection(f); this.pos.copy(s.center).addScaledVector(f, -Math.max(2, s.radius * 2.6)); }
+  focus() { const it = this.items.get(S.sel); if (!it) return; const box = new THREE.Box3().setFromObject(it); for (const o of S.scene.objects) if (S.more.includes(o.id) || o.parent === S.sel) box.expandByObject(this.items.get(o.id)); const s = box.getBoundingSphere(new THREE.Sphere()); const f = new THREE.Vector3(); this.cam.getWorldDirection(f); this.pos.copy(s.center).addScaledVector(f, -Math.max(2, s.radius * 2.6)); }
   /** A point in front of the camera, on the floor if possible: where new objects go. */
   dropPoint() { const f = new THREE.Vector3(); this.cam.getWorldDirection(f); const t = f.y < -0.05 ? Math.min(25, this.pos.y / -f.y) : 8; const p = this.pos.clone().addScaledVector(f, Math.max(3, t)); const q = v => Math.round(v * 2) / 2; return [q(p.x), Math.max(0, q(p.y)), q(-p.z)]; }
   controls() {
@@ -166,7 +178,12 @@ export class Viewport {
     const p = ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
     return p && p.distanceTo(this.pos) < 200 ? { id: null, point: [q(p.x), 0, q(-p.z)] } : null;
   }
-  click(e) { select(this.hit(e)?.id || null); }
+  /** The first click takes the whole thing, another one the part under the mouse. */
+  click(e) {
+    let id = this.hit(e)?.id || null; const more = e.ctrlKey || e.metaKey || e.shiftKey; if (!id) { if (!more) select(null); return; }
+    if (!this.pose) { const by = new Map(S.scene.objects.map(o => [o.id, o])), up = []; for (let o = by.get(id); o && !up.includes(o.id); o = by.get(o.parent)) up.push(o.id); if (!up.includes(S.sel)) { const s = by.get(S.sel)?.parent; if (!s || !up.includes(s)) id = up.at(-1); } }
+    select(id, more ? 'toggle' : undefined);
+  }
   orient() { this.cam.rotation.set(this.pitch * D, -this.yaw * D, 0, 'YXZ'); }
   resize() { const w = this.host.clientWidth, k = this.host.clientHeight; if (!w || !k) return; this.renderer.setSize(w, k, false); this.cam.aspect = w / k; this.cam.updateProjectionMatrix(); }
   loop() {

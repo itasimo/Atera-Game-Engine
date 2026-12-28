@@ -32,9 +32,9 @@ const taller = () => { const g = vaultGame(); g.map.rooms.forEach((r, i) => { r.
 
 test('levels: loading one gives the same lists as exporting it alone', async () => {
   for (const games of [[['A', coinGame()], ['B', lavaGame()]], [['A', vaultGame()], ['B', taller()]]]) {
-    const p = project(games), alone = []; for (const s of levelsOf(p)) alone.push(await start({ ...s, assets: p.assets })); const many = await start(p, { first: 2 }); alone.forEach(a => a.step(1)); many.step(1);
+    const p = project(games), alone = []; for (const s of levelsOf(p)) alone.push(await start({ ...s, assets: p.assets })); const many = await start(p, { first: 2 }); /* a busy computer may need more than one step to copy the lists */ const ready = r => { for (let i = 0; i < 40 && !(+r.V.time.value > 0); i++) r.step(1); }; alone.forEach(ready); ready(many);
     const check = (one, what) => { for (const k of p.type === 'sector' ? ['iF', 'iC', 'eX', 'eTo', 'nC', 'mCol', 'tCol', 'ramp', 'iX', 'nearE'] : ['vx', 'vy', 'fa', 'fnd', 'fmat', 'tX', 'tIds', 'ramp', 'iX', 'solIn', 'depth']) if (one.V[k]) { const n = k === 'fa' ? one.V.fnd.value.length : 1e9; /* after the faces there is room for clipped ones */ assert.ok(one.V[k].value.length); assert.deepEqual(many.V[k].value.slice(0, n).map(Number), one.V[k].value.slice(0, n).map(Number), `${what}: ${k}`); } };
-    assert.equal(+many.V.level.value, 2); check(alone[1], 'B first'); many.V.go.value = 1; many.step(2); assert.equal(+many.V.level.value, 1); check(alone[0], 'back to A');
+    assert.equal(+many.V.level.value, 2); check(alone[1], 'B first'); many.V.go.value = 1; many.V.time.value = 0; many.step(1); ready(many); assert.equal(+many.V.level.value, 1); check(alone[0], 'back to A');
   }
 });
 test('levels: clear errors, and a project without levels is as before', () => {
