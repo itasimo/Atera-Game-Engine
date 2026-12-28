@@ -116,6 +116,8 @@ On scratch.mit.edu, in Chrome on the same PC, two of these games with the camera
 | Polygon 3D, about 1000 faces in a small space (seed 406) | 29.5 | 11 ms | 28 ms | 33 ms | 0.9% |
 | Sector 3D (seed 403) | 29.8 | 19 ms | 27 ms | 30 ms | 0.4% |
 
+*Villages*, walking through all three villages for 18 seconds with the controls on the screen: 29.6 FPS, median 19 ms, 90% under 26, 1.7% over 33 ms.
+
 In the first one the camera sees mostly sky for half of the turn. Towards the objects it stays at 26 to 28 ms by taking almost all the textures away.
 
 **How *Keep 30 FPS* works.** It draws less: textures lose lines and then disappear, far things get simpler, and in Sector 3D columns and rows get wider. What looks smallest on the screen goes first.

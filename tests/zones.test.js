@@ -33,8 +33,12 @@ test('zones: in Sector 3D a room that is away is closed, and opens again', async
   const g = blankLevel(), base = { floor: 0, ceiling: 3, light: 0.9, wall: 'brick' }, box = (x0, x1) => [[x0, -3], [x1, -3], [x1, 3], [x0, 3]];
   g.map = { rooms: [{ ...base, id: 'a', name: 'A', points: box(0, 10) }, { ...base, id: 'b', name: 'B', zone: 'Beyond', points: box(10, 20) }], portals: [], zones: { Beyond: { loading: 'near', near: 4 } } };
   const thing = (name, x, extra) => ({ id: name, name, tag: '', picture: 'none', x, y: 0, z: 0, ry: 0, sx: 0.8, sy: 1.6, solid: false, visible: true, scripts: [], ...extra });
-  g.objects = [thing('Man', 1, scr('m.as')), thing('Foe', 15, scr('f.as'))]; g.settings.camera = { x: 1, y: 1.6, z: 0, yaw: 90, pitch: 0, fov: 80, far: 60 };
+  g.objects = [thing('Man', 1, scr('m.as')), thing('Foe', 15, { picture: 'demon', ...scr('f.as') })]; g.settings.camera = { x: 1, y: 1.6, z: 0, yaw: 90, pitch: 0, fov: 80, far: 60 };
   g.assets.scripts = { 'm.as': 'on update {\n  self.slide(0.5, 0, 0)\n  camera.x = self.x\n  log("{self.x} {room("B").ceiling} {game.n}")\n}\n', 'f.as': COUNT };
   const r = await start(g); r.step(40); const rows = r.log().map(l => l.split(' ').map(Number)); if (process.env.SEE) console.log(r.log(), r.n('zOn'), r.n('zX'), r.n('zHX'), r.n('zNear'), r.n('zAuto'), r.V.camX.value); assert.equal(rows[2][1], 0); assert.equal(rows[2][2], 0); assert.equal(rows.at(-1)[1], 3); assert.ok(rows.at(-1)[2] > 5); assert.ok(rows.at(-1)[0] > 18, 'walked through: ' + rows.at(-1)[0]);
   g.assets.scripts['m.as'] = g.assets.scripts['m.as'].replace('  camera.x = self.x\n', ''); g.objects[0].area = 'always'; const s = await start(g); s.step(40); const x = +s.log().at(-1).split(' ')[0]; assert.ok(x > 9 && x < 10, 'stopped by the closed room: ' + x);
+});
+test('zones: an empty object with the rules of the game stays, unless a zone is chosen for it', async () => {
+  const g = area => scene([zone('Far', 100), o('Rules', [100, 0, 0], { mesh: 'empty', ...scr('count.as'), ...area }), o('Log', [0, 0, 0], scr('log.as'))], { 'count.as': COUNT, 'log.as': 'on update { log(game.n) }\n' });
+  for (const [area, runs] of [[{}, true], [{ area: 'Far' }, false]]) { const r = await start(g(area)); r.step(8); assert.equal(+r.log().at(-1) > 4, runs); }
 });

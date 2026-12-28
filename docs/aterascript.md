@@ -111,7 +111,7 @@ on gui { text("{game.code}", -230, 150, 12) }
 
 **Cloud variables**, which are the same for everybody: `if game.points > cloud.best { cloud.best = game.points }`. And a leaderboard with the best 5 players: `submitScore(game.points)`, then `topName(1)` and `topScore(1)`.
 
-The rules of Scratch: only numbers, 10 names in a project, and only accounts that are no longer "New Scratchers" can share projects that use them. Who plays must have signed in. If two players write in the same moment, one of the two scores can be lost. Do not trust the scores much: anybody can remix a project and write any number. In the editor of Atera they last until you press Stop.
+The rules of Scratch: only numbers, 10 names in a project, and only accounts that are no longer "New Scratchers" can share projects that use them. Who plays must have signed in, and Scratch tells them that the project can see their name. If two players write in the same moment, one of the two scores can be lost. Do not trust the scores much: anybody can remix a project and write any number. In the editor of Atera they last until you press Stop.
 
 ## Phones and tablets
 *World Settings > Phone and tablet* puts a pad and up to four buttons on the screen. They count as keys, so `key("w")`, `key("left arrow")` and `pressed("space")` work without changes. A small icon at the bottom of the game shows and hides them. Scratch follows one finger only: *Pad keeps its direction* lets the player walk and jump together.
@@ -119,7 +119,7 @@ The rules of Scratch: only numbers, 10 names in a project, and only accounts tha
 ## Zones of one big world
 A zone is a part of a level that is loaded when the camera gets near, and put away when it is far. While it is away it is not drawn, it stops nobody and its scripts wait. When it comes back everything is as it was, so an enemy that was destroyed does not return.
 
-- **Polygon 3D**: Add > Zone puts a box in the scene. It has the objects whose centre is in it; *Gameplay > Zone* of an object changes that. The player, objects whose script moves the camera, and the copies made by `spawn` are never put away.
+- **Polygon 3D**: Add > Zone puts a box in the scene. It has the objects whose centre is in it; *Gameplay > Zone* of an object changes that. The player, objects whose script moves the camera, empty objects that only have scripts (rules, texts on the screen), and the copies made by `spawn` are never put away.
 - **Sector 3D**: write the same zone name in the *Zone* field of some rooms. The things in them go with the rooms. A room that is away is closed, like a door.
 - *Loading* is by distance, or *By scripts*: then `loadZone("Cave")` and `unloadZone("Cave")` decide. `zoneLoaded("Cave")` tells if it is there.
 - Scratch always keeps the whole project in memory. What a zone saves is time in each frame, which is what limits a game, and it is worth it above all where many movable objects and scripts are.

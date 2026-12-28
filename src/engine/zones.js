@@ -11,7 +11,9 @@ export const NEW_ZONE = { loading: 'near' };
 export function zonesOf(scene, far, inPool = new Set()) {
   const list = [], scripts = scene.assets?.scripts || {}, sector = scene.type === 'sector', add = (name, z, lo, hi) => list.push({ name, lo, hi, auto: z.loading !== 'script', on: z.on !== false, near: Math.max(0, +(z.near ?? far)) });
   // the player, and whatever moves the camera, goes from one zone to the other; so do the copies made by spawn()
-  const roams = (o, i) => o.area === 'always' || inPool.has(i + 1) || (o.layer ?? 1) === 0 || (o.area === undefined && (o.scripts || []).some(s => /\bcamera\s*\./.test(String(scripts[s.asset] ?? '').replace(/\/\/.*/g, ''))));
+  // an object without a look that only has scripts is there for the whole game: rules, texts on screen, music
+  const holders = new Set(scene.objects.map(o => o.parent).filter(Boolean)), rules = o => o.area === undefined && (sector ? (o.picture ?? 'none') === 'none' : o.mesh === 'empty') && !!o.scripts?.length && !holders.has(o.id);
+  const roams = (o, i) => rules(o) || o.area === 'always' || inPool.has(i + 1) || (o.layer ?? 1) === 0 || (o.area === undefined && (o.scripts || []).some(s => /\bcamera\s*\./.test(String(scripts[s.asset] ?? '').replace(/\/\/.*/g, ''))));
   let rooms = [];
   if (sector) {
     const all = scene.map?.rooms || [], names = [...new Set(all.map(r => r.zone).filter(Boolean))];
