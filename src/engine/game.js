@@ -398,7 +398,7 @@ function compileOnce(list, hide, { titles, first = 1, controls, ui, skies, voice
   const font = buildFont();
   cx.globalList('glyphs', font.glyphs, 'str'); cx.globalList('glyphAt', font.at); cx.globalList('strokeX', font.x); cx.globalList('strokeY', font.y);
   const camera = {}; for (const k of ['camX', 'camY', 'camZ', 'camYaw', 'camPitch', 'camFov', 'camFar']) { camera[k] = 'first ' + k in fixed ? fixed['first ' + k] : B.V('first ' + k); cx.globalVar(k, levels[first - 1].baker.consts['first ' + k]); }
-  for (const k of ['dt', 'time', 'fps', 'restart']) cx.globalVar(k, 0); cx.globalVar('detail', 1); cx.globalVar('grain', 1); cx.globalVar('pace', 1); cx.globalVar('load', 0); cx.globalVar('took', 0); cx.globalVar('before', 0); cx.globalVar('found', 0); cx.globalVar('hurry', 1); cx.globalVar('yawWas', 0); cx.globalVar('onTop', 0);
+  for (const k of ['dt', 'time', 'fps', 'restart']) cx.globalVar(k, 0); cx.globalVar('detail', 1); cx.globalVar('grain', 1); cx.globalVar('strain', 0); cx.globalVar('pace', 1); cx.globalVar('load', 0); cx.globalVar('took', 0); cx.globalVar('before', 0); cx.globalVar('found', 0); cx.globalVar('hurry', 1); cx.globalVar('yawWas', 0); cx.globalVar('onTop', 0);
   const engine = cx.addUnit({ name: 'engine', prefix: '', src: (sector ? sectorRuntime : runtime) + saveRuntime, runtime: true, api: { values: {}, calls: levels[0].api.runtime.calls, props: {}, methods: {} } });
 
   // scripts: one specialised copy per object, so `self` is a compile-time constant
@@ -477,6 +477,8 @@ function compileOnce(list, hide, { titles, first = 1, controls, ui, skies, voice
   const simpler = up('detail', most), richer = down('detail', 0.004);
   const when = (a, b) => typeof tex === 'object' ? [B.ifElse(tex, a, b)] : tex ? a : b;
   const slower = when([B.ifElse(B.lt(V('grain'), 8), up('grain', 8), simpler)], simpler), faster = when([B.ifElse(B.gt(V('detail'), 1), richer, down('grain', 0.005))], richer);
+  // strain: late for ten frames with everything already reduced. Then shadows are left out of the floors, and they come back only when there is room for twice the time
+  const tired = sector ? [] : [B.ifElse(B.and(B.gt(V('load'), 28), B.gt(V('detail'), most - 0.01)), [B.change('strain', 1), B.ifElse(B.gt(V('strain'), 9), [B.set('strain', 40)])], [B.ifElse(B.lt(V('strain'), 10), [B.set('strain', 0)], [B.ifElse(B.lt(V('load'), 13), [B.change('strain', -0.2)])])])];
   const each = f => byLevel(level, levels.map(f)), adapt = levels.some(l => l.baker.consts.ADAPT);
   const running = B.eq(B.add(E('paused'), film ? B.V('film') : 0), 0), only_ = (test, body) => stops && body.length ? [B.ifElse(test, body)] : body;
   const frame = [
@@ -492,7 +494,7 @@ function compileOnce(list, hide, { titles, first = 1, controls, ui, skies, voice
       
       // while the camera turns fast the next frame can be very different, and details are seen less: keep some time aside
       B.set('hurry', 1), B.ifElse(B.gt(B.reporter('operator_mathop', { NUM: B.sub(B.V('camYaw'), B.V('yawWas')) }, { OPERATOR: 'abs' }), 1.5), [B.set('hurry', 1.1), B.set('load', B.mul(B.V('load'), 1.1))]), B.set('yawWas', B.V('camYaw')),
-      B.ifElse(B.gt(B.V('load'), 28), slower, [B.ifElse(B.lt(B.V('load'), 25), faster)]), B.set('before', B.V('took'))] : [])
+      B.ifElse(B.gt(B.V('load'), 28), slower, [B.ifElse(B.lt(B.V('load'), 25), faster)]), ...tired, B.set('before', B.V('took'))] : [])
   ];
   // loading: in parts, so that what is on the screen keeps moving, and at least for the time chosen by the user
   const nap = B.stack('control_wait', { DURATION: 0 }), left = B.mul(B.sub(B.V('load end'), days), 86400), part = i => ({ code: 'load level ' + (i + 1), params: [], ids: [] });

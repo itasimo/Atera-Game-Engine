@@ -256,6 +256,8 @@ export class Baker {
     };
     const drawAs = new Map(); // by object: how its faces were written
     const flat = (trees, min) => trees.flatMap(t => leaves(t, min)).map(n => ({ ...n.f, v: n.v, rgb: n.rgb }));
+    // the same without the cuts of the light, for computers that are too slow even with everything else reduced
+    const plain = [], rough = (idx, o, trees, near, verts, map) => { add('oRough', 0); if (!this.set.render.adapt || near.length < 3) return; const ff = flat(trees, 1e9); if (ff.length && ff.length <= near.length * 0.6) plain.push({ idx, o, verts, ff, map }); };
     items.forEach((it, idx) => {
       const { o, dyn, pos, scale, verts } = it;
       const near = dyn ? it.faces : flat(it.trees, 0), view = dyn ? null : { id: o.id, verts, faces: [], tile: o.tex ? o.tex.size * (o.textureSize || 1) : 0 }; if (view) this.view.push(view);
@@ -300,7 +302,7 @@ export class Baker {
             faces: near.map(f => ({ v: f.v, rgb: this.tone(rgb(hexOf(f)), o.glow, this.mid - 1 + normal(vs, f.v)[1] * sun[1] * this.half) })) });
         } else distant.push({ id: idx + 1, name, pos, d: R * F0 / STAMP * lod, key: JSON.stringify([o.mesh, o.color, o.overrideColor, o.glow, o.doubleSided, scale.map(v => (v / by).toFixed(1)), [o.rx, o.ry, o.rz].map(v => Math.round((v || 0) / 15)), o.hue?.name]), ...looks(c => it.trees.map(t => ({ v: t.v, rgb: rgb(c).map((v, k) => v * t.rgb[k]) }))), R, verts: verts.map(v => v.map((c, k) => c - pos[k])), faces: it.trees.map(t => ({ v: t.v, rgb: rgb(hexOf(t.f)).map((v, k) => v * t.rgb[k]) })) });
       }
-      add('oFar1', chain[0] ? R3(chain[0].d) : 1e9); add('oFar2', chain[1] ? R3(chain[1].d) : 1e9); add('oLod', 0);
+      add('oFar1', chain[0] ? R3(chain[0].d) : 1e9); add('oFar2', chain[1] ? R3(chain[1].d) : 1e9); add('oLod', 0); rough(idx, o, dyn || own.length ? [] : it.trees, near, verts, it.map);
       if (chain.length) extra.push({ idx, o, dyn, chain, map: it.map });
       add('iX', pos[0]); add('iY', pos[1]); add('iZ', pos[2]);
       add('iRX', o.rx || 0); add('iRY', o.ry || 0); add('iRZ', o.rz || 0);
@@ -332,7 +334,7 @@ export class Baker {
       add('iVis', it.o.visible === false ? 0 : 1); add('iLive', 1); add('oDyn', 0); add('oRound', 0); add('oLayer', (it.o.layer ?? 1) + 1); add('oHull', !it.o.doubleSided && hull(it.verts, near, 0.01) ? 1 : 0); add('oR', R3(R));
       const chain = []; let count = near.length;
       if (lod > 0) for (const px of [10, 22]) { const d = R + F0 / 11 * (px / 10) * lod, ff = flat(trees, px * (d - R) / F0); if (ff.length > count * 0.75) continue; count = ff.length; chain.push({ d, fv: it.verts, ff }); }
-      add('oFar1', chain[0] ? R3(chain[0].d) : 1e9); add('oFar2', chain[1] ? R3(chain[1].d) : 1e9); add('oLod', 0);
+      add('oFar1', chain[0] ? R3(chain[0].d) : 1e9); add('oFar2', chain[1] ? R3(chain[1].d) : 1e9); add('oLod', 0); rough(idx, it.o, trees, near, it.verts, it.map);
       if (chain.length) extra.push({ idx, o: it.o, dyn: false, chain, map: it.map });
     }
     const NDRAW = geo.oT0.length, T = tree(this.records.filter(r => r.faces), layers); Object.assign(L, T); const TN = T.tA.length;
@@ -343,6 +345,7 @@ export class Baker {
     for (const r of this.records) r.near = drawAs.get(r.id);
     this.nearFaces = L.fa.length;
     for (const { idx, o, dyn, chain, map } of extra) { L.oLod[idx] = geo.oT0.length + 1; for (const { fv, ff } of chain) emit(o, dyn, fv, ff, (k, v) => geo[k].push(v), null, map); }
+    for (const { idx, o, verts, ff, map } of plain) { L.oRough[idx] = geo.oT0.length + 1; emit(o, false, verts, ff, (k, v) => geo[k].push(v), null, map); }
     // finer versions of static objects, used only while a moving lamp is near them
     const lit = [], fine = this.piece(); L.oFine = new Array(NDRAW).fill(0);
     const coarse = solid.reduce((s, { verts, near }) => s + tessellate({ verts, faces: near }, fine).faces.length, 0) > 1500; // too many to look at one by one
@@ -408,7 +411,7 @@ export class Baker {
       NOBJ: NDRAW, ...this.solidCells(), NV, NF, VMAX: NV + SV, FMAX: NF + SF, NB, NEAR, SAFE_NEAR,
       DEPTH1, DEPTH3: DEPTH1 / 3, DEPTH4: DEPTH1 / 4, GROUPS: L.pQ0.length ? 1 : 0,
       ...zoned, ...A_.consts, LAYERS: layers, GROUPED: L.tR.some(r => r > 0) ? 1 : 0, MOVERS: L.mov.length, FOG: this.fogs > 1 ? 1 : 0, FOGZ,
-      ...probes, ...pvs, ...moving, ...parts, STAMPS: imp.at.size || round || flats || clouds ? 1 : 0, SPRITES: flats ? 1 : 0, MID: this.mid, BRIGHTS: flats || distant.some(f => f.dyn && imp.at.has(f.id)) ? 1 : 0, ROUND: round ? 1 : 0, ROUND0, FLATS, PACKS: L.kN.length ? 1 : 0, TOGETHER: this.packs.length ? 1 : 0, ROWS: rows.length ? 1 : 0, SLOPES: L.qX.length ? 1 : 0, LIVE_STAMPS: distant.some(f => f.dyn && imp.at.has(f.id)) ? 1 : 0, VIEWS, TILT1: Math.tan((TILTS[0] + TILTS[1]) * Math.PI / 360) ** 2, TILT2: Math.tan((TILTS[1] + TILTS[2]) * Math.PI / 360) ** 2, TOP: LEVELS + 0.98 - this.mid, HALFL: this.half, FOGK: LEVELS * Math.max(1, this.fogs - 1), LODS: extra.length ? 1 : 0,
+      ...probes, ...pvs, ...moving, ...parts, ROUGH: plain.length ? 1 : 0, STAMPS: imp.at.size || round || flats || clouds ? 1 : 0, SPRITES: flats ? 1 : 0, MID: this.mid, BRIGHTS: flats || distant.some(f => f.dyn && imp.at.has(f.id)) ? 1 : 0, ROUND: round ? 1 : 0, ROUND0, FLATS, PACKS: L.kN.length ? 1 : 0, TOGETHER: this.packs.length ? 1 : 0, ROWS: rows.length ? 1 : 0, SLOPES: L.qX.length ? 1 : 0, LIVE_STAMPS: distant.some(f => f.dyn && imp.at.has(f.id)) ? 1 : 0, VIEWS, TILT1: Math.tan((TILTS[0] + TILTS[1]) * Math.PI / 360) ** 2, TILT2: Math.tan((TILTS[1] + TILTS[2]) * Math.PI / 360) ** 2, TOP: LEVELS + 0.98 - this.mid, HALFL: this.half, FOGK: LEVELS * Math.max(1, this.fogs - 1), LODS: extra.length ? 1 : 0,
       ...this.skies.consts(this.at, L), ADAPT: this.set.render.adapt ? 1 : 0,
       TEX: tx.faces ? 1 : 0, ANIM: L.xN.some(n => n > 1) ? 1 : 0, LEVELS
     };

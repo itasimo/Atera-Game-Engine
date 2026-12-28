@@ -963,6 +963,7 @@ function render() {
             let g = o;
             const zq = ADAPT ? zc * detail : zc; // on a slow computer things count as farther than they are
             if (LODS) if (zq > $at(oFar1, o)) { g = $at(oLod, o); if (zq > $at(oFar2, o)) g += 1; }
+            if (ROUGH) if (strain > 9) if ($at(oRough, o) > 0) g = $at(oRough, o);
             let flat = 0;
             if (LIVE_STAMPS) if ($at(oDyn, o)) if ($at(oImp, o) > 0) if (zq > $at(oImpD, o) * R) if ($at(oMat, o) == 0) {
               if ($at(oRX, o) == $at(iRX, o) && $at(oRZ, o) == $at(iRZ, o)) flat = 1;
