@@ -35,7 +35,7 @@ import { levelNames } from '../engine/levels.js';
 import { thumbnails, meshThumb } from './thumbs.js';
 import { PRIMITIVES, parseObj } from '../engine/meshes.js';
 import { DEFAULT_SETTINGS, DEFAULT_LIGHT, realTime } from '../engine/bake.js';
-import { startScreen, TYPES, blankOf, smallPicture, ago } from './home.js'; import { tooNew } from '../engine/world.js';
+import { startScreen, TYPES, blankOf, smallPicture, ago } from './home.js'; import { tooNew } from '../engine/world.js'; import { parseGltf } from '../engine/gltf.js';
 import { MOVER } from '../engine/story.js';
 import { NEW_ZONE, zonesOf } from '../engine/zones.js';
 import { usesOf, COPIES, MOST } from '../engine/spawn.js';
@@ -45,7 +45,7 @@ import { NEW_ROOM, SECTOR_SETTINGS } from '../sector/bake.js';
 import { PATTERNS, PICTURES, solidColor } from '../sector/textures.js';
 import { texUrl, textures, moving, hueNames } from './textures.js';
 import { NEW_HUES } from '../engine/hues.js';
-import { readImage, readVideo, videoFrom } from './images.js';
+import { readImage, readVideo, videoFrom, pixelsOf } from './images.js';
 
 const app = document.getElementById('app');
 const NEW_SCRIPT = `// Runs on every object that has this script. "self" is that object.\nprop speed = 90\n\non start {\n\n}\n\non update {\n  self.yaw += speed * dt\n}\n`;
@@ -375,12 +375,16 @@ const addItems = () => sector() ? [...thingItems(), '-', ...cameraItems(() => ed
 
 // ---------------------------------------------------------------- assets
 async function importFiles() {
-  const list = await (sector() ? files.pick(['png', 'jpg', 'jpeg', 'gif', 'mp4', 'webm', 'wav', 'mp3', 'as'], 'Pictures, videos, sounds and scripts', true) : files.pick(['obj', 'mtl', 'png', 'jpg', 'jpeg', 'gif', 'mp4', 'webm', 'wav', 'mp3', 'as'], 'Meshes, pictures, videos, sounds and scripts', true)); if (list.length) importList(list);
+  const list = await (sector() ? files.pick(['png', 'jpg', 'jpeg', 'gif', 'mp4', 'webm', 'wav', 'mp3', 'as'], 'Pictures, videos, sounds and scripts', true) : files.pick(['glb', 'gltf', 'bin', 'obj', 'mtl', 'png', 'jpg', 'jpeg', 'gif', 'mp4', 'webm', 'wav', 'mp3', 'as'], 'Meshes, pictures, videos, sounds and scripts', true)); if (list.length) importList(list);
 }
 /** `as`: what pictures are for, when it is known. Gives what was made: [{ k, n }]. */
+const usedBy = (all, f) => all.some(g => /\.gltf$/i.test(g.name) && g !== f && [...new TextDecoder().decode(g.bytes).matchAll(/"uri"\s*:\s*"([^"]+)"/g)].some(m => !m[1].startsWith('data:') && decodeURIComponent(m[1]).split('/').pop().toLowerCase() === f.name.toLowerCase()));
 async function importList(list, as) {
-  const A = S.scene.assets, text = f => new TextDecoder().decode(f.bytes), made = [], got = (k, n) => made.push({ k, n });
-  list = await series(list, got);
+  const A = S.scene.assets, text = f => new TextDecoder().decode(f.bytes), made = [], got = (k, n) => made.push({ k, n }), gotMesh = (mesh, base) => {
+    const n = PRIMITIVES[base] || ['empty', 'sprite'].includes(base) ? base + ' mesh' : base; A.meshes[n] = mesh; got('mesh', n); ed.view.geo.delete(n); log('info', `Imported ${n}: ${mesh.faces.length} faces after merging`);
+    if (mesh.faces.length > 900) toast(`${n} has ${mesh.faces.length} faces. Scratch draws about 700 visible faces at 30 FPS: use a lower-poly mesh.`, true);
+  };
+  const all = list; if (list.some(f => /\.gltf$/i.test(f.name))) list = list.filter(f => !usedBy(all, f)); list = await series(list, got);
   for (const f of list) {
     const [, base, ext] = /^(.*)\.(\w+)$/.exec(f.name) || [, f.name, '']; const k = ext.toLowerCase();
     try {
@@ -393,9 +397,9 @@ async function importList(list, as) {
         } else { const n = PICTURES[base] || ['none', 'button'].includes(base) ? base + ' picture' : base; A.images[n] = await readImage(f.bytes, a === 'Sky' ? 'sky' : a === 'Picture for the screen' ? 'screen' : 'picture'); got(a === 'Sky' || a === 'Picture for the screen' ? 'picture2' : 'picture', n); }
       } else if (k === 'obj' && !sector()) {
         const m = list.find(x => x.name.toLowerCase() === base.toLowerCase() + '.mtl') || list.find(x => /\.mtl$/i.test(x.name));
-        const mesh = parseObj(text(f), m ? text(m) : ''); const n = PRIMITIVES[base] || base === 'empty' ? base + ' mesh' : base; A.meshes[n] = mesh; got('mesh', n); ed.view.geo.delete(n);
-        log('info', `Imported ${n}: ${mesh.faces.length} faces after merging`);
-        if (mesh.faces.length > 900) toast(`${n} has ${mesh.faces.length} faces. Scratch draws about 700 visible faces at 30 FPS: use a lower-poly mesh.`, true);
+        gotMesh(parseObj(text(f), m ? text(m) : ''), base);
+      } else if ((k === 'glb' || k === 'gltf') && !sector()) {
+        const { mesh, notes } = await parseGltf(f.bytes, { file: n => all.find(x => x.name.toLowerCase() === n.toLowerCase())?.bytes, picture: pixelsOf }); gotMesh(mesh, base); for (const n of notes) log('info', `${f.name}: ${n}`);
       } else if (k === 'mp4' || k === 'webm') {
         toast(`Reading ${f.name}…`); const v = await readVideo(f.bytes, 'video/' + k), n = base; if (v.cut) toast(`${f.name}: only the first ${Math.round(v.cut)} seconds are used, so that the project is not too big for Scratch`, true); delete v.cut; const s = await soundOf(f.bytes); if (s) { A.sounds[n] = s; v.sound = n; } A.videos[n] = v; got('video', n); log('info', `Imported ${n}: ${v.frames.length} frames at ${v.fps} a second, ${kb(v.frames.reduce((t, d) => t + d.length * 0.75, 0))}${s ? ', with its sound' : ''}`);
       } else if (k === 'as') { A.scripts[base + '.as'] = text(f); got('script', base + '.as'); }

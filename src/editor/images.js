@@ -46,6 +46,11 @@ export async function readImage(bytes, use) {
 const MOST_FRAMES = 200, small = (w, t) => { const f = Math.min(1, 320 / w, 240 / t); return [Math.max(2, Math.round(w * f)), Math.max(2, Math.round(t * f))]; };
 const shot = (g, i, x) => { g.drawImage(i, 0, 0, g.canvas.width, g.canvas.height); return g.canvas.toDataURL('image/jpeg', x).split(',')[1]; };
 const canvasOf = (w, t) => { const c = document.createElement('canvas'); [c.width, c.height] = small(w, t); return c.getContext('2d'); };
+/** All the pixels of a picture as they are, to take colors from: { w, h, px }. */
+export async function pixelsOf(bytes, type) {
+  const b = await createImageBitmap(new Blob([bytes], { type }), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }), k = Math.min(1, 1024 / Math.max(b.width, b.height)), w = Math.max(1, Math.round(b.width * k)), h = Math.max(1, Math.round(b.height * k)), c = new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true });
+  c.imageSmoothingEnabled = k < 1; c.drawImage(b, 0, 0, w, h); b.close(); return { w, h, px: c.getImageData(0, 0, w, h).data };
+}
 export async function readVideo(bytes, type, step) {
   const v = document.createElement('video'), url = URL.createObjectURL(new Blob([bytes], { type })), when = (ev, ms = 15000) => new Promise((ok, no) => { const t = setTimeout(() => no(new Error('this video cannot be read')), ms); v.addEventListener(ev, () => { clearTimeout(t); ok(); }, { once: true }); v.addEventListener('error', () => { clearTimeout(t); no(new Error('this kind of video cannot be read: use MP4 or WebM')); }, { once: true }); });
   v.muted = true; v.preload = 'auto'; try {

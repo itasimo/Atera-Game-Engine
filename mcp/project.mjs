@@ -2,7 +2,7 @@
 import { readFileSync, writeFileSync, renameSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { resolve, dirname, extname, basename } from 'node:path';
 import * as T from '../src/engine/templates.js'; import { campGame } from '../src/engine/camp.js'; import { storyGame } from '../src/engine/story.js'; import { vaultGame, blankLevel } from '../src/sector/levels.js';
-import { PRIMITIVES, parseObj } from '../src/engine/meshes.js'; import { DEFAULT_SETTINGS, DEFAULT_LIGHT } from '../src/engine/bake.js'; import { SECTOR_SETTINGS, NEW_ROOM } from '../src/sector/bake.js';
+import { PRIMITIVES, parseObj } from '../src/engine/meshes.js'; import { parseGltf } from '../src/engine/gltf.js'; import { DEFAULT_SETTINGS, DEFAULT_LIGHT } from '../src/engine/bake.js'; import { SECTOR_SETTINGS, NEW_ROOM } from '../src/sector/bake.js';
 import { PARTICLES, NEW_PARTICLES, preset } from '../src/engine/particles.js'; import { PATTERNS, PICTURES, TEXELS } from '../src/sector/textures.js'; import { NEW_MOTION, NEW_TRIGGER, NEW_COLORS } from '../src/engine/components.js';
 import { NEW_SKY, PAINTED, SKIES } from '../src/engine/sky.js'; import { VIEWS, newCamera } from '../src/engine/camera.js'; import { NEW_ZONE } from '../src/engine/zones.js'; import { NEW_HUES } from '../src/engine/hues.js'; import { character } from '../src/engine/character.js'; import { MOVER } from '../src/engine/story.js'; import { NEW_SCREEN, PARTS } from '../src/engine/screens.js'; import { migrate } from '../src/engine/world.js';
 import { parseAteraScript } from '../src/lang/aterascript.js'; import { checkTypes } from '../src/lang/types.js'; import { fewColors } from '../src/editor/images.js'; import { Links } from '../src/editor/links.js'; import { decodePng, resize, pngOf } from './raster.mjs';
@@ -162,9 +162,14 @@ export function settings(s, { settings: set, world, touch, name }, which) {
 export const defaultsOf = type => SETS[type];
 
 /** A file from the disk becomes an asset. */
-export function importFile(s, file, { as, name, mtl } = {}) {
+export async function importFile(s, file, { as, name, mtl } = {}) {
   const f = resolve(file), ext = extname(f).toLowerCase().slice(1), n = name || basename(f, extname(f)); if (!existsSync(f)) oops(`${f} does not exist`); const b = readFileSync(f);
   if (ext === 'obj') { if (s.type === 'sector') oops('Sector 3D has no meshes'); if (PRIMITIVES[n] || n === 'empty' || n === 'sprite') oops(`"${n}" is the name of a ready-made mesh`); const m = parseObj(b.toString('utf8'), mtl ? readFileSync(pathOf(mtl, '.mtl'), 'utf8') : ''); s.assets.meshes[n] = m; return { kind: 'mesh', name: n, note: `${m.faces.length} faces after merging${m.faces.length > 900 ? '. Scratch draws about 700 visible faces at 30 FPS: use a simpler one' : ''}` }; }
+  if (ext === 'glb' || ext === 'gltf') {
+    if (s.type === 'sector') oops('Sector 3D has no meshes'); if (PRIMITIVES[n] || n === 'empty' || n === 'sprite') oops(`"${n}" is the name of a ready-made mesh`);
+    const { mesh, notes } = await parseGltf(b, { file: x => { const q = resolve(dirname(f), x); return existsSync(q) ? readFileSync(q) : null; }, picture: (p, type) => type === 'image/png' ? decodePng(p) : null }); s.assets.meshes[n] = mesh; const m = mesh.faces.length;
+    return { kind: 'mesh', name: n, note: [`${m} faces after merging${m > 900 ? '. Scratch draws about 700 visible faces at 30 FPS: use a simpler one' : ''}`, ...notes].join('; ') };
+  }
   if (ext === 'as') { const r = writeScript(s, n, b.toString('utf8')); return { kind: 'script', name: r.name, note: r.wrong || '' }; }
   if (ext === 'wav') { if (b.length < 44 || b.toString('latin1', 0, 4) !== 'RIFF') oops('This is not a WAV file'); const rate = b.readUInt32LE(24), per = b.readUInt32LE(28); let data = b.length - 44; for (let o = 12; o + 8 < b.length; o += 8 + b.readUInt32LE(o + 4) + (b.readUInt32LE(o + 4) & 1)) if (b.toString('latin1', o, o + 4) === 'data') { data = Math.min(b.readUInt32LE(o + 4), b.length - o - 8); break; } s.assets.sounds[n] = { data: b.toString('base64'), format: 'wav', rate, samples: Math.round(data / (per || 1) * rate) }; return { kind: 'sound', name: n, note: `${(data / (per || 1)).toFixed(1)} seconds` }; }
   if (ext === 'png') {
@@ -172,5 +177,5 @@ export function importFile(s, file, { as, name, mtl } = {}) {
     if (as === 'texture') { if (PATTERNS[n]) oops(`"${n}" is the name of a ready-made texture`); const q = resize(p, TEXELS, TEXELS), px = Array.from({ length: TEXELS ** 2 }, (_, i) => [0, 1, 2].map(k => q.px[i * 4 + k] * q.px[i * 4 + 3] / 255)); s.assets.textures[n] = { size: 2, pixels: fewColors(px) }; return { kind: 'texture', name: n, note: '32 x 32 pixels, 12 colors' }; }
     if (PICTURES[n] || n === 'none' || n === 'button') oops(`"${n}" is the name of a ready-made picture`); const k = Math.min(1, (as === 'screen' ? 480 : 160) / Math.max(p.w, p.h)), q = resize(p, Math.max(1, Math.round(p.w * k)), Math.max(1, Math.round(p.h * k))); s.assets.images[n] = { data: pngOf(q).toString('base64'), format: 'png', w: q.w, h: q.h }; return { kind: 'image', name: n, note: `${q.w} x ${q.h}` };
   }
-  return oops('This server imports .obj, .png, .wav and .as files. For JPG, GIF, MP3 and videos use the editor');
+  return oops('This server imports .obj, .glb, .gltf, .png, .wav and .as files. For JPG, GIF, MP3 and videos use the editor');
 }

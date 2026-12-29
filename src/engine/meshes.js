@@ -116,7 +116,10 @@ export function parseObj(text, mtl = '', angle = 12) {
       for (let i = 1; i + 1 < v.length; i++) if (v[0] !== v[i] && v[i] !== v[i + 1] && v[0] !== v[i + 1]) faces.push({ v: [v[0], v[i], v[i + 1]], ...(color ? { color } : {}) });
     }
   }
-  if (!verts.length || !faces.length) throw new Error('This OBJ file has no faces');
+  if (!verts.length || !faces.length) throw new Error('This OBJ file has no faces'); return fitMesh(verts, faces, angle);
+}
+/** Centred and scaled to fit a unit cube, with the flat parts joined. */
+export function fitMesh(verts, faces, angle) {
   const lo = [0, 1, 2].map(k => Math.min(...verts.map(v => v[k]))), hi = [0, 1, 2].map(k => Math.max(...verts.map(v => v[k])));
   const s = 1 / (Math.max(...hi.map((h, k) => h - lo[k])) || 1);
   for (let i = 0; i < verts.length; i++) verts[i] = verts[i].map((v, k) => +((v - (lo[k] + hi[k]) / 2) * s).toFixed(5));
