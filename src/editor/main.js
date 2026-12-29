@@ -1,4 +1,4 @@
-import { h, icon, menu, dialog, ask, toast, num, tr, raw, dragging } from './dom.js';
+import { h, icon, menu, dialog, ask, enter, toast, num, tr, raw, dragging } from './dom.js';
 import { setLanguage, setOwn } from './words.js';
 import { S, on, emit, commit, undo, redo, openScene, adopt, select, selected, chosen, chosenRoots, selectAll, links, newId, uniqueName, history, eachAction, renamed, levels, levelAt, openLevel, addLevel, levelData, renameLevel, moveLevel, removeLevel, everywhere, keepMade } from './state.js';
 import { field, check, pickColor, colorInput, choose, sec, note, button, number, pick, remove as dropButton } from './fields.js';
@@ -568,7 +568,7 @@ function varSection(o, all) {
     note(o.vars?.length ? `In its scripts: self.${o.vars[0].name}. In the others: ${/^[A-Za-z_]\w*$/.test(o.name) ? '$' + o.name : `$"${o.name}"`}.${o.vars[0].name}, or other.${o.vars[0].name} when they touch.` : 'Values of this object that every script can read and change: its health, its price, the color of its team…'), note(button('Add property', () => addVar(o, all), 'plus')));
 }
 async function addVar(o, all) {
-  const q = { name: '', type: 'number' }, i = h('input.field', { placeholder: 'hp', 'aria-label': 'Name of the property', oninput: () => { q.name = i.value.trim(); } }); i.addEventListener('keydown', e => { if (e.key === 'Enter') i.closest('dialog').close('Add'); });
+  const q = { name: '', type: 'number' }, i = enter(h('input.field', { placeholder: 'hp', 'aria-label': 'Name of the property', oninput: () => { q.name = i.value.trim(); } }), 'Add');
   const p = dialog('New property', h('div', {}, i, h('div', { style: 'height:8px' }), choose('Type', q.type, Object.entries(VAR_TYPES).map(([k, t]) => [k, t[0]]), v => { q.type = v; })), ['Cancel', 'Add']); i.focus(); if (await p !== 'Add' || !q.name) return;
   const used = s => (scriptProps(S.scene.assets.scripts[s.asset] ?? '') || []).some(x => x.name === q.name), engine = new Set(['x', 'y', 'z', 'lx', 'ly', 'lz', 'lrx', 'lry', 'lrz', 'rx', 'ry', 'rz', 'sx', 'sy', 'sz', 'yaw', 'pitch', 'roll', 'scale', 'moving', 'coloring', 'picture', 'length', 'pressed', 'on', ...API[1][1].map(a => a[0].split('.')[0].split('(')[0])]);
   const no = !/^[A-Za-z_]\w*$/.test(q.name) ? 'A name has letters, numbers and _, and does not begin with a number' : KEYWORDS.includes(q.name) || engine.has(q.name) ? `"${q.name}" already means something in AteraScript` : all.some(x => x.vars?.some(v => v.name === q.name)) ? 'That name is already used' : all.some(x => (x.scripts || []).some(used)) ? `One of its scripts already has "${q.name}": change it there, under Scripts` : null; if (no) return toast(no, true);
@@ -752,7 +752,7 @@ function applyPrefs(p, change) {
   document.documentElement.style.setProperty('--code', prefs.font + 'px');
   if (files.desktop && (!change || 'zoom' in change)) import('@tauri-apps/api/webview').then(m => m.getCurrentWebview().setZoom(prefs.zoom / 100)).catch(e => console.warn('Size of the interface', e));
   if (change && 'language' in change) { setLanguage(prefs.language); if (!ed) home(); else { stop(); const t = S.tab; build(); toolbar(); emit('scene'); emit('assets'); emit('select'); emit('dirty'); title(); setTab(t); } return; }
-  if (!ed) return; ed.root.classList.toggle('noside', !prefs.side); ed.root.classList.toggle('nobottom', !prefs.bottom); ed.lay(); ed.reference.hidden = !prefs.reference;
+  if (!ed) return; ed.root.classList.toggle('noside', !prefs.side); ed.root.classList.toggle('nobottom', !prefs.bottom); ed.lay(); ed.reference.hidden = !prefs.reference; ed.refTab.hidden = prefs.reference; ed.refGrip.hidden = !prefs.reference;
   if (ed.view.grid) ed.view.grid.visible = prefs.grid; ed.code.settings(); player?.volume(); const m = ed.playbox.querySelector('.meter'); if (m) m.hidden = !prefs.meter; emit('tool'); toolbar(); firstSteps();
 }
 onPrefs(applyPrefs);
@@ -785,17 +785,19 @@ const MENUS = {
   Add: addItems,
   Help: () => [{ label: 'Keyboard shortcuts', key: 'F1', run: () => openSettings('Shortcuts', sector()) }, { label: 'Guided tutorial', icon: 'play', run: async () => { const l = S.scene.type; if (S.scene.objects.length > 3) { if (!await leave()) return; const s = blankOf(l); s.name = 'Tutorial'; open(s); } teach(); } }, { label: 'First steps', run: () => { setPrefs({ steps: true }); setTab('viewport'); } }, '-', ...(sector() ? [{ label: 'Map controls', run: () => dialog('Map controls', h('div', {}, ['Drag a room to move it, with the things in it. Drag its orange corners, or a wall of the selected room.', 'Double-click a wall of the selected room to add a corner; right-click a corner to remove it.', 'R: draw a room. C: draw it corner by corner. P: portal, click two walls. W: back to select. F: show the selection, or everything.', 'Right or middle mouse button pans, the wheel zooms.', 'A room drawn over another takes its place there: use it for platforms, pits and pillars.'].map(x => h('p', {}, x))), ['Close']) }] : [{ label: 'Viewport controls', run: () => dialog('Viewport controls', h('div', {}, ['Hold right mouse and use W A S D, Q and E to fly. Shift is faster.', 'Middle mouse pans, the wheel moves forward, Alt + left mouse orbits the selection.', 'W, E, R: move, rotate, scale. F: focus the selection.', 'Drag sideways on any number to change it.'].map(x => h('p', {}, x))), ['Close']) }])]
 };
-/** The list of what the language has, beside the code: a search, and a click writes it in the script. */
+/** The list of what the language has, beside the code: a search, and a click writes it in the script. It can be closed, and its groups folded. */
 function reference(e) {
-  const groups = API.filter(([g]) => sector() || !g.startsWith('Rooms')).map(([g, list]) => h('div', {}, h('h4', {}, g), list.map(a => h('button', { title: 'Write it in the script', onclick: () => { const v = e.code.view, x = (a[1] || a[0]).replace(/\$\{([^{}]*)\}/g, '$1').replace(/\t/g, '  '); v.dispatch(v.state.replaceSelection(x)); v.focus(); } }, h('code', {}, a[0]), a[2] ? h('small', {}, raw(a[2])) : null))));
+  const FOLDED = 'atera.folded', shut = new Set((() => { try { return JSON.parse(localStorage[FOLDED] || '[]'); } catch { return []; } })());
+  const groups = API.filter(([g]) => sector() || !g.startsWith('Rooms')).map(([g, words_]) => h('div', { 'data-g': g }, h('h4', {}, h('button', { onclick: () => { if (!shut.delete(g)) shut.add(g); localStorage[FOLDED] = JSON.stringify([...shut]); const top = groups.find(x => x.dataset.g === g).offsetTop, at = list.scrollTop; look(); list.scrollTop = Math.min(at, top); } }, icon('down', 10), g)), words_.map(a => h('button.word', { title: 'Write it in the script', onclick: () => { const v = e.code.view, x = (a[1] || a[0]).replace(/\$\{([^{}]*)\}/g, '$1').replace(/\t/g, '  '); v.dispatch(v.state.replaceSelection(x)); v.focus(); } }, h('code', {}, a[0]), a[2] ? h('small', {}, raw(a[2])) : null))));
   const none = h('div.note', { hidden: true }, 'Nothing found'), list = h('div.alist', {}, groups, none);
   const find = h('input', { type: 'search', placeholder: 'Search the language', 'aria-label': 'Search the language', oninput: () => look(), onkeydown: k => { if (k.key === 'Escape') { k.stopPropagation(); find.value = ''; look(); } } });
   const look = () => {
     const words = find.value.toLowerCase().split(' ').filter(Boolean), has = s => words.every(w => s.toLowerCase().includes(w));
-    for (const g of groups) { const title = g.firstChild.textContent, all = words.length > 0 && has(title); let n = 0; for (const b of g.querySelectorAll('button')) { b.hidden = !(all || has(title + ' ' + b.textContent)); if (!b.hidden) n++; } g.hidden = !n; }
+    for (const g of groups) { const title = g.firstChild.textContent, all = words.length > 0 && has(title); const open = words.length > 0 || !shut.has(g.dataset.g); let n = 0; for (const b of g.querySelectorAll('.word')) { const yes = all || has(title + ' ' + b.textContent); b.hidden = !yes || !open; if (yes) n++; } g.hidden = !n; g.classList.toggle('shut', !open); g.querySelector('h4 button').setAttribute('aria-expanded', open); }
     none.hidden = groups.some(g => !g.hidden); list.scrollTop = 0;
   };
-  return h('div.api', {}, h('div.search', {}, icon('search', 14), find), list);
+  look();
+  return h('div.api', {}, h('div.search', {}, icon('search', 14), find, h('button.mini', { title: 'Close this list', 'aria-label': 'Close this list', onclick: () => { setPrefs({ reference: false }); e.code.view?.focus(); } }, icon('x', 13))), list);
 }
 // what the person gave a name to is never translated: "Door" stays Door if it is one of their rooms
 let given = new Set(), givenAt = 0;
@@ -810,7 +812,7 @@ setLanguage(prefs.language);
 function build() {
   const e = ed = { bottomTab: 'content' };
   e.pname = h('span.pname'); e.toolbar = h('div.toolbar', { role: 'toolbar' }); e.tabs = h('div.tabs'); e.viewBox = h('div.view'); e.playbox = h('div.playbox', { hidden: true }); const cm = h('div.cm');
-  e.codeBox = h('div.code', { hidden: true }, cm, e.reference = reference(e));
+  e.codeBox = h('div.code', { hidden: true }, cm, e.reference = reference(e), e.refTab = h('button.apitab', { hidden: true, title: 'Show the language beside the code', onclick: () => setPrefs({ reference: true }) }, icon('left', 12), h('span', {}, 'AteraScript')));
   e.outliner = h('div.list', { role: 'listbox', 'aria-label': 'Outliner' }); e.count = h('span.dim'); e.details = h('div.details'); e.bottom = h('div.panel.grow', { style: 'min-height:0' }); e.status = h('div.status');
   e.contentTab = h('button.tab', { onclick: () => openBottom('content') }, 'Content Browser'); e.logTab = h('button.tab', { onclick: showLog }, 'Output Log'); e.liveTab = h('button.tab', { title: 'What the scripts hold while the game plays', onclick: () => openBottom('live') }, 'Variables'); e.perfTab = h('button.tab', { title: 'Where the time of each frame goes', onclick: () => openBottom('perf') }, 'Performance'); e.animTab = h('button.tab', { hidden: sector(), onclick: () => { if (S.tab === '#assets') setTab('viewport'); openBottom('anim'); } }, 'Animation');
   e.page = h('div.page', { hidden: true }); const stage = h('div.stage', {}, e.viewBox, e.playbox, e.codeBox, e.page);
@@ -827,7 +829,7 @@ function build() {
 }
 const shared = {};
 function splitters(root) {
-  const v = h('div.split.v'), z = h('div.split.h'); root.append(v, z); const size = (k, d) => +localStorage['atera.' + k] || d, NORMAL = { R: 330, B: 220, O: 38, C: 250, I: 300 }; let R = size('right', NORMAL.R), B = size('bottom', NORMAL.B), O = size('outliner', NORMAL.O), C = size('reference', NORMAL.C), I = size('inspect', NORMAL.I); const o = h('div.split.h.in'), c = h('div.split.v.in'), i = ed.inspGrip = h('div.split.v.in', { hidden: true }), side = root.querySelector('.side'); side.append(o); ed.codeBox.append(c); ed.page.parentElement.append(i);
+  const v = h('div.split.v'), z = h('div.split.h'); root.append(v, z); const size = (k, d) => +localStorage['atera.' + k] || d, NORMAL = { R: 330, B: 220, O: 38, C: 250, I: 300 }; let R = size('right', NORMAL.R), B = size('bottom', NORMAL.B), O = size('outliner', NORMAL.O), C = size('reference', NORMAL.C), I = size('inspect', NORMAL.I); const o = h('div.split.h.in'), c = ed.refGrip = h('div.split.v.in'), i = ed.inspGrip = h('div.split.v.in', { hidden: true }), side = root.querySelector('.side'); side.append(o); ed.codeBox.append(c); ed.page.parentElement.append(i);
   const lay = () => { const wide = innerWidth - (prefs.side ? R : 0); R = Math.max(150, Math.min(innerWidth - 300, R)); B = Math.max(29, Math.min(innerHeight - 200, B)); O = Math.max(6, Math.min(92, O)); C = Math.max(110, Math.min(wide - 160, C)); I = Math.max(130, Math.min(wide - 200, I)); for (const [k, v, u] of [['outliner', O, '%'], ['reference', C, 'px'], ['inspect', I, 'px']]) { root.style.setProperty('--' + k, v + u); localStorage['atera.' + k] = v; } root.classList.toggle('lowbottom', B < 60); root.style.setProperty('--right', R + 'px'); root.style.setProperty('--bottom', B + 'px'); v.style.cssText = `right:${R - 2}px;top:75px;bottom:26px`; z.style.cssText = `left:0;right:${R + 4}px;bottom:${B + 25}px`; localStorage['atera.right'] = R; localStorage['atera.bottom'] = B; v.hidden = !prefs.side; z.hidden = !prefs.bottom; if (!prefs.side) z.style.right = '0'; if (!prefs.bottom) v.style.bottom = '26px'; };
   ed.lay = (r, b, all) => { R = r ?? R; B = b ?? B; if (all) { O = NORMAL.O; C = NORMAL.C; I = NORMAL.I; } lay(); }; ed.unfold = () => { if (B < 60) ed.lay(undefined, NORMAL.B); };
   for (const [el, back] of [[v, () => { R = NORMAL.R; }], [z, () => { B = B < 60 || B !== NORMAL.B ? NORMAL.B : 29; }], [o, () => { O = NORMAL.O; }], [c, () => { C = NORMAL.C; }], [i, () => { I = NORMAL.I; }]]) { el.title = 'Drag to resize, double-click for the normal size'; el.setAttribute('role', 'separator'); el.ondblclick = () => { back(); lay(); }; }

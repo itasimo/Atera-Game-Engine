@@ -1,7 +1,7 @@
 // AteraScript editor: highlighting, completion that knows the scene, and live compile errors.
 import { basicSetup, EditorView } from 'codemirror';
 import { EditorState, StateField, Compartment, Prec } from '@codemirror/state';
-import { keymap, hoverTooltip, showTooltip } from '@codemirror/view';
+import { keymap, lineNumbers, hoverTooltip, showTooltip } from '@codemirror/view';
 import { indentWithTab } from '@codemirror/commands';
 import { StreamLanguage, HighlightStyle, syntaxHighlighting, indentUnit, indentService } from '@codemirror/language';
 import { autocompletion, acceptCompletion, completionStatus, snippetCompletion as snip } from '@codemirror/autocomplete';
@@ -37,8 +37,10 @@ const lang = StreamLanguage.define({
 });
 const style = HighlightStyle.define([{ tag: T.keyword, color: '#ff8f6b' }, { tag: T.typeName, color: '#ffc66d' }, { tag: T.string, color: '#9ecb7a' }, { tag: T.number, color: '#7cc4f5' }, { tag: T.atom, color: '#d9a0f0' }, { tag: T.comment, color: '#6f767f', fontStyle: 'italic' }, { tag: T.propertyName, color: '#a8d1e8' }, { tag: T.special(T.variableName), color: '#ffd84d' }, { tag: T.standard(T.variableName), color: '#82aaff' }, { tag: T.variableName, color: '#e4e6e9' }, { tag: T.operator, color: '#a9afb6' }]);
 const theme = EditorView.theme({
-  '&': { height: '100%', background: '#141416', color: '#e4e6e9', fontSize: 'var(--code, 13.5px)' }, '.cm-scroller': { fontFamily: '"Cascadia Code", Consolas, ui-monospace, monospace', lineHeight: '1.6' }, '.cm-gutters': { background: '#141416', color: '#5b6068', border: 'none' }, '.cm-activeLine, .cm-activeLineGutter': { background: '#1d1e22' },
-  '.cm-cursor': { borderLeftColor: '#ff8a3d' }, '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': { background: '#37424f !important' }, '.cm-tooltip': { background: '#26272b', border: '1px solid #3c3e44', color: '#e4e6e9' }, '.cm-tooltip-autocomplete ul li[aria-selected]': { background: '#0b63c4', color: '#fff' }, '.cm-lintRange-error': { backgroundImage: 'none', borderBottom: '2px solid #ff5d5d' }, '.cm-diagnostic-error': { borderLeft: '3px solid #ff5d5d' }
+  '&': { height: '100%', background: '#141416', color: '#e4e6e9', fontSize: 'var(--code, 13.5px)' }, '.cm-scroller': { fontFamily: '"Cascadia Code", Consolas, ui-monospace, monospace', lineHeight: '1.6' }, '.cm-gutters': { background: '#141416', color: '#5b6068', border: 'none' }, '.cm-lineNumbers': { cursor: 'default' }, 
+  // the selection is drawn behind the lines: what colors the line of the cursor must let it be seen
+  '.cm-activeLine': { background: '#ffffff0a' }, '.cm-activeLineGutter': { background: '#1d1e22' },
+  '.cm-cursor': { borderLeftColor: '#ff8a3d' }, '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': { background: '#2b5487 !important' }, '.cm-tooltip': { background: '#26272b', border: '1px solid #3c3e44', color: '#e4e6e9' }, '.cm-tooltip-autocomplete ul li[aria-selected]': { background: '#0b63c4', color: '#fff' }, '.cm-lintRange-error': { backgroundImage: 'none', borderBottom: '2px solid #ff5d5d' }, '.cm-diagnostic-error': { borderLeft: '3px solid #ff5d5d' }
 }, { dark: true });
 
 function complete(cx) {
@@ -75,11 +77,18 @@ function callTip(state, editor) {
   return { pos: c.from, above: true, strictSide: true, create: () => ({ dom: h('div.docs.calltip', {}, h('code.sig', {}, c.name + '(', d.params.map((p, k) => [k ? ', ' : '', h(k === i ? 'b' : 'span', {}, (p.rest ? '…' : '') + p.name + (p.optional ? '?' : '') + (p.type ? ': ' + p.type : ''))]).flat(), ')'), now?.text ? h('p', {}, h('b', {}, raw(now.name)), raw(': ' + now.text)) : null) }) };
 }
 const calls = editor => StateField.define({ create: () => null, update: (v, tr) => { if (!tr.docChanged && !tr.selection) return v; const typed = tr.isUserEvent('input') || tr.isUserEvent('delete'); return v || typed ? callTip(tr.state, editor) : null; }, provide: f => showTooltip.from(f) });
+/** On the numbers of the lines: a click selects the line, a drag or Shift more of them. */
+const wholeLines = lineNumbers({ domEventHandlers: { mousedown: (v, line, e) => {
+  if (e.button) return false; e.preventDefault(); const doc = () => v.state.doc, main = v.state.selection.main, back = main.anchor > main.head, a = doc().lineAt(e.shiftKey ? back ? Math.max(main.from, main.anchor - 1) : main.anchor : line.from);
+  const to = b => { const up = b.from < a.from; v.dispatch({ selection: up ? { anchor: Math.min(a.to + 1, doc().length), head: b.from } : { anchor: a.from, head: Math.min(b.to + 1, doc().length) }, userEvent: 'select.pointer' }); };
+  const go = m => { if (!(m.buttons & 1)) return stop(); to(doc().lineAt(v.lineBlockAtHeight(m.clientY - v.documentTop).from)); }, stop = () => { removeEventListener('mousemove', go); removeEventListener('mouseup', stop); };
+  to(doc().lineAt(line.from)); v.focus(); addEventListener('mousemove', go); addEventListener('mouseup', stop); return true;
+} } });
 const wrap = new Compartment(), wrapping = () => prefs.wrap ? EditorView.lineWrapping : [];
 export class CodeEditor {
   constructor(host, onChange, keys = {}) { this.host = host; this.keys = keys; this.onChange = onChange; this.states = new Map(); this.view = null; this.name = null; }
   make(doc) {
-    return EditorState.create({ doc, extensions: [Prec.highest(keymap.of([{ key: 'Tab', run: tab }])), hover(this), calls(this), Prec.high(keymap.of([{ key: 'F12', run: v => this.ask('go', v) }, { key: 'F2', run: v => this.ask('rename', v) }, { key: 'Shift-F12', run: v => this.ask('uses', v) }, { key: 'Escape', run: v => this.hush(v) }])), EditorView.domEventHandlers({ mousedown: (e, v) => { if (!(e.ctrlKey || e.metaKey) || e.button) return false; const at = v.posAtCoords({ x: e.clientX, y: e.clientY }); if (at == null || !this.keys.go?.(this.name, at)) return false; e.preventDefault(); return true; } }), basicSetup, wrap.of(wrapping()), keymap.of([indentWithTab]), indentUnit.of('  '), lang, indentService.of((cx, pos) => { const l = cx.state.doc.lineAt(pos); let p = l.number > 1 ? cx.state.doc.line(l.number - 1) : null; if (!p) return 0; const ind = /^ */.exec(p.text)[0].length; return Math.max(0, ind + (/\{\s*(\/\/.*)?$/.test(p.text) ? 2 : 0) - (/^\s*\}/.test(l.text) ? 2 : 0)); }), syntaxHighlighting(style), theme, autocompletion({ override: [complete], interactionDelay: 0, activateOnTypingDelay: 0 }), EditorView.updateListener.of(u => { if (u.docChanged && !this.quiet) this.onChange(this.name, u.state.doc.toString()); })] });
+    return EditorState.create({ doc, extensions: [Prec.highest(keymap.of([{ key: 'Tab', run: tab }])), hover(this), calls(this), Prec.high(keymap.of([{ key: 'F12', run: v => this.ask('go', v) }, { key: 'F2', run: v => this.ask('rename', v) }, { key: 'Shift-F12', run: v => this.ask('uses', v) }, { key: 'Escape', run: v => this.hush(v) }])), EditorView.domEventHandlers({ mousedown: (e, v) => { if (!(e.ctrlKey || e.metaKey) || e.button) return false; const at = v.posAtCoords({ x: e.clientX, y: e.clientY }); if (at == null || !this.keys.go?.(this.name, at)) return false; e.preventDefault(); return true; } }), wholeLines, basicSetup, wrap.of(wrapping()), keymap.of([indentWithTab]), indentUnit.of('  '), lang, indentService.of((cx, pos) => { const l = cx.state.doc.lineAt(pos); let p = l.number > 1 ? cx.state.doc.line(l.number - 1) : null; if (!p) return 0; const ind = /^ */.exec(p.text)[0].length; return Math.max(0, ind + (/\{\s*(\/\/.*)?$/.test(p.text) ? 2 : 0) - (/^\s*\}/.test(l.text) ? 2 : 0)); }), syntaxHighlighting(style), theme, autocompletion({ override: [complete], interactionDelay: 0, activateOnTypingDelay: 0 }), EditorView.updateListener.of(u => { if (u.docChanged && !this.quiet) this.onChange(this.name, u.state.doc.toString()); })] });
   }
   ask(what, view) { this.keys[what]?.(this.name, view.state.selection.main.head); return true; }
   /** Esc takes the arguments away, if the list of completions is closed. */

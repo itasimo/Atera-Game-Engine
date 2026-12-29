@@ -34,14 +34,18 @@ export function menu(x, y, items) {
   setTimeout(() => { const off = e => { if (!m.contains(e.target)) { m.remove(); removeEventListener('pointerdown', off, true); } }; addEventListener('pointerdown', off, true); });
   return m;
 }
+/** A key that closed a dialog can still be down, and the button that opened the dialog has the focus again: Enter must not press it. */
+function release() { const off = e => { if (e.repeat && e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); } }; const early = { capture: true }; addEventListener('keydown', off, early); addEventListener('keyup', () => removeEventListener('keydown', off, early), { capture: true, once: true }); }
+/** Enter in a field is a button of its dialog. */
+export function enter(field, button) { field.addEventListener('keydown', e => { if (e.key !== 'Enter' || e.isComposing) return; e.preventDefault(); if (e.repeat) return; release(); field.closest('dialog').close(button); }); return field; }
 export function dialog(title, body, buttons) {
   return new Promise(ok => {
-    const d = h('dialog', {}, h('h3', {}, title), body, h('div.row.end', {}, buttons.map((b, i) => h('button.btn' + (i === buttons.length - 1 ? '.primary' : ''), { onclick: () => { d.close(b); } }, b))));
+    const d = h('dialog', {}, h('h3', {}, title), body, h('div.row.end', {}, buttons.map((b, i) => h('button.btn' + (i === buttons.length - 1 ? '.primary' : ''), { onclick: () => { release(); d.close(b); } }, b))));
     d.addEventListener('close', () => { d.remove(); ok(d.returnValue || null); }); document.body.append(d); d.showModal();
   });
 }
 export async function ask(title, value = '') {
-  const i = h('input.field', { value }); i.addEventListener('keydown', e => { if (e.key === 'Enter') i.closest('dialog').close('OK'); });
+  const i = enter(h('input.field', { value }), 'OK');
   const p = dialog(title, i, ['Cancel', 'OK']); i.select(); return (await p) === 'OK' ? i.value.trim() : null;
 }
 export function toast(text, bad) { const t = h('div.toast' + (bad ? '.bad' : ''), { role: 'status' }, text); document.body.append(t); setTimeout(() => t.remove(), bad ? 6000 : 3200); }

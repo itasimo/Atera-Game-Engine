@@ -221,6 +221,7 @@ export default {
   'Close ': 'Chiudi ',
   'Close first steps': 'Chiudi i primi passi',
   'Close the tutorial': 'Chiudi il tutorial',
+  'Close this list': 'Chiudi questo elenco',
   'Close. It comes back from the Help menu.': 'Chiudi. Torna dal menu Aiuto.',
   'Closer than': 'Più vicino di',
   'Clouds': 'Nuvole',
