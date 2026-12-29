@@ -28,13 +28,15 @@ let m1 = 0, m3 = 0, m4 = 0, m5 = 0, m6 = 0, m7 = 0, m8 = 0, m9 = 0;
 let a1 = 0, a2 = 0, a3 = 0, a4 = 0, a5 = 0, a6 = 0, a7 = 0, a8 = 0, a9 = 0, b1 = 0, b2 = 0, b3 = 0;
 let ex = 0, ey = 0, ez = 0, lx = 0, ly = 0, lz = 0, mat = 0, glo = 0;
 let w1 = 0, w2 = 0, w3 = 0;
+// the camera never tilts sideways, so y' = depth * hor + height * tall: how high a corner is on the screen comes from its depth and its height only
+let hor = 0, tall = 0;
 // costume numbers, kept in variables: a number written in the block is a text for Scratch, that looks for a costume with that name
 let none = 1, zDirty = 0, nmov = 0;
 let at_ = 0, rowIds = 0;
 let nv = 0, nf = 0, b = 0, drawn = 0;
 let nq = 0, haze_ = 0, foggy = 0, direct = 0, least = 0, most = 0, nt = 0, tick = 0;
 let lampKey = '', born = 0;
-let polyX = [], polyY = [], polyZ = [], polyU = [], polyV = [], polyW = [];
+let polyX = [], polyY = [], polyZ = [];
 let near_ids = [];
 let wideX = 0, wideY = 0, mist = 0, ox = 0, oy = 0, oz = 0, off = 0, pal = 0, hand = 1, lr = 0, lg = 0, lb = 0;
 
@@ -44,7 +46,7 @@ function reset() {
     $put(oRX, i, $at(iRX, i)); $put(oRY, i, $at(iRY, i)); $put(oRZ, i, $at(iRZ, i));
     $put(oSX, i, $at(iSX, i)); $put(oSY, i, $at(iSY, i)); $put(oSZ, i, $at(iSZ, i));
     $put(oVis, i, $at(iVis, i)); $put(oMat, i, 0); $put(oGround, i, 0); $put(oLive, i, $at(iLive, i));
-    if (ROUND) $put(oUX, i, 1e9);
+    if (ROUND) { $put(oUX, i, 1e9); $put(oUS, i, 0); }
     if (SPRITES) $put(oPic, i, $at(iPic, i));
     if (DYN) { $put(oPow, i, $at(iPow, i)); $put(oLC, i, $at(iLC, i)); }
   }
@@ -56,6 +58,8 @@ function reset() {
   if (VOICES) soundReset();
   if (HUES) hueReset();
   if (PARTS) partsReset();
+  for (let i = 1; i <= oAt.length; i++) $put(oAt, i, 0);
+  view = 1; sameF = 0; held = 0;
   tick = 0; born = 0;
   lampKey = 'new';
 }
@@ -174,22 +178,25 @@ function fillQuad(x1, y1, x2, y2, x3, y3, x4, y4) {
 function quad(x1, y1, x2, y2, x3, y3, x4, y4) { fillQuad(x1, y1, x2, y2, x3, y3, x4, y4); }
 
 // ------------------------------------------------------------------ clipping (only for faces that touch the near plane)
-function clipPlane(px, py, pz, qx, qy, qz, A, B, C, D) {
+let base = 0, outN = 0, outL = 0, outR = 0, outB = 0, outT = 0;
+/** Cut the polygon, whose corners come after "base" in the lists: the new one is written after it. */
+function clipPlane(A, B, C, D) {
   "inline";
-  qx.length = 0; qy.length = 0; qz.length = 0;
-  const n = px.length;
-  let j = n, dj = $at(px, n) * A + $at(py, n) * B + $at(pz, n) * C + D;
-  for (let i = 1; i <= n; i++) {
-    const di = $at(px, i) * A + $at(py, i) * B + $at(pz, i) * C + D;
+  const n = polyX.length;
+  let i = base, j = n, dj = $at(polyX, n) * A + $at(polyY, n) * B + $at(polyZ, n) * C + D;
+  $repeat(n - base, () => {
+    i += 1;
+    const di = $at(polyX, i) * A + $at(polyY, i) * B + $at(polyZ, i) * C + D;
     if ((di > 0) != (dj > 0)) {
       const t = dj / (dj - di);
-      qx.push($at(px, j) + t * ($at(px, i) - $at(px, j)));
-      qy.push($at(py, j) + t * ($at(py, i) - $at(py, j)));
-      qz.push($at(pz, j) + t * ($at(pz, i) - $at(pz, j)));
+      polyX.push($at(polyX, j) + t * ($at(polyX, i) - $at(polyX, j)));
+      polyY.push($at(polyY, j) + t * ($at(polyY, i) - $at(polyY, j)));
+      polyZ.push($at(polyZ, j) + t * ($at(polyZ, i) - $at(polyZ, j)));
     }
-    if (di > 0) { qx.push($at(px, i)); qy.push($at(py, i)); qz.push($at(pz, i)); }
+    if (di > 0) { polyX.push($at(polyX, i)); polyY.push($at(polyY, i)); polyZ.push($at(polyZ, i)); }
     dj = di; j = i;
-  }
+  });
+  base = n;
 }
 /** z: depth, as a position in the tables. Faces of a solid object never cover each other: they need no sorting. */
 function where(z) {
@@ -204,25 +211,38 @@ function enqueue(f) {
 }
 function loadCorner(v) {
   "inline";
-  polyX.push($at(sx, v) * $at(cz, v)); polyY.push($at(sy, v) * $at(cz, v)); polyZ.push($at(cz, v));
+  const z = $at(cz, v), x = $at(sx, v) * z, y = $at(sy, v) * z;
+  polyX.push(x); polyY.push(y); polyZ.push(z);
+  if (z <= NEAR) outN += 1;
+  if (x + 250 * z <= 0) outL += 1;
+  if (250 * z - x <= 0) outR += 1;
+  if (y + 190 * z <= 0) outB += 1;
+  if (190 * z - y <= 0) outT += 1;
 }
 function clipFace(f) {
   polyX.length = 0; polyY.length = 0; polyZ.length = 0;
+  base = 0; outN = 0; outL = 0; outR = 0; outB = 0; outT = 0;
   loadCorner($at(fa, f)); loadCorner($at(fb, f)); loadCorner($at(fc, f));
   if ($at(fd, f) > 0) loadCorner($at(fd, f));
-  clipPlane(polyX, polyY, polyZ, polyU, polyV, polyW, 0, 0, 1, -NEAR);
-  clipPlane(polyU, polyV, polyW, polyX, polyY, polyZ, 1, 0, 250, 0);
-  clipPlane(polyX, polyY, polyZ, polyU, polyV, polyW, -1, 0, 250, 0);
-  clipPlane(polyU, polyV, polyW, polyX, polyY, polyZ, 0, 1, 190, 0);
-  clipPlane(polyX, polyY, polyZ, polyU, polyV, polyW, 0, -1, 190, 0);
-  const n = polyU.length;
+  // a side with all the corners inside cuts nothing, and one with all of them outside leaves nothing
+  let n = polyX.length;
+  if (outN < n && outL < n && outR < n && outB < n && outT < n) {
+  if (outN) clipPlane(0, 0, 1, -NEAR);
+  if (outL) clipPlane(1, 0, 250, 0);
+  if (outR) clipPlane(-1, 0, 250, 0);
+  if (outB) clipPlane(0, 1, 190, 0);
+  if (outT) clipPlane(0, -1, 190, 0);
+  }
+  else base = n;
+  n = polyX.length - base;
   if (n > 2) {
     if (nv + n < VMAX) if (nf + 4 < FMAX) {
       let z = 0;
       for (let i = 1; i <= n; i++) {
-        z += $at(polyW, i);
-        $put(sx, nv + i, $at(polyU, i) / $at(polyW, i));
-        $put(sy, nv + i, $at(polyV, i) / $at(polyW, i));
+        const w = $at(polyZ, base + i);
+        z += w;
+        $put(sx, nv + i, $at(polyX, base + i) / w);
+        $put(sy, nv + i, $at(polyY, base + i) / w);
       }
       where(z / n * DEPTH1 + 1);
       let i = 2, r = 0; const f0 = nf + 1;
@@ -262,12 +282,12 @@ function light(f, moving) {
 }
 function insertTri(f, va, vb, vc) {
   "inline";
-  where(($at(cz, va) + $at(cz, vb) + $at(cz, vc)) * DEPTH3);
+  if (FOG ? foggy || direct == 0 : direct == 0) where(($at(cz, va) + $at(cz, vb) + $at(cz, vc)) * DEPTH3);
   enqueue(f);
 }
 function insertQuad(f, va, vb, vc, vd) {
   "inline";
-  where(($at(cz, va) + $at(cz, vb) + $at(cz, vc) + $at(cz, vd)) * DEPTH4);
+  if (FOG ? foggy || direct == 0 : direct == 0) where(($at(cz, va) + $at(cz, vb) + $at(cz, vc) + $at(cz, vd)) * DEPTH4);
   enqueue(f);
 }
 /** Light the face and queue it unless it is completely off screen. */
@@ -327,6 +347,18 @@ function facesNearOf(count, isQuad, seen) {
   "inline";
   $repeat(count, () => { at_ += 1; const f = $at(vset, at_); faceNear(f, isQuad, false, seen); });
 }
+/** Corners that are already in world space, or of an object that is not tilted: x has no height in it, y nothing else. */
+function upright(first, count, r1, r3, r5, r7, r8, r9, tx, ty, tz) {
+  "inline";
+  let i = first, z = 0;
+  $repeat(count, () => {
+    z = $at(vx, i) * r7 + $at(vy, i) * r8 + $at(vz, i) * r9 + tz;
+    $put(cz, i, z);
+    $put(sx, i, ($at(vx, i) * r1 + $at(vz, i) * r3 + tx) / z);
+    $put(sy, i, ($at(vy, i) * r5 + ty) / z + hor);
+    i += 1;
+  });
+}
 function transform(first, count, r1, r2, r3, r4, r5, r6, r7, r8, r9, tx, ty, tz) {
   "inline";
   let i = first, z = 0;
@@ -338,17 +370,34 @@ function transform(first, count, r1, r2, r3, r4, r5, r6, r7, r8, r9, tx, ty, tz)
     i += 1;
   });
 }
-/** Project a list of corners of a static object. */
+// view: a number for each place of the camera. held: for how many frames it has been still. kept: the corners of this object are already where they have to be
+let view = 0, held = 0, kept = 0, sameX = 0, sameY = 0, sameZ = 0, sameYaw = 0, samePitch = 0, sameF = 0;
+/** Project a list of corners of a static object, unless the camera and the object are where they were when it was done. */
 function corners() {
-  "inline";
+  if (kept) { at_ += 1; at_ += $at(vset, at_) * 2 + 1; at_ += $at(vset, at_); }
+  else {
+  // two at a time where they are one above the other: only their heights are different
+  at_ += 1;
+  $repeat($at(vset, at_), () => {
+    const i = $at(vset, at_ + 1), across = $at(vx, i) * m1 + $at(vz, i) * m3 + w1, away = $at(vx, i) * m7 + $at(vz, i) * m9 + w3, z = $at(vy, i) * m8 + away;
+    at_ += 2;
+    $put(cz, i, z);
+    $put(sx, i, across / z);
+    $put(sy, i, ($at(vy, i) * tall + w2) / z + hor);
+    const j = $at(vset, at_), y = $at(vy, j) * m8 + away;
+    $put(cz, j, y);
+    $put(sx, j, across / y);
+    $put(sy, j, ($at(vy, j) * tall + w2) / y + hor);
+  });
   at_ += 1;
   $repeat($at(vset, at_), () => {
     at_ += 1;
     const i = $at(vset, at_), z = $at(vx, i) * m7 + $at(vy, i) * m8 + $at(vz, i) * m9 + w3;
     $put(cz, i, z);
     $put(sx, i, ($at(vx, i) * m1 + $at(vz, i) * m3 + w1) / z);
-    $put(sy, i, ($at(vx, i) * m4 + $at(vy, i) * m5 + $at(vz, i) * m6 + w2) / z);
+    $put(sy, i, ($at(vy, i) * tall + w2) / z + hor);
   });
+  }
 }
 /** Draw only the faces of a static object that the part of the level where the camera is can see (written by hidden() in bake.js). */
 function emitSet(p, close, border) {
@@ -361,11 +410,11 @@ function emitSet(p, close, border) {
     at_ += 1;
     $repeat($at(vset, at_), () => {
       const f0 = $at(vset, at_ + 1);
-      at_ += 1;
+      at_ += 2;
       if ($at(fnx, f0) * camX + $at(fny, f0) * camY + $at(fnz, f0) * camZ > $at(fnd, f0)) {
         corners();
         at_ += 1; if (close) facesNearOf($at(vset, at_), true, true); else facesOf($at(vset, at_), true, border, true);
-      } else { at_ += 1; at_ += $at(vset, at_) + 1; at_ += $at(vset, at_); }
+      } else at_ += $at(vset, at_);
     });
   }
 }
@@ -376,7 +425,7 @@ function groups(g, border, close) {
   $repeat($at(oPN, g), () => {
     const f0 = $at(pQ0, p);
     if ($at(fnx, f0) * camX + $at(fny, f0) * camY + $at(fnz, f0) * camZ > $at(fnd, f0)) {
-      transform($at(pV0, p), $at(pVN, p), m1, 0, m3, m4, m5, m6, m7, m8, m9, w1, w2, w3);
+      if (kept == 0) upright($at(pV0, p), $at(pVN, p), m1, m3, tall, m7, m8, m9, w1, w2, w3);
       if (close) facesNear(f0, $at(pQN, p), true, false, true); else faces(f0, $at(pQN, p), true, false, border, true);
     }
     p += 1;
@@ -513,7 +562,7 @@ function far(b, kx, ky) {
     const x = m1 * px + m3 * pz;
     if (Math.abs(x) - R * kx < 240 * zc) {
       if ((ADAPT ? zc * detail : zc) > $at(kD, b)) {
-        const y = m4 * px + m5 * py + m6 * pz;
+        const y = hor * zc + tall * py;
         if (Math.abs(y) - R * ky < 180 * zc) {
           nf += 1; nv += 1;
           $put(sx, nv, x / zc); $put(sy, nv, y / zc); $put(cz, nv, zc);
@@ -755,7 +804,7 @@ function side(first, turn, px, py, pz) {
 function picture(o, turn, bright, R, px, py, pz, zc) {
   "inline";
   nf += 1; nv += 1;
-  $put(sx, nv, (m1 * px + m3 * pz) / zc); $put(sy, nv, (m4 * px + m5 * py + m6 * pz) / zc);
+  $put(sx, nv, (m1 * px + m3 * pz) / zc); $put(sy, nv, tall * py / zc + hor);
   $put(fa, nf, nv); $put(fb, nf, $at(impAt, side($at(oImp, o), turn, px, py, pz))); $put(fc, nf, R * 2 * F / zc); $put(fd, nf, -1);
   if (BRIGHTS) $put(shade, nf, bright);
   where(zc * DEPTH1 + 1);
@@ -782,7 +831,16 @@ function topOf(s, x, y, z) {
 }
 /** A round shadow on the highest solid thing below o. zo: how far the farthest part of o is. */
 function roundShadow(o, zo) {
-  const x = $at(oX, o), y = $at(oY, o), z = $at(oZ, o);
+  let size = $at(oUS, o), high = $at(oUH, o);
+  const x = $at(oX, o), z = $at(oZ, o);
+  if (size == 0) { // for what never moves this is done once
+  const y = $at(oY, o), foot = y + ($at(cY, o) - $at(hY, o)) * $at(oSY, o);
+  size = ($at(hX, o) * $at(oSX, o) + $at(hZ, o) * $at(oSZ, o)) * 0.85;
+  if (NMOVE > 0 || $at(oDyn, o)) {
+    // wherever the ground is, not farther than FADE below its feet: is any place there in view, and near enough?
+    const dx = x - camX, dz = z - camZ, d = m7 * dx + m8 * (foot - FADE / 2 - camY) + m9 * dz, reach = size + FADE + Math.abs(y - foot);
+    if (d < -reach || (d - reach) * 2 > size * F || Math.abs(m1 * dx + m3 * dz) - 240 * d > reach * (F + 240)) return;
+  }
   if (NMOVE > 0 || x != $at(oUX, o) || z != $at(oUZ, o) || y != $at(oUY, o)) { // still where it was: nothing to look for
     under = -1e9; slopeX = 0; slopeY = 1; slopeZ = 0;
     if (NFIXED) {
@@ -795,12 +853,14 @@ function roundShadow(o, zo) {
     for (let i = 1; i <= NMOVE; i++) { const s = $at(solMove, i); if (s != o) topOf(s, x, y, z); }
     $put(oUnder, o, under); $put(oUX, o, x); $put(oUY, o, y); $put(oUZ, o, z); $put(oUA, o, slopeX); $put(oUB, o, slopeY); $put(oUC, o, slopeZ);
   }
-  const g = $at(oUnder, o), high = y + ($at(cY, o) - $at(hY, o)) * $at(oSY, o) - g; // the higher it is, the lighter the shadow
+  high = foot - $at(oUnder, o); // the higher it is, the lighter the shadow
+  if (NMOVE == 0) if ($at(oDyn, o) == 0) { $put(oUS, o, size); $put(oUH, o, high); }
+  }
   if (high < FADE) {
-    const px = x - camX, py = g - camY, pz = z - camZ, zc = m7 * px + m8 * py + m9 * pz;
-    if (zc > SAFE_NEAR) if (zc < camFar) {
-      const r = ($at(hX, o) * $at(oSX, o) + $at(hZ, o) * $at(oSZ, o)) * 0.85 * F / zc, a = (m1 * px + m3 * pz) / zc, c = (m4 * px + m5 * py + m6 * pz) / zc;
-      if (r > 2) if (Math.abs(a) < 240 + r) if (Math.abs(c) < 180 + r) {
+    const px = x - camX, py = $at(oUnder, o) - camY, pz = z - camZ, zc = m7 * px + m8 * py + m9 * pz;
+    if (zc > SAFE_NEAR) if (zc < camFar) if (size * F > 2 * zc) {
+      const r = size * F / zc, a = (m1 * px + m3 * pz) / zc;
+      if (Math.abs(a) < 240 + r) { const c = tall * py / zc + hor; if (Math.abs(c) < 180 + r) {
         const facing = -(px * $at(oUA, o) + py * $at(oUB, o) + pz * $at(oUC, o)) / Math.sqrt(px * px + py * py + pz * pz);
         if (facing > 0.02) {
           nf += 1; nv += 1;
@@ -810,7 +870,7 @@ function roundShadow(o, zo) {
           where((zc > zo ? zc : zo) * DEPTH1 + 1);
           enqueue(nf);
         }
-      }
+      } }
     }
   }
 }
@@ -1047,12 +1107,20 @@ function render() {
   if (PARTS && ADAPT) crowd();
   // camera matrix, rows already multiplied by the focal length
   F = 240 / $tan(camFov / 2);
-  const cp = $cos(camPitch), sp = $sin(camPitch), cy = $cos(camYaw), sy_ = $sin(camYaw);
+  let cp = $cos(camPitch);
+  if (Math.abs(cp) < 1e-6) cp = 1e-6; // straight up or down
+  const sp = $sin(camPitch), cy = $cos(camYaw), sy_ = $sin(camYaw);
   m1 = cy * F; m3 = -sy_ * F;
   m4 = -sy_ * sp * F; m5 = cp * F; m6 = -cy * sp * F;
   m7 = sy_ * cp; m8 = sp; m9 = cy * cp;
+  tall = F / cp; hor = -sp * tall;
+  if (camX != sameX || camY != sameY || camZ != sameZ || camYaw != sameYaw || camPitch != samePitch || F != sameF) {
+    sameX = camX; sameY = camY; sameZ = camZ; sameYaw = camYaw; samePitch = camPitch; sameF = F;
+    if (ADAPT && TEX) if (held) found = 1e9; // it takes longer because the camera moves again: this does not say that there is more to paint
+    view += 1; held = 0;
+  } else held += 1;
   const kx = Math.sqrt(F * F + 57600), ky = Math.sqrt(F * F + 32400);
-  w1 = -(m1 * camX + m3 * camZ); w2 = -(m4 * camX + m5 * camY + m6 * camZ); w3 = -(m7 * camX + m8 * camY + m9 * camZ);
+  w1 = -(m1 * camX + m3 * camZ); w2 = -tall * camY; w3 = -(m7 * camX + m8 * camY + m9 * camZ);
   nv = NV; nf = NF; drawn = 0;
   if (TEX) { wideX = kx; wideY = ky; }
 
@@ -1085,11 +1153,11 @@ function render() {
       if (SPRITES) if ($at(oPic, o) > 0) R = $at(picR, $at(oPic, o)) * Math.abs($at(oSY, o));
       if (TRAILS) if ($at(oPt, o) > 0) R += $at(oPtE, o);
       if (zc > NEAR - R) if (zc - R < camFar) if (R * F > 0.8 * zc) { // in front, near enough, bigger than a pixel
-        const xc = Math.abs(m1 * px + m3 * pz);
-        if (xc - R * kx < 240 * zc) {
-          const yc = Math.abs(m4 * px + m5 * py + m6 * pz);
-          if (yc - R * ky < 180 * zc) {
-            const border = xc + R * kx > 240 * zc || yc + R * ky > 180 * zc;
+        const xc = Math.abs(m1 * px + m3 * pz) - 240 * zc; // how far its middle is outside the border
+        if (xc < R * kx) {
+          const yc = Math.abs(hor * zc + tall * py) - 180 * zc;
+          if (yc < R * ky) {
+            const border = xc + R * kx > 0 || yc + R * ky > 0;
             if (FOG) if (direct) { foggy = zc + R > FOGZ; haze_ = 0; }
             let g = o;
             const zq = ADAPT ? zc * detail : zc; // on a slow computer things count as farther than they are
@@ -1108,22 +1176,6 @@ function render() {
               if (DYN) lampsOn(o);
               picture(o, $at(oRY, o), glo * $at(oImpB, o), R, px, py, pz, zc);
             } else if ($at(oDyn, o)) {
-              const cy1 = $cos($at(oRY, o)), sy1 = $sin($at(oRY, o));
-              let r1 = cy1, r2 = 0, r3 = sy1, r4 = 0, r5 = 1, r6 = 0, r7 = -sy1, r8 = 0, r9 = cy1;
-              if (Math.abs($at(oRX, o)) + Math.abs($at(oRZ, o)) > 0) {
-                const cx1 = $cos($at(oRX, o)), sx1 = $sin($at(oRX, o)), cz1 = $cos($at(oRZ, o)), sz1 = $sin($at(oRZ, o));
-                const c1 = cy1 * sx1, c2 = sy1 * sx1;
-                r1 = cy1 * cz1 - c2 * sz1; r2 = -cy1 * sz1 - c2 * cz1; r3 = sy1 * cx1;
-                r4 = cx1 * sz1; r5 = cx1 * cz1; r6 = sx1;
-                r7 = -sy1 * cz1 - c1 * sz1; r8 = sy1 * sz1 - c1 * cz1; r9 = cy1 * cx1;
-              }
-              const s1 = $at(oSX, o), s2 = $at(oSY, o), s3 = $at(oSZ, o);
-              a1 = (m1 * r1 + m3 * r7) * s1; a2 = (m1 * r2 + m3 * r8) * s2; a3 = (m1 * r3 + m3 * r9) * s3;
-              a4 = (m4 * r1 + m5 * r4 + m6 * r7) * s1; a5 = (m4 * r2 + m5 * r5 + m6 * r8) * s2; a6 = (m4 * r3 + m5 * r6 + m6 * r9) * s3;
-              a7 = (m7 * r1 + m8 * r4 + m9 * r7) * s1; a8 = (m7 * r2 + m8 * r5 + m9 * r8) * s2; a9 = (m7 * r3 + m8 * r6 + m9 * r9) * s3;
-              b1 = m1 * px + m3 * pz; b2 = m4 * px + m5 * py + m6 * pz; b3 = zc;
-              // eye and sun in object space: every face test becomes a single dot product
-              ex = -(px * r1 + py * r4 + pz * r7) / s1; ey = -(px * r2 + py * r5 + pz * r8) / s2; ez = -(px * r3 + py * r6 + pz * r9) / s3;
               // the parts of one thing have the same light
               let by = o;
               if (ATT) if ($at(oPar, o) > 0) by = $at(oPar, o);
@@ -1133,15 +1185,37 @@ function render() {
                 if (DYN) lampsOn(by);
                 if (ATT) { litBy = by; litX = lx; litY = ly; litZ = lz; litGlow = glo; }
               } else { lx = litX; ly = litY; lz = litZ; glo = litGlow; }
-              const wx = lx, wy = ly, wz = lz;
-              lx = wx * r1 + wy * r4 + wz * r7; ly = wx * r2 + wy * r5 + wz * r8; lz = wx * r3 + wy * r6 + wz * r9;
               mat = $at(oMat, o);
-              transform($at(oV0, g), $at(oVN, g), a1, a2, a3, a4, a5, a6, a7, a8, a9, b1, b2, b3);
+              const cy1 = $cos($at(oRY, o)), sy1 = $sin($at(oRY, o)), s1 = $at(oSX, o), s2 = $at(oSY, o), s3 = $at(oSZ, o);
+              if (Math.abs($at(oRX, o)) + Math.abs($at(oRZ, o)) > 0) {
+                const cx1 = $cos($at(oRX, o)), sx1 = $sin($at(oRX, o)), cz1 = $cos($at(oRZ, o)), sz1 = $sin($at(oRZ, o));
+                const c1 = cy1 * sx1, c2 = sy1 * sx1;
+                const r1 = cy1 * cz1 - c2 * sz1, r2 = -cy1 * sz1 - c2 * cz1, r3 = sy1 * cx1,
+                  r4 = cx1 * sz1, r5 = cx1 * cz1, r6 = sx1, r7 = -sy1 * cz1 - c1 * sz1, r8 = sy1 * sz1 - c1 * cz1, r9 = cy1 * cx1;
+                a1 = (m1 * r1 + m3 * r7) * s1; a2 = (m1 * r2 + m3 * r8) * s2; a3 = (m1 * r3 + m3 * r9) * s3;
+                a4 = (m4 * r1 + m5 * r4 + m6 * r7) * s1; a5 = (m4 * r2 + m5 * r5 + m6 * r8) * s2; a6 = (m4 * r3 + m5 * r6 + m6 * r9) * s3;
+                a7 = (m7 * r1 + m8 * r4 + m9 * r7) * s1; a8 = (m7 * r2 + m8 * r5 + m9 * r8) * s2; a9 = (m7 * r3 + m8 * r6 + m9 * r9) * s3;
+                b1 = m1 * px + m3 * pz; b2 = m4 * px + m5 * py + m6 * pz; b3 = zc;
+                // eye and sun in object space: every face test becomes a single dot product
+                ex = -(px * r1 + py * r4 + pz * r7) / s1; ey = -(px * r2 + py * r5 + pz * r8) / s2; ez = -(px * r3 + py * r6 + pz * r9) / s3;
+                const wx = lx, wy = ly, wz = lz;
+                lx = wx * r1 + wy * r4 + wz * r7; ly = wx * r2 + wy * r5 + wz * r8; lz = wx * r3 + wy * r6 + wz * r9;
+                transform($at(oV0, g), $at(oVN, g), a1, a2, a3, a4, a5, a6, a7, a8, a9, b1, b2, b3);
+              } else { // only turned, like most things
+                a1 = (m1 * cy1 - m3 * sy1) * s1; a3 = (m1 * sy1 + m3 * cy1) * s3;
+                a7 = (m7 * cy1 - m9 * sy1) * s1; a8 = m8 * s2; a9 = (m7 * sy1 + m9 * cy1) * s3;
+                ex = (pz * sy1 - px * cy1) / s1; ey = -py / s2; ez = -(px * sy1 + pz * cy1) / s3;
+                const wx = lx, wz = lz;
+                lx = wx * cy1 - wz * sy1; lz = wx * sy1 + wz * cy1;
+                upright($at(oV0, g), $at(oVN, g), a1, a3, tall * s2, a7, a8, a9, m1 * px + m3 * pz, tall * py, zc);
+              }
               emitFaces(g, true, zc, R, border);
             } else {
               let hot = 0;
               if (DYN) { hot = $at(oHot, o); if (hot) g = hot; }
               {
+                kept = 1;
+                if ($at(oAt, g) != view) { kept = 0; $put(oAt, g, view); }
                 ex = camX; ey = camY; ez = camZ;
                 // already in world space: the camera matrix is enough (and it never tilts, so x ignores height)
                 if (PVS && (g == o || hot > 0)) {
@@ -1149,7 +1223,7 @@ function render() {
                   if (DYN) if (hot > 0) p = $at(vset, p);
                   if (zc - R > SAFE_NEAR) { if (border) emitSet(p + 0, false, true); else emitSet(p + 0, false, false); } else emitSet(p + 0, true, true);
                 } else {
-                transform($at(oV0, g), $at(oVN, g), m1, 0, m3, m4, m5, m6, m7, m8, m9, w1, w2, w3);
+                if (kept == 0) upright($at(oV0, g), $at(oVN, g), m1, m3, tall, m7, m8, m9, w1, w2, w3);
                 emitFaces(g, false, zc, R, border);
                 }
               }

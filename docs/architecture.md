@@ -109,4 +109,5 @@ It is one option, in *World Settings > Rendering*. Turning it off removes all of
 - `node bench/particles.mjs` does the same for each ready-made emitter.
 - `bench/index.html` measures the time in a browser, with the renderer of Scratch.
 - The tab Performance of the editor (`src/editor/profile.js`) says where the time of each frame goes. In the engine, `$phase('walls', s)` names the block that comes after it, and adds no block to the export: the compiler gives the list of the named blocks beside the project. While the tab is open, the player reads the clock when the VM gets to one of them, in one frame of three. The other two say how long a frame takes without measuring, and the numbers are scaled to that.
+- `node bench/same.mjs save <folder>` before a change of the Polygon engine, `node bench/same.mjs check <folder>` after it: do 7 example games and 16 random ones paint the same? It compares every movement of the pen, color and stamp, with movable boxes put through walls and in front of the camera. An optimisation has to give the same pictures.
 - `npm test` compiles small programs and games, runs them in the Scratch VM and compares the results.

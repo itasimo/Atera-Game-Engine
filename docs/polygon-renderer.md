@@ -98,6 +98,8 @@ x' = (m1·x + m3·z) / depth        depth = m7·x + m8·y + m9·z
 y' = (m4·x + m5·y + m6·z) / depth
 ```
 
+Because it never tilts sideways, `y'` needs only the height and the depth, which is known already: `y' = y·F/cos(pitch) / depth − F·tan(pitch)`. All corners use this, except those of movable objects that are tilted.
+
 ### 1. Order: `arrange`
 Each movable object goes down the tree, one test per plane, to the place where all of it is, or to a plane that goes through it. In that case its centre is not enough: the centre of a player behind a low wall can be higher than the wall. So `between` compares its box with those of the objects on both sides of the plane.
 - If two boxes are apart along an axis, only the one on the side of the camera can cover the other. If they are not apart along any, the side where they are least inside each other decides; for a ramp or a turned box, one of its real sides.
@@ -116,12 +118,12 @@ Where at least two movable objects are in the same place of the tree and one of 
 ### 2. Objects
 For each one, in this order: in front of the camera, nearer than the end of the view, bigger than a pixel, inside the left and right sides, inside top and bottom. All of it is with a sphere of radius R: it crosses the side border if `|x| − R·√(F² + 240²) > 240·depth`. Objects that do not touch a border need no more checks for their single faces.
 
-**Static ones** use the camera matrix as it is. **Movable ones** have one matrix that joins theirs and the one of the camera. The eye and the light are brought into the space of the object, so that the test of a face stays the same one.
+**Static ones** use the camera matrix as it is. In the visible sets, corners that are one above the other are in pairs: across and away are found once for both. If the camera is where it was in the last frame, corners that were already found are used again (`oAt`, `view`). While it is still, detail does not come back for the first 90 frames, or it would go away again as soon as the camera moves. **Movable ones** have one matrix that joins theirs and the one of the camera. The eye and the light are brought into the space of the object, so that the test of a face stays the same one.
 
 ### 3. Faces
 - `n · eye > d`: does it look at the camera? It comes before anything else. For a list of the visible set, corners of the other faces are not even projected.
 - A face whose corners are all beyond the same border is dropped.
-- Faces that touch the near plane, or go more than 900 px away, are cut against the view first. Only objects nearer than their own radius can have them.
+- Faces that touch the near plane, or go more than 900 px away, are cut against the view first. Only objects nearer than their own radius can have them. Corners are counted by side: a side with none outside is skipped, one with all of them outside drops the face.
 - Light of movable ones: `material + brightness + n · light`, a place in the ramp.
 
 ### 4. Queue

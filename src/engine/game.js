@@ -521,7 +521,7 @@ function compileOnce(list, hide, { titles, first = 1, controls, ui, skies, voice
       
       // while the camera turns fast the next frame can be very different, and details are seen less: keep some time aside
       B.set('hurry', 1), B.ifElse(B.gt(B.reporter('operator_mathop', { NUM: B.sub(B.V('camYaw'), B.V('yawWas')) }, { OPERATOR: 'abs' }), 1.5), [B.set('hurry', 1.1), B.set('load', B.mul(B.V('load'), 1.1))]), B.set('yawWas', B.V('camYaw')),
-      B.ifElse(B.gt(B.V('load'), 28), slower, [B.ifElse(B.lt(B.V('load'), 25), faster)]), ...tired, B.set('before', B.V('took'))] : [])
+      B.ifElse(B.gt(B.V('load'), 28), slower, [B.ifElse(sector ? B.lt(B.V('load'), 25) : B.and(B.lt(B.V('load'), 25), B.or(B.lt(B.V('held'), 1), B.gt(B.V('held'), 90))), faster)]), ...tired, B.set('before', B.V('took'))] : [])
   ];
   // loading: in parts, so that what is on the screen keeps moving, and at least for the time chosen by the user
   const nap = B.stack('control_wait', { DURATION: 0 }), left = B.mul(B.sub(B.V('load end'), days), 86400), part = i => ({ code: 'load level ' + (i + 1), params: [], ids: [] });

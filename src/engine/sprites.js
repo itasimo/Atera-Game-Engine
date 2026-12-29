@@ -51,7 +51,7 @@ function sprite(o, px, py, pz, zc) {
     let l = Math.round(glo + MID);
     if ($at(oPlain, o)) l = 0; else if (l < 1) l = 1; else if (l > LEVELS) l = LEVELS;
     nf += 1; nv += 1;
-    $put(sx, nv, (m1 * px + m3 * pz) / z); $put(sy, nv, (m4 * px + m5 * y + m6 * pz + F * low) / z);
+    $put(sx, nv, (m1 * px + m3 * pz) / z); $put(sy, nv, (tall * y + F * low) / z + hor);
     $put(fa, nf, nv); $put(fb, nf, $at(picC, p)); $put(fc, nf, 100 * $at(oSY, o) * F / (z * $at(picH, p))); $put(fd, nf, -1);
     $put(shade, nf, l ? $at(picB, l) : 0);
     where((z + m8 / 2) * DEPTH1 + 1); // half a unit above its foot, about where the middle of who is near it is

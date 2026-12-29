@@ -151,15 +151,19 @@ export class Baker {
     // for each group of cells: is there anything to draw below each entry of the tree, and in each place of tIds?
     const M = L.tA.length, W = L.tIds.length, flags = new Map(), from = [], byId = new Map(this.records.map(r => [r.id, r]));
     // for the objects: which of their faces can be seen from there, as a place in vset (0: none of them)
-    const sets = new Map(), size = new Map(), MOST = 190000;
+    const sets = new Map(), MOST = 190000;
     const faceSet = (r, bits) => {
       const at = v.first.get(r.id), near = r.faces, pieces = r.units?.faces, see = pieces ? new Uint8Array(near.length) : null;
       const has = k => !bits || bits[at + k]; if (pieces) pieces.forEach((f, k) => { if (has(k)) see[f.i] = 1; });
       const key = r.id + ':' + (pieces || near).map((_, k) => has(k) ? 1 : 0).join(''); if (sets.has(key)) return sets.get(key);
-      const out = [0], write = (info, on) => { // corners, triangles, quads, then the groups: first face, corners, quads
-        const some = l => l.filter(on).map(f => this.faceAt.get(f)), corners = l => { const c = [...new Set(l.flatMap(f => [L.fa[f - 1], L.fb[f - 1], L.fc[f - 1], L.fd[f - 1]]).filter(Boolean))]; return [c.length, ...c]; };
+      const out = [0], write = (info, on) => { // corners, triangles, quads, then the groups: first face, how long the rest is, corners, quads
+        const some = l => l.filter(on).map(f => this.faceAt.get(f)), corners = l => { // first the ones that are one above the other, in pairs, then the rest
+          const c = [...new Set(l.flatMap(f => [L.fa[f - 1], L.fb[f - 1], L.fc[f - 1], L.fd[f - 1]]).filter(Boolean))], open = new Map(), pairs = [];
+          for (const i of c) { const k = L.vx[i - 1] + ',' + L.vz[i - 1]; if (open.has(k)) { pairs.push(open.get(k), i); open.delete(k); } else open.set(k, i); }
+          return [pairs.length / 2, ...pairs, open.size, ...open.values()];
+        };
         const t = some(info.tri), q = some(info.qd), g = info.planes.map(some).filter(l => l.length);
-        out.push(...corners([...t, ...q]), t.length, ...t, q.length, ...q, g.length, ...g.flatMap(l => [l[0], ...corners(l), l.length, ...l]));
+        out.push(...corners([...t, ...q]), t.length, ...t, q.length, ...q, g.length, ...g.flatMap(l => { const c = corners(l); return [l[0], c.length + 1 + l.length, ...c, l.length, ...l]; }));
       };
       const nearAt = new Map(near.map((f, k) => [f, k])); write(r.near, f => pieces ? see[nearAt.get(f)] : has(nearAt.get(f)));
       if (r.fine) { const fineAt = pieces && new Map(pieces.map((f, k) => [f, k])), here = out.length; write(r.fine, f => has(pieces ? fineAt.get(f) : f.i)); out[0] = here; }
@@ -383,7 +387,7 @@ export class Baker {
     const NV = L.vx.length, NF = L.fa.length, round = L.oRound.filter(Boolean).length, flats = objs.filter(isSprite).length, clouds = objs.filter(isEmitter).length, SV = 400 + imp.at.size + round + flats, SF = 250 + imp.at.size + round + flats + clouds;
     this.spriteLists(objs, promoted, light);
     const parts = particleLists(L, objs, i => realTime(objs[i]) || promoted.has(i + 1), (name, own) => own ? { n: this.sprites.own(own) } : (n => ({ n, frames: this.sprites.lists.picN[n - 1], high: this.sprites.lists.picH[n - 1] }))(this.picture(name)));
-    const ROUND0 = 1 + this.before + this.costumes.length; if (round) this.costumes.push(...roundShadows()); L.oUnder = new Array(round ? NDRAW : 0).fill(0); for (const k of ['oUX', 'oUY', 'oUZ', 'oUA', 'oUB', 'oUC']) L[k] = L.oUnder.slice();
+    const ROUND0 = 1 + this.before + this.costumes.length; if (round) this.costumes.push(...roundShadows()); L.oUnder = new Array(round ? NDRAW : 0).fill(0); L.oAt = new Array(geo.oT0.length).fill(0); for (const k of ['oUS', 'oUH', 'oUX', 'oUY', 'oUZ', 'oUA', 'oUB', 'oUC']) L[k] = L.oUnder.slice();
     const zeros = n => new Array(n).fill(0);
     L.sx = zeros(NV + SV); L.sy = zeros(NV + SV); L.cz = zeros(NV + SV);
     for (const k of ['fa', 'fb', 'fc', 'fd', 'shade']) L[k].push(...zeros(SF));
