@@ -47,7 +47,7 @@ npm run tauri dev      # desktop app (needs Rust)
 npm run tauri build    # builds the .exe and its installer
 npm test
 ```
-The installer is in `src-tauri/target/release/bundle/nsis/`. It is for Windows, in English or Italian, and installs only for you, without administrator rights. It is not signed, so Windows may show *Windows protected your PC*: choose *More info > Run anyway*. Removing Atera keeps your projects. The [MCP server](docs/mcp.md) is not in it: it needs this repository and Node.js.
+The installer is in `src-tauri/target/release/bundle/nsis/`; one that is ready is in the [releases](https://github.com/itasimo/Atera-Game-Engine/releases). It is for Windows, in English or Italian, and installs only for you, without administrator rights. It is not signed, so Windows may show *Windows protected your PC*: choose *More info > Run anyway*. Removing Atera keeps your projects. The [MCP server](docs/mcp.md) is not in it: it needs this repository and Node.js.
 
 ![The start screen](docs/start.png)
 

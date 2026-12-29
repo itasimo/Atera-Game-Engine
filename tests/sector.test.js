@@ -124,5 +124,6 @@ test('floors and ceilings with a texture: the picture is where the world is, and
   // each stroke, brought back on the floor, is on one square of the board: they are one unit wide
   for (const [a, b, y, c] of l) { if (Math.abs(b - a) < 14) continue; const z = 1.6 * F / (hor - y), wz = 1 + z, x = 6.5 + ((a + b) / 2) * z / F, light = ((c >> 8) & 255) > 150; if (Math.abs(wz % 1 - 0.5) > 0.35 || Math.abs(x % 1 - 0.5) > 0.35) continue; all++; right += light === (Math.floor(x) + Math.floor(wz)) % 2 === 0 || 0; }
   assert.ok(all > 10, all + ' strokes to look at'); const share = right / all; assert.ok(share > 0.95 || share < 0.05, 'on the right square: ' + share.toFixed(2)); calls.n = share;
-  g.run(60); await new Promise(r => setTimeout(r, 1100)); g.run(10); assert.equal(+g.V('sFT')[0], 0, 'the color took the place of the texture'); assert.ok(+g.V('sCT')[0] > 0);
+  // the time of the game goes on by a little in each frame, however long one was: so it is frames that are needed, not only a second
+  for (let i = 0; i < 100 && +g.V('sFT')[0]; i++) { await new Promise(r => setTimeout(r, 50)); g.run(1); } assert.equal(+g.V('sFT')[0], 0, 'the color took the place of the texture'); assert.ok(+g.V('sCT')[0] > 0);
 });
