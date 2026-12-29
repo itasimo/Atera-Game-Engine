@@ -3,12 +3,13 @@
   "productName": "Atera",
   "version": "0.1.0",
   "identifier": "org.atera.engine",
-  "build": { "beforeDevCommand": "npm run dev", "devUrl": "http://localhost:5173", "beforeBuildCommand": "npm run build", "frontendDist": "../dist" },
+  "build": { "beforeDevCommand": "npm run mcp:pack && npm run dev", "devUrl": "http://localhost:5173", "beforeBuildCommand": "npm run build && npm run mcp:pack", "frontendDist": "../dist" },
   "app": {
     "windows": [{ "title": "Atera", "width": 1440, "height": 880, "minWidth": 960, "minHeight": 600, "center": true, "backgroundColor": "#0f0f10", "dragDropEnabled": false }],
     "security": { "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob: data:; connect-src 'self' ipc: http://ipc.localhost data: blob:" }
   },
   "bundle": { "active": true, "targets": ["nsis"], "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico"],
+    "resources": { "mcp/": "mcp/", "../docs/*.md": "docs/" },
     "publisher": "Atera", "category": "DeveloperTool", "shortDescription": "3D games for Scratch", "licenseFile": "../LICENSE",
     "windows": { "nsis": { "installMode": "currentUser", "languages": ["English", "Italian"], "installerIcon": "icons/icon.ico", "startMenuFolder": "Atera" } }
   }

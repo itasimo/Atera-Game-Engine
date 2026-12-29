@@ -11,6 +11,7 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "mcp": "node mcp/server.mjs",
+    "mcp:pack": "node scripts/mcp.mjs",
     "test": "node --test \"tests/*.test.js\""
   },
   "dependencies": {
@@ -33,6 +34,7 @@
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.13.1",
+    "rolldown": "1.6.0",
     "scratch-audio": "1.0.0",
     "scratch-render": "1.2.0",
     "scratch-storage": "2.3.0",

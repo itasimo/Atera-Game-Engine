@@ -11,6 +11,7 @@ const KEYS = { left: 'ArrowLeft', right: 'ArrowRight', up: 'ArrowUp', down: 'Arr
 let Machine = null;
 function machine() {
   if (Machine) return Machine; const require = createRequire(import.meta.url);
+  try { const m = require('./machine.cjs'); m.quiet.disable(); return Machine = m; } catch (e) { if (e.code !== 'MODULE_NOT_FOUND') throw e; } // beside the server when it is installed with the app
   try { Machine = { VM: require('scratch-vm'), Storage: require('scratch-storage') }; try { require('minilog').disable(); } catch { /* it only writes messages */ } return Machine; } catch { throw new Error('The Scratch VM is not installed: run "npm install --ignore-scripts" in the folder of Atera'); }
 }
 /**

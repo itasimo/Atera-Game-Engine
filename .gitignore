@@ -5,3 +5,4 @@ src-tauri/gen/
 *.local
 public/vendor/
 bench/tmp/
+src-tauri/mcp/

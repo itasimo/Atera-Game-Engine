@@ -54,7 +54,7 @@ function mcpPage() {
   async function fill() {
     const s = await status(localStorage[MCP]); if (s.path && !localStorage[MCP]) path.value = s.path; const p = s.path || path.value || 'C:/path/to/Atera-Game-Engine/mcp/server.mjs';
     const say = (ok, text) => h('div.row' + (ok === false ? '.warn' : ''), {}, icon(ok === false ? 'x' : ok ? 'check' : 'gear'), text);
-    box.replaceChildren(...(desktop ? [say(!!s.path, s.path ? 'The server was found.' : 'The server is not there. Write where mcp/server.mjs is: it is in the folder of the repository of Atera.'), say(!!s.node, s.node ? 'Node.js ' + s.node + ' is installed.' : 'Node.js was not found. Install it from nodejs.org, then open Atera again.')] : [say(null, 'In a browser the server cannot be looked for: write its path above.')]),
+    box.replaceChildren(...(desktop ? [say(!!s.path, s.path ? 'The server was found.' : 'The server is not there. Install Atera again, or write where mcp/server.mjs is.'), say(!!s.node, s.node ? 'Node.js ' + s.node + ' is installed.' : 'Node.js was not found. Install it from nodejs.org, then open Atera again.')] : [say(null, 'In a browser the server cannot be looked for: write its path above.')]),
       copy('Claude Code', 'Run this once in a terminal, in any folder.', claudeCode(p)), copy('Claude Desktop and other programs', 'Add this to their file of MCP servers (in Claude Desktop: Settings > Developer > Edit Config), then open the program again.', configOf(p)));
   }
   fill();
