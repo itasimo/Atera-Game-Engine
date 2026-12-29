@@ -598,7 +598,17 @@ function settle(scene, at, opt) {
  * Compile a project, with all its levels. Returns { json, files, blockCount, stats }. `quick` skips the search for hidden objects,
  * `first` is the number of the level where the game begins.
  */
-export function buildGame(project, { quick = false, first = 1, parts = !quick } = {}) {
+/** Strokes of the textures. Lamps and shadows cut a big textured surface, such as a sea, in pieces that are all different, and each has its own. */
+const STROKES = ['hP', 'hU', 'hV', 'rP', 'rN', 'rW', 'rC', 'rM', 'kA', 'kB', 'kQ'];
+/** When the strokes are too many for a list of Scratch, the biggest textured surface gets the same light everywhere, and is not cut. */
+export function buildGame(project, opt) {
+  const even = []; for (;;) try { const p = buildOnce(project, opt); for (const n of even) p.stats.warnings.push(`The light is the same all over "${n}": lamps and shadows cut its texture in too many pieces. A bigger Texture size leaves room for them`); return p; } catch (e) {
+    if (!STROKES.includes(e.list) || even.length > 3) throw e; const all = [project, ...(project.levels || []).map(l => l.data).filter(Boolean)], size = o => { const [a, b] = [o.sx, o.sy, o.sz].map(Math.abs).sort((x, y) => y - x); return a * b / (o.textureSize || 1) ** 2; };
+    const big = all.flatMap(l => l.objects || []).filter(o => o.texture && o.mobility !== 'movable' && o.bake !== false).sort((a, b) => size(b) - size(a))[0]; if (!big) throw e; even.push(big.name);
+    const flat = l => ({ ...l, objects: l.objects.map(o => o === big ? { ...o, bake: false } : o) }); project = { ...flat(project), ...(project.levels && { levels: project.levels.map(l => l.data ? { ...l, data: flat(l.data) } : l) }) };
+  }
+}
+function buildOnce(project, { quick = false, first = 1, parts = !quick } = {}) {
   doing('export'); const given = levelsOf(project).map(placeCamera), was = given.map(l => structuredClone(l.settings)), early = atExport(project, given); project = early.project; preset = early.game;
   early.levels = early.levels.map((l, i) => { movedCamera(l, was[i]); return lightCamera(l, project, l !== given[i]); });
   const titles = levelNames(project), raw = early.levels, ui = new Screens(project, worldOf(project), raw.map(s => s.settings)), scenes = raw.map(s => withComponents(ui.with(s))), sector = project.type === 'sector';

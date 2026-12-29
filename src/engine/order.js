@@ -15,11 +15,11 @@ export function hull(verts, faces, slack = 1e-3) {
   }
   return planes;
 }
-const clip = (poly, n, d) => { // keeps n·p > d
+export const clip = (poly, n, d) => { // keeps n·p > d
   const out = []; poly.forEach((p, i) => { const q = poly[(i + 1) % poly.length], a = dot(n, p) - d, b = dot(n, q) - d; if (a > 0) out.push(p); if (a > 0 !== b > 0) out.push(p.map((v, k) => v + (q[k] - v) * a / (a - b))); });
   return out;
 };
-const area = p => { let s = [0, 0, 0]; for (let i = 1; i + 1 < p.length; i++) { const a = p[i].map((v, k) => v - p[0][k]), b = p[i + 1].map((v, k) => v - p[0][k]); s = [s[0] + a[1] * b[2] - a[2] * b[1], s[1] + a[2] * b[0] - a[0] * b[2], s[2] + a[0] * b[1] - a[1] * b[0]]; } return Math.hypot(...s) / 2; };
+export const area = p => { let s = [0, 0, 0]; for (let i = 1; i + 1 < p.length; i++) { const a = p[i].map((v, k) => v - p[0][k]), b = p[i + 1].map((v, k) => v - p[0][k]); s = [s[0] + a[1] * b[2] - a[2] * b[1], s[1] + a[2] * b[0] - a[0] * b[2], s[2] + a[0] * b[1] - a[1] * b[0]]; } return Math.hypot(...s) / 2; };
 
 /** Remove what lies inside other solid objects. Only when the rest is still one face: extra faces would cost more. */
 export function bury(items) {

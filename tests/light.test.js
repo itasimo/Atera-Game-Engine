@@ -82,3 +82,10 @@ test('light: a lamp in the middle of a big floor lights it the same on every sid
   const at = (x, z) => { const f = b.faces.find(f => { const q = f.v.map(i => b.verts[i]), X = q.map(p => p[0]), Z = q.map(p => p[2]); return q.every(p => Math.abs(p[1]) < 0.01) && x > Math.min(...X) && x < Math.max(...X) && z > Math.min(...Z) && z < Math.max(...Z); }); return f.rgb[0]; }, far = at(28, 28);
   for (const r of [1, 2.5]) { const l = [[r, r], [-r, r], [r, -r], [-r, -r]].map(p => at(...p)); assert.ok(Math.min(...l) > far + 25, `${l} ${far}`); assert.ok(Math.max(...l) - Math.min(...l) < 25, `${l}`); }
 });
+test('a strip that sticks out beside what covers a face is drawn', () => {
+  // a ramp leans on the middle of a taller rock and is a little narrower: 0.25 of the rock is in view on each side
+  const box = (name, x, y, z, sx, sy, sz, more = {}) => ({ id: name, name, mesh: 'cube', x, y, z, rx: 0, ry: 0, rz: 0, sx, sy, sz, color: '#5b6070', mobility: 'static', visible: true, solid: true, layer: 1, scripts: [], ...more });
+  const west = (...o) => { const g = blankGame(); g.objects = [box('Floor', 0, -0.5, 0, 40, 1, 40, { layer: 0 }), box('Rock', 2, 1.1, 0, 4, 2.2, 3.5), ...o]; const v = buildGame(g).baked.find(b => b.id === 'Rock'), l = v.faces.map(f => f.v.map(i => v.verts[i])).filter(p => p.every(q => Math.abs(q[0]) < 0.01)); return z => l.some(p => z > Math.min(...p.map(q => q[2])) && z < Math.max(...p.map(q => q[2]))); };
+  const a = west(box('Ramp', -2.5, 1.1, 0, 3, 2.2, 5, { mesh: 'wedge', ry: 90 })); assert.ok(a(1.65), 'one side'); assert.ok(a(-1.65), 'the other');
+  const b = west(box('Block', -2, 1.1, 0, 4, 2.3, 3.6)); assert.ok(!b(0) && !b(1.65), 'what is all covered is still left out');
+});

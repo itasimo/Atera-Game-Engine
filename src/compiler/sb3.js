@@ -59,7 +59,7 @@ export function buildProject(program, assets, meta = {}) {
   for (const [n, id] of varIds) (shared.has(n) ? stageVars : variables)[id] = [label(n), program.vars.get(n) ?? 0, ...(shared.has(n) && label(n).startsWith('☁ ') ? [true] : [])];
   for (const [n, id] of listIds) {
     const v = program.lists.get(n) || [];
-    if (v.length > MAX_LIST) throw new Error(`The list "${n}" has ${v.length} items: Scratch allows at most ${MAX_LIST}. Use simpler meshes.`);
+    if (v.length > MAX_LIST) throw Object.assign(new Error(`The list "${n}" has ${v.length} items: Scratch allows at most ${MAX_LIST}. Use simpler meshes.`), { list: n });
     (shared.has(n) ? stageLists : lists)[id] = [label(n), v];
   }
   const costume = c => { const id = store(c); return { assetId: id, name: c.name, md5ext: `${id}.${c.format}`, dataFormat: c.format, rotationCenterX: c.cx, rotationCenterY: c.cy, ...(c.format === 'svg' ? {} : { bitmapResolution: c.res || 1 }) }; };

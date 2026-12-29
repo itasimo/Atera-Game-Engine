@@ -76,3 +76,10 @@ test('an imported texture of one color, or nearly, is a single color', async () 
   // exactly the same picture as the same object with that color, and no more work
   const a = (await play(scene([box({ texture: 'one' })], T(jpg))))(4), b = (await play(scene([box({ color: '#3060a0' })])))(4); assert.ok(b.length); assert.deepEqual(a, b);
 });
+test('a sea that lamps cut in too many pieces gets the same light everywhere, and the game is exported', () => {
+  const box = (name, x, y, z, sx, sy, sz, more = {}) => ({ id: name, name, mesh: 'cube', x, y, z, rx: 0, ry: 0, rz: 0, sx, sy, sz, color: '#5b6070', mobility: 'static', visible: true, solid: true, layer: 1, scripts: [], ...more });
+  // a lamp that moves cuts the faces around it even more
+  const g = blankGame(); g.settings.bake.faces = 25; g.objects = [box('Sea', 0, -0.5, 0, 125, 1, 125, { layer: 0, texture: 'water', solid: false }), box('Lantern', -26, 1.5, -22, 0.13, 0.2, 0.13, { mobility: 'movable', solid: false, glow: true, light: { type: 'point', color: '#ffc070', range: 8, intensity: 2 } })];
+  for (const [i, [x, z]] of [[-24, -17], [14, -36], [15, 2], [15, 30]].entries()) g.objects.push(box('Island ' + i, x, 0, z, 18, 0.25, 16), box('Rock ' + i, x + 4, 1.2, z + 2, 4, 2.2, 3.5), box('Lamp ' + i, x - 8.4, 2.475, z + 1.6, 0.36, 0.4, 0.36, { glow: true, castShadow: false, light: { type: 'point', color: '#ffb45a', range: 12, intensity: 3 } }));
+  const was = JSON.stringify(g), p = buildGame(g, { quick: true }); assert.ok(p.stats.warnings.some(w => /same all over "Sea"/.test(w)), p.stats.warnings.join()); assert.equal(JSON.stringify(g), was);
+});

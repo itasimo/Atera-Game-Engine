@@ -4,6 +4,7 @@
 //   - movable objects read a grid of light probes: a direction and a brightness for each cell of the level
 import { normal, dot, edgePoints, cutAt } from './meshes.js';
 import { Bvh } from './bvh.js';
+import { hull, clip, area as areaOf } from './order.js';
 
 const D = Math.PI / 180, EPS = 2e-3;
 const clamp = v => Math.max(0, Math.min(1, v));
@@ -28,7 +29,7 @@ export class Lighting {
     const lo = [0, 1, 2].map(k => Math.min(...verts.map(v => v[k])) - 1e-6), hi = [0, 1, 2].map(k => Math.max(...verts.map(v => v[k])) + 1e-6);
     const t = [];
     for (const f of faces) for (let i = 1; i + 1 < f.v.length; i++) { const a = verts[f.v[0]], b = verts[f.v[i]], c = verts[f.v[i + 1]]; t.push(...a, b[0] - a[0], b[1] - a[1], b[2] - a[2], c[0] - a[0], c[1] - a[1], c[2] - a[2]); }
-    if (t.length) this.solids.push({ lo, hi, t: Float64Array.from(t), closed });
+    if (t.length) this.solids.push({ lo, hi, t: Float64Array.from(t), closed, verts, faces });
   }
   /** Number of surfaces of `s` crossed by the ray before `max`; stops at the first one unless `count`. */
   cross(s, p, d, max, count) {
@@ -55,6 +56,19 @@ export class Lighting {
   }
   /** Buried in a closed object: nobody can see this point. */
   inside(p) { for (const s of this.solids) if (s.closed && p[0] > s.lo[0] && p[0] < s.hi[0] && p[1] > s.lo[1] && p[1] < s.hi[1] && p[2] > s.lo[2] && p[2] < s.hi[2] && this.cross(s, p, [0.5377, 0.7071, 0.4594], 1e6, true) % 2) return true; return false; }
+  /** What closed objects leave in view of a flat piece: a list of pieces. Points can all miss a thin strip, this cannot. */
+  open(poly) {
+    let left = [poly]; const thin = p => areaOf(p) < 0.02 * Math.max(...p.map((a, i) => { const b = p[(i + 1) % p.length]; return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); }));
+    for (const s of this.solids) {
+      if (!s.closed || [0, 1, 2].some(k => poly.every(p => p[k] < s.lo[k]) || poly.every(p => p[k] > s.hi[k]))) continue; if (s.planes === undefined) s.planes = hull(s.verts, s.faces);
+      left = left.flatMap(p => {
+        if (!s.planes) return [p]; const out = []; let rest = p;
+        for (const { n, d } of s.planes) { const o = clip(rest, n, d); if (o.length > 2 && !thin(o)) out.push(o); rest = clip(rest, n.map(v => -v), -d); if (rest.length < 3) return [p]; } return out;
+      }); if (!left.length) return left;
+    }
+    // in one that is not convex, only points can say it
+    const mid = p => [0, 1, 2].map(k => p.reduce((a, v) => a + v[k], 0) / p.length); return left.filter(p => { const m = mid(p); return !this.inside(m) || p.some(v => !this.inside(v.map((x, k) => x + (m[k] - x) * 0.02))); });
+  }
   sky(p, n) {
     if (!this.shadows) return 1; let open = 0, all = 0;
     for (const q of DIRS) {
@@ -97,7 +111,10 @@ export class Lighting {
       const p = at((i + 0.5) / N, (j + 0.5) / N); if (this.solids.length && this.inside(p)) continue;
       got.push(this.combine(n, sky[Math.floor(i / N * M) * M + Math.floor(j / N * M)] ?? mean, lit && this.sunVisible(p), this.lamps(p)));
     }
-    if (!got.length) return null;
+    if (!got.length) {
+      for (const p of this.open(q.map(v => v.map((c, k) => c + n[k] * EPS)))) { const m = [0, 1, 2].map(k => p.reduce((a, v) => a + v[k], 0) / p.length); got.push(this.combine(n, this.sky(m, n), lit && this.sunVisible(m), this.lamps(m))); }
+      if (!got.length) return null;
+    }
     const rgb = [0, 1, 2].map(k => got.reduce((a, c) => a + c[k], 0) / got.length);
     const lum = c => Math.min(1.1, (c[0] + c[1] + c[2]) / 3), m = got.reduce((a, c) => a + lum(c), 0) / got.length;
     const dev = Math.sqrt(got.reduce((a, c) => a + (lum(c) - m) ** 2, 0) / got.length);
