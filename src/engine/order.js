@@ -39,6 +39,40 @@ export function bury(items) {
     }
   }
 }
+/**
+ * What a floor of the background with nothing under it (a sea) hides: the part of the others that is below it is not made.
+ */
+export function sink(items, moving = []) {
+  const low = o => (o.layer ?? 1) === 0;
+  for (const s of items) {
+    if (!low(s.o) || s.o.doubleSided || s.o.visible === false || s.world.length !== 1) continue; const n = normal(s.verts, s.world[0].v); if (n[1] < 0.999) continue;
+    const b = bounds(s.verts), y = b.lo[1], on = v => v[0] > b.lo[0] - EPS && v[0] < b.hi[0] + EPS && v[2] > b.lo[2] - EPS && v[2] < b.hi[2] + EPS, rest = items.filter(i => i !== s && i.verts.length);
+    // it has to be all the box, and nobody lives under it: nothing to walk on, and nothing that moves
+    if (Math.abs(area(s.world[0].v.map(i => s.verts[i])) - (b.hi[0] - b.lo[0]) * (b.hi[2] - b.lo[2])) > 0.01 || rest.some(i => i.o.solid && i.verts.every(v => v[1] < y - EPS)) || moving.some(i => i.pos[1] < y - 0.5)) continue;
+    for (const it of rest) {
+      if (bounds(it.verts).lo[1] > y - EPS || !it.verts.every(on)) continue; it.verts = it.verts.slice();
+      it.faces = it.faces.flatMap(f => { const p = f.v.map(i => it.verts[i]); if (p.every(v => v[1] >= y - EPS)) return [f]; const q = clip(p, [0, 1, 0], y - EPS); if (q.length < 3) return []; const v = q.map(v => it.verts.push(v) - 1); return v.length > 4 ? [{ ...f, v: v.slice(0, 4) }, { ...f, v: [v[0], ...v.slice(3)] }] : [{ ...f, v }]; });
+    }
+  }
+}
+/**
+ * A floor of the background is painted before everything, so it can never hide what is beyond its edge and lower: the posts of a jetty, who falls.
+ * If it is a convex solid that nothing goes deep into, it can be put in order with the others. Returns those.
+ * They go together: what stays painted first has to be under all of them, as a sea is; or else none of them is moved.
+ */
+export function raised(items) {
+  const low = items.filter(s => (s.o.layer ?? 1) === 0 && s.o.visible !== false && s.verts.length && s.faces.length), out = new Set(), flat = s => s.world.length === 1 && normal(s.verts, s.world[0].v)[1] > 0.999;
+  const used = s => bounds(s.faces.flatMap(f => f.v.map(i => s.verts[i]))), can = s => {
+    if (!s.closed && !flat(s) || s.o.doubleSided) return false; const planes = hull(s.verts, s.world); if (!planes) return false; const b = bounds(s.world.flatMap(f => f.v.map(i => s.verts[i])));
+    return !items.some(it => { if (it === s || !it.verts.length || !it.faces.length || (low.includes(it) && flat(it) && used(s).lo[1] > used(it).lo[1] - EPS * 2)) return false; const c = bounds(it.verts); if ([0, 1, 2].some(k => c.lo[k] > b.hi[k] - MOST || c.hi[k] < b.lo[k] + MOST)) return false; return it.faces.some(f => { let p = f.v.map(i => it.verts[i]); for (const { n, d } of planes) { p = clip(p, n.map(v => -v), MOST - d); if (p.length < 3) return false; } return area(p) > 1e-6; }); });
+  };
+  for (const s of low) if (!flat(s) && can(s)) out.add(s);
+  for (let again = out.size > 0; again;) {
+    again = false;
+    for (const r of low) if (!out.has(r) && [...out].some(s => !flat(r) || used(s).lo[1] < used(r).lo[1] - EPS * 2)) { if (!flat(r) || !can(r)) return new Set(); out.add(r); again = true; }
+  }
+  return new Set([...out].map(s => s.o));
+}
 /** The sides that leave room for something in the box around the object: a thin trunk has none that matter. */
 const roomy = r => (r.sides || []).filter(({ n, d }) => n.reduce((s, v, k) => s + Math.max(v * r.lo[k], v * r.hi[k]), 0) - d > 0.35);
 const bounds = vs => ({ lo: [0, 1, 2].map(k => vs.reduce((m, v) => Math.min(m, v[k]), 1e9)), hi: [0, 1, 2].map(k => vs.reduce((m, v) => Math.max(m, v[k]), -1e9)) });

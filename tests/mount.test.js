@@ -1,6 +1,6 @@
 // The camera of the level as an object, cameras and walkers attached and let go by scripts.
 import test from 'node:test'; import assert from 'node:assert/strict';
-import { exportSb3, buildGame } from '../src/engine/game.js'; import { blankGame, coinGame } from '../src/engine/templates.js'; import { newCamera, giveCamera, syncCamera } from '../src/engine/camera.js'; import { BUILD, Progress, watched } from '../src/engine/progress.js'; import { tryExport } from '../src/engine/check.js'; import { loadVM } from './helpers.js';
+import { exportSb3, buildGame } from '../src/engine/game.js'; import { blankGame, coinGame } from '../src/engine/templates.js'; import { newCamera, giveCamera, syncCamera } from '../src/engine/camera.js'; import { preset } from '../src/engine/particles.js'; import { NEW_BODY } from '../src/engine/physics.js'; import { BUILD, Progress, watched } from '../src/engine/progress.js'; import { tryExport } from '../src/engine/check.js'; import { loadVM } from './helpers.js';
 const o = (name, pos, extra = {}) => ({ id: name, name, tag: '', mesh: 'cube', x: pos[0], y: pos[1], z: pos[2], rx: 0, ry: 0, rz: 0, sx: 1, sy: 1, sz: 1, color: '#c08040', mobility: 'static', visible: true, layer: 1, scripts: [], ...extra });
 const scr = (...names) => ({ scripts: names.map(asset => ({ asset, props: {} })) }), near = (a, b, e = 0.01, m = '') => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < e, `${m} ${a.map(v => +v.toFixed(3))} / ${b}`));
 const scene = (objects, scripts, main = true, at = {}) => { const g = blankGame(); g.settings = { ...g.settings, bake: { shadows: false }, camera: { x: 0, y: 1, z: -12, yaw: 0, pitch: 0, fov: 75, far: 200, ...at } }; g.world = { render: { adapt: false, lod: 0 } }; g.objects = objects; g.assets.scripts = scripts; if (main) giveCamera(g, false, () => 'main'); return g; };
@@ -71,4 +71,21 @@ test('while a project is open the settings say where the camera is, and a copy o
 test('a camera that is added takes over from the one of the level, and the tools of the assistants move that one', async () => {
   const c = newCamera('third'), g = scene([o('Man', [3, 0, 0], { mobility: 'movable' })], {}); g.objects.push(o('Back', [0, 0, 0], { mesh: 'empty', ...c, rx: 0, camera: { ...c.camera, target: 'Man', distance: 5, height: 1, smooth: 0, walls: false } })); const r = await start(g); r.step(3); near(r.cam(), [3, 1, -5, 0, 0]);
   const { settings } = await import('../mcp/project.mjs'), h = scene([o('Man', [0, 0, 0])], {}); h.type = 'polygon'; settings(h, { settings: { camera: { x: 9, yaw: 45 } } }); const m = h.objects.at(-1); assert.deepEqual([m.x, m.y, m.z, m.ry], [9, 1, -12, 45]);
+});
+const KINDS = { static: {}, movable: { mobility: 'movable' }, solid: { solid: true }, sprite: { mesh: 'sprite', picture: 'tree' }, empty: { mesh: 'empty' }, light: { mesh: 'empty', light: { type: 'point', color: '#ffffff', range: 8, intensity: 1 } }, particles: { mesh: 'empty', particles: preset('fire') }, spin: { motion: { type: 'spin', speed: 90, mode: 'loop', start: 'auto' } }, camera: { mesh: 'empty', mobility: 'movable', camera: { view: 'fixed', target: '', start: false } } };
+test('any object can be attached to any other, and let go', async () => {
+  const names = Object.keys(KINDS), all = f => names.map(f).join('; '), src = `var n = 0\non update {\n n += 1\n if n == 5 { ${all(k => `$${k}.attach($Base)`)} }\n if n > 5 and n <= 15 { $Base.x += 0.2 }\n if n == 20 { ${all(k => `$${k}.detach()`)} }\n if n > 20 { $Base.x += 0.2 }\n}`;
+  const r = await start(scene([o('Base', [0, 0, 0]), ...names.map((k, i) => o(k, [3, 5, i * 3], KINDS[k])), o('S', [0, -9, 0], scr('s.as'))], { 's.as': src })); r.step(18); names.forEach((k, i) => near(r.pos(k), [5, 5, i * 3], 0.02, k)); r.step(14); names.forEach((k, i) => near(r.pos(k), [5, 5, i * 3], 0.02, k + ' let go'));
+  const c = await start(scene([o('Base', [0, 0, 0], { mobility: 'movable' }), o('K', [3, 5, 0], { mobility: 'movable', copies: 2 }), o('S', [0, -9, 0], scr('s.as'))], { 's.as': 'var n = 0\nvar c = 0\non update {\n n += 1\n if n == 3 { c = spawn("K", (1, 1, 1)) }\n if n == 5 { c.attach($Base) }\n if n > 5 and n <= 15 { $Base.x += 0.2 }\n if n == 18 { log(round(c.x * 10)); c.detach() }\n if n > 20 { $Base.x += 1 }\n if n == 30 { log(round(c.x * 10)) }\n}' })); c.step(35); assert.deepEqual(c.log(), ['30', '30']);
+});
+test('a crate with Physics is picked up, carried without being in the way, and dropped', async () => {
+  for (const ry of [0, 30]) {
+    const floor = o('Floor', [0, -0.5, 0], { sx: 60, sz: 60, solid: true }), box = o('Box', [0, 0.51, 1.02], { ry, mobility: 'movable', solid: true, body: { ...NEW_BODY, bounce: 0 } }), man = o('Man', [0, 0.5, 0], { ...scr('m.as'), mobility: 'movable' });
+    const r = await start(scene([floor, box, man], { 'm.as': 'var n = 0\non update {\n n += 1\n if n == 5 { $Box.attach(self); $Box.localPos = (0, 0.4, ' + (ry ? 1.25 : 1.02) + ') }\n var walk = 0\n if n > 10 and n <= 40 { walk = 0.1 }\n self.slide(0, -1 * dt, walk)\n if n == 45 { $Box.detach() }\n}' })); r.step(42);
+    near([r.pos('Man')[2]], [3], 0.02, 'walks'); near(r.pos('Box'), [0, 0.9, ry ? 4.25 : 4.02], 0.03, 'in the hands'); r.step(60); assert.ok(r.pos('Box')[1] < 0.6 && r.pos('Box')[1] > 0.4, 'on the floor ' + r.pos('Box'));
+  }
+});
+test('something with Physics can be attached from the beginning, and falls when it is let go', async () => {
+  const r = await start(scene([o('Hand', [0, 5, 0], { ...scr('h.as'), mobility: 'movable' }), o('Ball', [1, 5, 0], { mobility: 'movable', solid: true, body: NEW_BODY, parent: 'Hand' }), o('Floor', [0, -0.5, 0], { sx: 40, sz: 40, solid: true })], { 'h.as': 'var n = 0\non update {\n n += 1\n if n <= 10 { self.x += 0.1 }\n if n == 20 { $Ball.detach() }\n}' }));
+  r.step(18); near(r.pos('Ball'), [2, 5, 0]); r.step(20); assert.ok(r.pos('Ball')[1] < 4, 'it falls ' + r.pos('Ball'));
 });

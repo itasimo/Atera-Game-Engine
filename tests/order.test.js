@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { exportSb3 } from '../src/engine/game.js';
 import { blankGame, coinGame, houseGame, arenaGame } from '../src/engine/templates.js';
 import { tree } from '../src/engine/order.js';
+import { Baker } from '../src/engine/bake.js';
+import { campGame } from '../src/engine/camp.js';
 import { PRIMITIVES } from '../src/engine/meshes.js';
 import { loadVM } from './helpers.js';
 
@@ -56,4 +58,20 @@ test('order: movable objects on ramps, beside turned boxes and around them', asy
   // on the ramp from its foot to its top, on the deck, on the plank, and in the corners that the turned box leaves free
   for (const [i, [x, y, z]] of [[0, 0.75, -2.8], [1, 0.9, -2.3], [-1, 1.4, -1], [1, 2.1, 0.8], [0, 2.7, 2.6], [2, 2.7, 5], [-7, 1.5, -1], [5.2, 0.7, -2.6], [8.8, 0.7, 0.8], [-3, 0.7, 0]].entries()) g.objects.push(box('M' + i, [x, y, z], [0.7, 1.3, 0.7], ['#30d060', '#e0d030', '#3060d0'][i % 3], { mobility: 'movable' }));
   const w = await wrong(g, [[0, 4, -10, 0], [8, 3, -8, -40], [-8, 3, -8, 40], [10, 4, 3, -100], [-10, 4, 3, 100], [0, 5, 12, 180], [3, 1.2, -7, -20], [5, 2, -7, 20]]); console.log(w.map(v => +v.toFixed(2)).join(' ')); assert.ok(Math.max(...w) < 0.4, w.join(' '));
+});
+test('order: posts beyond the edge of the ground are behind it, and the sea hides what is under it', () => {
+  const g = blankGame(); g.settings.bake = { shadows: false }; const low = { layer: 0 };
+  g.objects = [box('Sea', [0, -0.5, 0], [100, 1, 100], '#204060', { mesh: 'plane', ...low }), box('Beach', [0, -1.5, 0], [20, 3, 20], '#d0b080', low), box('Road', [0, 0.05, 0], [4, 1, 20], '#808080', { mesh: 'plane', ...low }), box('Post', [3, -0.8, 14], [0.3, 1.6, 0.3], '#402010'), box('Rock', [-5, -3, 15], [1, 1, 1], '#777777')];
+  const layers = (o, extra = {}) => { const b = new Baker({ ...g, objects: g.objects.map(q => ({ ...q, ...extra[q.name] })).concat(o || []) }); b.bake(); return b; }, a = layers();
+  assert.deepEqual(a.lists.oLayer.slice(0, 5), [1, 2, 2, 2, 2]); assert.equal(a.lists.oQN[4] + a.lists.oTN[4], 0); const at = a.lists.oV0[3] - 1, ys = a.lists.vy.slice(at, at + a.lists.oVN[3]); assert.ok(Math.min(...ys) > -0.53, ys.join());
+  // somebody can go there: nothing is taken away, and the floors stay as they were
+  const walk = layers(null, { Rock: { solid: true } }); assert.ok(walk.lists.oQN[4] > 0); assert.equal(walk.lists.oLayer[1], 1);
+  // a round thing all inside another has no faces left
+  assert.doesNotThrow(() => layers([box('In', [6, -1.5, 0], [1, 1, 1], '#ffffff', { mesh: 'cylinder' })]));
+});
+test('the sky does not take the brightness of the last picture of the frame before', async () => {
+  const g = campGame(); g.settings.render = { ...g.settings.render, adapt: false }; const vm = await loadVM(exportSb3(g).data), P = vm.runtime._primitives, bad = []; let last = 0, first = 0, lit = 0;
+  const wrap = (k, f) => { const was = P[k]; P[k] = function (a, u) { f(a); return was.call(this, a, u); }; };
+  wrap('pen_clear', () => { first = 1; }); wrap('looks_seteffectto', a => { if (a.EFFECT === 'BRIGHTNESS') { last = +a.VALUE; if (last) lit++; } }); wrap('pen_stamp', () => { if (first) { first = 0; if (last) bad.push(last); } });
+  for (const t of vm.runtime.targets) t.blocks.resetCache(); vm.greenFlag(); for (let i = 0; i < 40; i++) vm.runtime._step(); assert.ok(lit > 0, 'nothing is lit here'); assert.deepEqual(bad, []);
 });

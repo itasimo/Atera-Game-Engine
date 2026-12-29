@@ -247,6 +247,7 @@ An object attached to another goes and turns with it: an arm with a body, a whee
 - `self.part("Arm")` is what is attached to this object, by name. Copies made by `spawn` or Duplicate each find their own.
 - `$Sword.attach($Hand)` and `$Sword.detach()` do it during the game. `$Sword.parent` is what it is attached to, 0 if nothing.
 - What is attached during the game can still go around by itself: `slide`, `self.x += 1`, turning and jumping work as before, and the movement of the other one is added.
+- Any object can be attached to any other: shapes, sprites, lamps, particles, cameras, copies made by `spawn`. One with *Physics* stops falling while it is attached, and falls again from there when it is let go: a crate that is picked up, carried and dropped. What an object carries is not in its way when it walks, also if it is *Solid*.
 - Hiding or destroying an object does the same to what is attached to it.
 
 **Moving platforms**: who stands on one is attached to it, and let go when leaving. `self.ground` is the object under the feet after `slide()`, 0 in the air. In the script of the player, after `self.slide(…)`:

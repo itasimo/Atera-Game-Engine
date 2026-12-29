@@ -1464,7 +1464,7 @@ function meets(s, o, x, y, z, rx, ry, rz) {
   if (Math.abs(x - $at(oX, s) - $at(cX, s) * $at(oSX, s)) < rx + $at(hX, s) * $at(oSX, s))
     if (Math.abs(z - $at(oZ, s) - $at(cZ, s) * $at(oSZ, s)) < rz + $at(hZ, s) * $at(oSZ, s))
       if (Math.abs(y - $at(oY, s) - $at(cY, s) * $at(oSY, s)) < ry + $at(hY, s) * $at(oSY, s))
-        if ($at(oVis, s)) if (s != o) near_ids.push(s);
+        if ($at(oVis, s)) if (s != o) { if (!ATT || !($at(oPar, s) == o)) near_ids.push(s); } // what it carries is not in its way
 }
 /** Move with sliding collisions against every solid object. Returns true if something was hit. Something that stands on the ground climbs low steps
  * and ramps, and stays on them going down. */

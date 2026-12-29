@@ -119,6 +119,7 @@ function skyOne(k, y, clear) {
 /** y: where the horizon is on the screen. */
 function drawSky(y) {
   "inline";
+  if (BRIGHTS) $bright(0); // the last stamp of the frame before can have been lit
   if (SKIES) {
     skyStep();
     let h = y;
@@ -132,6 +133,7 @@ function veil(k, much) {
 /** Over everything the pen has drawn. What is on other sprites, like the texts, stays as it is. */
 function drawVeil() {
   "inline";
+  if (BRIGHTS) $bright(0);
   if (SKIES) { if (skyMix < 1) veil(skyOld, $at(skA, skyOld) * (1 - skyMix)); veil(skyNow, $at(skA, skyNow) * skyMix); }
   else veil(SKY0 + 0, $at(skA, SKY0) + 0);
   $ghost(0);

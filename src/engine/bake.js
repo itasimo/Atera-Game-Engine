@@ -4,7 +4,7 @@ import { PRIMITIVES, mergeQuads, tessellate, normal, dot, rotation, apply } from
 import { Lighting, lightTrees, leaves, isClosed } from './light.js';
 import { simplify } from './lod.js';
 import { visibility } from './visibility.js';
-import { bury, tree, hull } from './order.js';
+import { bury, sink, raised, tree, hull } from './order.js';
 import { doing } from './progress.js';
 import { impostors, STEP, packs, roundShadows, FLATS, VIEWS, TILTS } from './impostor.js';
 import { turningSides } from './physics.js';
@@ -234,7 +234,7 @@ export class Baker {
       return it;
     });
     // ---- 2. light
-    const statics = items.filter(i => !i.dyn); bury(statics); const light = this.lighting(statics, objs);
+    const statics = items.filter(i => !i.dyn); bury(statics); sink(statics, items.filter(i => i.dyn)); const over = raised(statics), layerOf = o => over.has(o) ? 1 : o.layer ?? 1; const light = this.lighting(statics, objs);
     const probes = this.probes(light, statics, sun);
     // ---- 3. lists for the engine
     const F0 = 240 / Math.tan(this.set.camera.fov * Math.PI / 360), extra = [], solid = [], distant = [];
@@ -289,12 +289,12 @@ export class Baker {
       else drawAs.set(idx + 1, emit(o, dyn, verts, near, (k, v) => geo[k].push(v), view, it.map));
       const ref = dyn ? [0, 0, 0] : pos, R = Math.max(0.01, ...verts.map(v => Math.hypot(v[0] - ref[0], v[1] - ref[1], v[2] - ref[2])));
       const flat2 = isSprite(o), wide = flat2 && aspectOf(this.scene.assets, o.picture); const cloud = isEmitter(o); if (cloud) this.records.push(dyn ? { id: idx + 1 } : { id: idx + 1, layer: o.layer ?? 1, ...emitterBox(o, false), sprite: true }); if (flat2) this.records.push(dyn ? { id: idx + 1 } : { id: idx + 1, layer: o.layer ?? 1, ...spriteBox(o, wide), sprite: true });
-      if (dyn ? near.length : near.length && !own.length) this.records.push(dyn ? { id: idx + 1 } : { id: idx + 1, layer: o.layer ?? 1, verts, faces: near, twoSided: o.doubleSided });
+      if (dyn ? near.length : near.length && !own.length) this.records.push(dyn ? { id: idx + 1 } : { id: idx + 1, layer: layerOf(o), verts, faces: near, twoSided: o.doubleSided });
       if (!dyn && near.length && !own.length) solid.push({ id: idx + 1, o, verts, near, map: it.map });
       add('oR', own.length ? 0 : R3(cloud ? planOf(o, dyn).R * (dyn ? 1 : Math.abs(scale[1])) : flat2 ? Math.hypot(wide, 1) / 2 * (dyn ? 1 : Math.abs(scale[1])) : R));
       // simpler versions, used when the object gets small on screen
       const size = R * (dyn ? Math.max(...scale.map(Math.abs)) : 1); let count = near.length, chain = [];
-      if (!own.length) it.far.forEach((m, k) => {
+      if (!own.length && near.length) it.far.forEach((m, k) => {
         const d = size * F0 / [48, 18][k] * lod; let fv = verts, ff;
         if (dyn) { if (!m) return; fv = m.verts; ff = m.faces; } else if (m) {
           const ref = it.trees.map(t => ({ rgb: t.rgb, c: it.verts[t.v[0]].map((_, k) => t.v.reduce((a, i) => a + verts[i][k], 0) / t.v.length), n: normal(verts, t.v) }));
@@ -319,7 +319,7 @@ export class Baker {
       add('iVis', o.visible === false ? 0 : 1); add('iLive', o.unborn ? 0 : o.waits ? -1 : 1);
       add('oDyn', dyn ? 1 : 0);
       add('oRound', this.set.render.round && (flat2 || (dyn && (o.mobility === 'movable' || promoted.has(idx + 1)) && near.length)) && !o.light && !o.glow && o.castShadow !== false && (o.layer ?? 1) > 0 ? 1 : 0);
-      add('oLayer', (o.layer ?? 1) + 1); add('oHull', !o.doubleSided && hull(verts, near, 0.01) ? hullKind(o, verts, near) : 0);
+      add('oLayer', layerOf(o) + 1); add('oHull', !o.doubleSided && hull(verts, near, 0.01) ? hullKind(o, verts, near) : 0);
       // axis-aligned bounds relative to the position, in units of the object's scale
       const bv = verts.length ? verts : [[-0.5, -0.5, -0.5], [0.5, 0.5, 0.5]].map(v => dyn ? v : v.map((c, k) => c * scale[k] + pos[k]));
       [0, 1, 2].forEach(k => {
@@ -338,10 +338,10 @@ export class Baker {
       const used = [...new Set(near.flatMap(f => f.v))].map(i => it.verts[i]), lo = [0, 1, 2].map(k => Math.min(...used.map(v => v[k]))), hi = [0, 1, 2].map(k => Math.max(...used.map(v => v[k])));
       zoneOf.push(Z.of[this.scene.objects.indexOf(it.o)] ?? Z.of[objs.indexOf(it.o)] ?? 0);
       const c = lo.map((v, k) => (v + hi[k]) / 2), R = Math.max(...used.map(v => Math.hypot(...v.map((x, k) => x - c[k])))), idx = geo.oT0.length;
-      solid.push({ id: idx + 1, o: it.o, verts: it.verts, near, map: it.map }); this.records.push({ id: idx + 1, layer: it.o.layer ?? 1, verts: it.verts, faces: near, twoSided: it.o.doubleSided, sides: it.sides });
+      solid.push({ id: idx + 1, o: it.o, verts: it.verts, near, map: it.map }); this.records.push({ id: idx + 1, layer: layerOf(it.o), verts: it.verts, faces: near, twoSided: it.o.doubleSided, sides: it.sides });
       drawAs.set(idx + 1, emit(it.o, false, it.verts, near, (k, v) => geo[k].push(v), view, it.map));
       ['iX', 'iY', 'iZ'].forEach((k, i) => add(k, R3(c[i]))); for (const k of ['iRX', 'iRY', 'iRZ']) add(k, 0); for (const k of ['iSX', 'iSY', 'iSZ']) add(k, 1);
-      add('iVis', it.o.visible === false ? 0 : 1); add('iLive', 1); add('oDyn', 0); add('oRound', 0); add('oLayer', (it.o.layer ?? 1) + 1); add('oHull', !it.o.doubleSided && hull(it.verts, near, 0.01) ? hullKind(it.o, it.verts, near) : 0); add('oR', R3(R));
+      add('iVis', it.o.visible === false ? 0 : 1); add('iLive', 1); add('oDyn', 0); add('oRound', 0); add('oLayer', layerOf(it.o) + 1); add('oHull', !it.o.doubleSided && hull(it.verts, near, 0.01) ? hullKind(it.o, it.verts, near) : 0); add('oR', R3(R));
       const chain = []; let count = near.length;
       if (lod > 0) for (const px of [10, 22]) { const d = R + F0 / 11 * (px / 10) * lod, ff = flat(trees, px * (d - R) / F0); if (ff.length > count * 0.75) continue; count = ff.length; chain.push({ d, fv: it.verts, ff }); }
       add('oFar1', chain[0] ? R3(chain[0].d) : 1e9); add('oFar2', chain[1] ? R3(chain[1].d) : 1e9); add('oLod', 0); rough(idx, it.o, trees, near, it.verts, it.map);

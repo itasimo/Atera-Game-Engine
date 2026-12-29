@@ -28,8 +28,10 @@ function physicsStep(o, gravity, bounce, grip, give, rolls) {
     if ($at(oKX, o) != 0) { const p = $at(oKX, o) * give / dt; if (p * vx < 0 || Math.abs(p) > Math.abs(vx)) vx = p; $put(oKX, o, 0); }
     if ($at(oKZ, o) != 0) { const p = $at(oKZ, o) * give / dt; if (p * vz < 0 || Math.abs(p) > Math.abs(vz)) vz = p; $put(oKZ, o, 0); }
   }
-  // still, on something that is still: a look now and then is enough
-  if (!(vx == 0 && vy == 0 && vz == 0 && $at(oGround, o) > 0 && Math.random() > 0.2)) {
+${sector ? '' : `  let held = 0; // attached to something: it goes with it, and falls again when it is let go
+  if (ATT) if ($at(oPar, o) > 0) { held = 1; $put(oVX, o, 0); $put(oVY, o, 0); $put(oVZ, o, 0); $put(oGround, o, 0); }
+`}  // still, on something that is still: a look now and then is enough
+  if (${sector ? '' : 'held == 0 && '}!(vx == 0 && vy == 0 && vz == 0 && $at(oGround, o) > 0 && Math.random() > 0.2)) {
     vy -= 26 * gravity * dt;
     if (vy < -40) vy = -40;
     const y0 = $at(oY, o), far = Math.max(Math.abs(vx), Math.abs(vy), Math.abs(vz)) * dt, size = ${sector ? 'Math.min($at(oSX, o), $at(oSY, o)) * 0.8' : 'Math.min($at(hX, o) * $at(oSX, o), $at(hY, o) * $at(oSY, o), $at(hZ, o) * $at(oSZ, o)) * 1.6'};
@@ -85,7 +87,10 @@ function turnSolid(s) {
 }
 /** Is a solid thing that is turned near what moves? Then it goes in the list. */
 function meetsTurned(s, o, x, y, z, rx, ry, rz) {
-  if ($at(oVis, s)) if (s != o) {
+  let near = $at(oVis, s);
+  if (s == o) near = 0;
+  if (ATT) if ($at(oPar, s) == o) near = 0; // what it carries is not in its way
+  if (near) {
     const key = $at(oRX, s) * 1.3719 + $at(oRY, s) + $at(oRZ, s) * 0.7231 + $at(oSX, s) * 411.7 + $at(oSY, s) * 631.3 + $at(oSZ, s) * 877.9;
     if ($at(tuK, s) != key) { $put(tuK, s, key); turnSolid(s); }
     if (Math.abs(x - $at(oX, s) - $at(tuCX, s)) < rx + $at(tuHX, s)) if (Math.abs(z - $at(oZ, s) - $at(tuCZ, s)) < rz + $at(tuHZ, s)) if (Math.abs(y - $at(oY, s) - $at(tuCY, s)) < ry + $at(tuHY, s)) { near_ids.push(s); turned_ids.push(s); }

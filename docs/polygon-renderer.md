@@ -24,7 +24,8 @@ flowchart TD
 ### Geometry
 1. Triangles on the same plane that make a convex quad are joined (`mergeQuads`). A quad is one face to test and to fill instead of two.
 2. Corners of static objects are written in the world, so the game never turns or moves them. Corners are shared between faces and projected once.
-3. Faces are cut to at most 8 units (*maxFace*), except in layer 0. Pieces of a face inside another solid object are removed if what is left is still one face.
+3. Faces are cut to at most 8 units (*maxFace*), except in layer 0. Pieces of a face inside another solid object are removed if what is left is still one face. What is under a sea (a flat plane of layer 0, with nothing solid or moving under it) is removed too.
+   - Layer 0 is painted before the rest, so it could never hide the posts of a jetty that go down beyond its edge. When its floors are convex solids that nothing goes deep into (0.35 units), the export puts them in the same tree as the other objects, and only the sea is still painted first.
 4. Every face keeps its plane `n · p = d`, and big static objects are cut into blocks, 10 units wide or more, 48 at most. Each block is checked, sorted and simplified by itself.
 5. Quads on the same plane with corners of their own become a *group*, where one test decides for all of them. It is done only when it pays: `17 × faces + 52 × 0.4 × corners > 45 + 52 × corners shared with others`, in blocks.
 

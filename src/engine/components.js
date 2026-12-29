@@ -188,7 +188,7 @@ export function withComponents(scene) {
     if (!(o.motion || o.trigger || o.colors || o.machine || o.camera || o.body || o.vars?.length)) return o; const first = [], last = [], film = o.camera?.view === 'scene';
     if (o.vars?.length) first.push({ ...add(o, 'Properties', varsCode(o)), props: Object.fromEntries(o.vars.map(v => [v.name, v.value])) });
     if (o.motion && !film) first.push(add(o, 'Movement', motionCode(o, { ...NEW_MOTION, ...o.motion }, parents[i] >= 0, nameOf))); if (o.trigger) last.push(add(o, 'Trigger', triggerCode(o, { ...NEW_TRIGGER, ...o.trigger }, scene, nameOf)));
-    if (o.body) { if (parents[i] >= 0) wrong(o, 'it is attached to something, so it cannot have Physics'); last.push(add(o, 'Physics', bodyCode(o.body))); }
+    if (o.body) { last.push(add(o, 'Physics', bodyCode(o.body))); }
     if (o.colors && !sector) last.push(add(o, 'Colors', colorCode(o, o.colors))); if (o.machine) last.push(add(o, 'States', machineCode(o, o.machine, sector)));
     if (o.camera) last.push({ ...add(o, 'Camera', cameraCode(o, scene, nameOf, film ? actionCode(o.camera.then, nameOf) : '', o === cam0, !sector && attaches(scene))), late: true });
     return { ...o, ...(o.camera && !sector && { mobility: 'movable' }), ...(o.body && { solid: true, ...(!sector && { mobility: 'movable' }) }), ...(film && { cutscene: true, area: 'always', always: o.camera.pause !== false }), scripts: [...first, ...(o.scripts || []), ...last] };
