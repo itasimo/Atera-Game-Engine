@@ -66,7 +66,7 @@ export function buildProject(program, assets, meta = {}) {
   const sound = s => { const id = store(s); return { assetId: id, name: s.name, dataFormat: s.format, format: '', rate: s.rate || 44100, sampleCount: s.samples || 0, md5ext: `${id}.${s.format}` }; };
   const target = (o) => ({ variables: {}, lists: {}, broadcasts: {}, blocks: {}, comments: {}, currentCostume: 0, costumes: [], sounds: [], volume: 100, ...o });
 
-  const comment = meta.comment ? { c1: { blockId: null, x: -520, y: 0, width: 420, height: 260, minimized: false, text: meta.comment } } : {};
+  const comment = meta.comment ? { c1: { blockId: null, x: -520, y: 0, width: 420, height: 310, minimized: false, text: meta.comment } } : {};
   const json = {
     targets: [
       target({ isStage: true, name: 'Stage', variables: stageVars, lists: stageLists, broadcasts: Object.fromEntries((program.messages || []).map(m => ['m ' + m, m])), layerOrder: 0, tempo: 60, videoTransparency: 50, videoState: 'off', textToSpeechLanguage: null, costumes: [assets.backdrop].flat().map(costume) }),
