@@ -2,7 +2,7 @@
 import { readFileSync, writeFileSync, renameSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { resolve, dirname, extname, basename } from 'node:path';
 import * as T from '../src/engine/templates.js'; import { campGame } from '../src/engine/camp.js'; import { storyGame } from '../src/engine/story.js'; import { vaultGame, blankLevel } from '../src/sector/levels.js';
-import { PRIMITIVES, parseObj } from '../src/engine/meshes.js'; import { parseGltf } from '../src/engine/gltf.js'; import { DEFAULT_SETTINGS, DEFAULT_LIGHT } from '../src/engine/bake.js'; import { SECTOR_SETTINGS, NEW_ROOM } from '../src/sector/bake.js';
+import { PRIMITIVES, parseObj } from '../src/engine/meshes.js'; import { parseGltf } from '../src/engine/gltf.js'; import { readTune, tuneSound } from '../src/engine/music.js'; import { DEFAULT_SETTINGS, DEFAULT_LIGHT } from '../src/engine/bake.js'; import { SECTOR_SETTINGS, NEW_ROOM } from '../src/sector/bake.js';
 import { PARTICLES, NEW_PARTICLES, preset } from '../src/engine/particles.js'; import { PATTERNS, PICTURES, TEXELS } from '../src/sector/textures.js'; import { NEW_MOTION, NEW_TRIGGER, NEW_COLORS } from '../src/engine/components.js';
 import { NEW_SKY, PAINTED, SKIES } from '../src/engine/sky.js'; import { VIEWS, newCamera } from '../src/engine/camera.js'; import { NEW_ZONE } from '../src/engine/zones.js'; import { NEW_HUES } from '../src/engine/hues.js'; import { character } from '../src/engine/character.js'; import { MOVER } from '../src/engine/story.js'; import { NEW_SCREEN, PARTS } from '../src/engine/screens.js'; import { migrate } from '../src/engine/world.js';
 import { parseAteraScript } from '../src/lang/aterascript.js'; import { checkTypes } from '../src/lang/types.js'; import { fewColors } from '../src/editor/images.js'; import { Links } from '../src/editor/links.js'; import { decodePng, resize, pngOf } from './raster.mjs';
@@ -125,7 +125,7 @@ export function add(s, kind, list, which) {
     const { palette, rows, size = 2, fps } = t, read = l => { if (!Array.isArray(l) || !l.length || !l.every(r => typeof r === 'string' && r.length === l[0].length)) oops('rows is a list of lines of the same length, one letter for each pixel'); return Array.from({ length: TEXELS ** 2 }, (_, i) => { const c = l[Math.floor(Math.floor(i / TEXELS) * l.length / TEXELS)][Math.floor(i % TEXELS * l[0].length / TEXELS)]; return palette?.[c] ? (hexOk(palette[c], c), palette[c].toLowerCase()) : oops(`The letter "${c}" is not in the palette`); }); };
     if (!rows) oops('A texture needs colors (one that changes color), or palette and rows (pixels)'); const frames = (Array.isArray(rows[0]) ? rows : [rows]).map(read); s.assets.textures[name] = { size, pixels: frames[0], ...(frames.length > 1 && { frames, fps: fps || 8 }) }; return { name };
   });
-  if (kind === 'sound') return list.map(({ name, ...q }) => { if (!name) oops('A sound needs a name'); s.assets.sounds[name] = synth(q); return { name }; });
+  if (kind === 'sound') return list.map(({ name, ...q }) => { if (!name) oops('A sound needs a name'); s.assets.sounds[name] = q.tune ? tuneSound(readTune(q.tune, oops)) : synth(q); return { name }; });
   if (kind === 'sky' || kind === 'material') return list.map(({ name, ...q }) => { if (!name) oops(`A ${kind} needs a name`); if (kind === 'sky') skyOk(q, s); s.assets[byName[kind]][name] = q; return { name }; });
   return oops(`${kind} cannot be added this way: use ${kind === 'script' ? 'write_script' : 'import_file'}`);
 }
@@ -156,7 +156,7 @@ export function editScript(s, name, edits) {
 }
 const SETS = { polygon: DEFAULT_SETTINGS, sector: SECTOR_SETTINGS };
 export function settings(s, { settings: set, world, touch, name }, which) {
-  const D = SETS[s.type]; if (set) { const { render, ...rest } = set, odd = Object.keys(rest).filter(k => !D[k] && k !== 'loading'); if (odd.length) oops(`There are no settings called "${odd.join('", "')}": ${Object.keys(D).join(', ')}`); if (rest.sky) skyOk(rest.sky, s); const d = level(s, which); d.settings = merge(d.settings, rest); if (render) s.world = merge(s.world, { render }); }
+  const D = SETS[s.type]; if (set) { const { render, ...rest } = set, odd = Object.keys(rest).filter(k => !D[k] && !['loading', 'music'].includes(k)); if (odd.length) oops(`There are no settings called "${odd.join('", "')}": ${Object.keys(D).join(', ')}`); if (rest.sky) skyOk(rest.sky, s); const d = level(s, which); d.settings = merge(d.settings, rest); if (render) s.world = merge(s.world, { render }); }
   if (world) { const odd = Object.keys(world).filter(k => !['render', 'loading', 'intro', 'scripts'].includes(k)); if (odd.length) oops(`The world has no "${odd.join('", "')}"`); s.world = merge(s.world, world); } if (touch) s.touch = merge(s.touch || {}, touch); if (name) s.name = String(name);
 }
 export const defaultsOf = type => SETS[type];

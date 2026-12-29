@@ -30,7 +30,7 @@ const restore = s => {
 export function commit(key = null, what = 'scene') {
   const t = Date.now(); links.follow(S.scene); links.sync(S.scene, () => layers());
   const s = snap();
-  if (s.core === now.core && sameLevels(s, now) && ['textures', 'images', 'videos'].every(k => Object.keys(s[k]).join() === Object.keys(now[k]).join() && Object.keys(s[k]).every(n => s[k][n] === now[k][n])) && Object.keys(s.meshes).join() === Object.keys(now.meshes).join() && Object.keys(s.sounds).join() === Object.keys(now.sounds).join()) return;
+  if (s.core === now.core && sameLevels(s, now) && ['textures', 'images', 'videos', 'sounds'].every(k => Object.keys(s[k]).join() === Object.keys(now[k]).join() && Object.keys(s[k]).every(n => s[k][n] === now[k][n])) && Object.keys(s.meshes).join() === Object.keys(now.meshes).join() && Object.keys(s.sounds).join() === Object.keys(now.sounds).join()) return;
   if (!(key && key === lastKey && t - lastAt < 800)) { past.push(now); if (past.length > 100) past.shift(); }
   now = s; future = []; lastKey = key; lastAt = t; S.dirty = true;
   emit(what); emit('dirty');
@@ -98,6 +98,7 @@ export function eachAction(f) { const go = l => l?.forEach(f); for (const o of e
 /** Something called `from` is now called `to`: in actions, screens and settings. `to` empty: it is gone. */
 export function renamed(kind, from, to) {
   eachAction(a => { if (a[kind] === from) a[kind] = to; }); if (kind === 'sound') for (const o of everywhere().objects) if (o.sound?.name === from) { if (to) o.sound.name = to; else delete o.sound; } const { scene } = S, sets = [scene.settings, ...(scene.levels || []).map(l => l.data?.settings)].filter(Boolean), w = scene.world;
+  if (kind === 'sound') for (const s of sets) if (s.music?.name === from) { if (to) s.music.name = to; else delete s.music; }
   if (kind === 'screen') { if (w.loading?.screen === from) w.loading.screen = to; for (const s of sets) if (s.loading?.screen === from) s.loading.screen = to; }
   if (kind === 'video' && w.intro === from) w.intro = to; if (kind === 'video' || kind === 'image') for (const s of scene.screens) for (const p of s.items) if (p[kind] === from) p[kind] = to;
   if (kind === 'image') for (const s of [...sets.map(s => s.sky), ...Object.values(scene.assets.skies || {})]) if (s?.picture === from) s.picture = to;

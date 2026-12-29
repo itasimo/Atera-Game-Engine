@@ -9,6 +9,7 @@ export function h(tag, attrs = {}, ...kids) {
   e.append(...kids.flat(3).filter(k => k != null && k !== false)); return e;
 }
 const P = {
+  music: 'M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM20 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
   grip: 'M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01',
   pause: 'M7 4h3v16H7zM14 4h3v16h-3z', next: 'M5 4l10 8-10 8zM18 4v16',
   save: 'M4 3h11l4 4v13H4zM8 3v5h7V3M8 20v-7h8v7', play: 'M7 4l13 8-13 8z', stop: 'M6 6h12v12H6z', export: 'M12 3v12M7 8l5-5 5 5M4 15v5h16v-5', plus: 'M12 5v14M5 12h14',

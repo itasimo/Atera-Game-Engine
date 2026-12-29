@@ -9,12 +9,13 @@ import { pictureUrl } from './mapview.js';
 import { painter, pixelsOf, loadImage, toImage, canvasOf } from './paint.js';
 import { toTexture } from './pixels.js';
 import { NEW_MATERIAL, changeMaterial, putMaterial, users, freeName } from './materials.js';
+import { tuneEditor, playSound, silence } from './tunes.js'; import { newTune, exampleTune, tuneSound } from '../engine/music.js';
 import { animated, animator, openClip, clipNow, newClip, copyClip, members } from './animator.js';
 import { PATTERNS, PICTURES, TEXELS, pictureOf } from '../sector/textures.js';
 
 const E = { kind: 'texture', name: null, asset: null }; let host = null, api = null, list = null, body = null;
-const sector = () => S.scene.type === 'sector', A = () => S.scene.assets, BOX = { texture: 'textures', picture: 'images', material: 'materials', video: 'videos' };
-const kinds = () => [['texture', 'Textures'], ...(sector() ? [] : [['material', 'Materials']]), ['picture', sector() ? 'Pictures' : 'Sprites'], ...(sector() ? [] : [['clip', '3D animations']]), ['video', 'Videos']];
+const sector = () => S.scene.type === 'sector', A = () => S.scene.assets, BOX = { texture: 'textures', picture: 'images', material: 'materials', video: 'videos', sound: 'sounds' };
+const kinds = () => [['texture', 'Textures'], ...(sector() ? [] : [['material', 'Materials']]), ['picture', sector() ? 'Pictures' : 'Sprites'], ...(sector() ? [] : [['clip', '3D animations']]), ['video', 'Videos'], ['sound', 'Sounds and music']];
 const now = () => E.kind === 'clip' ? S.scene.objects.find(o => o.id === E.name) : A()[BOX[E.kind]]?.[E.name] || null;
 const clipOwners = () => { const l = S.scene.objects.filter(o => o.clips?.length), o = animated(); return o && !l.includes(o) ? [...l, o] : l; };
 const paintedCopy = (n, frames, size, fps) => { const k = freeName({ ...A().textures, ...PATTERNS }, n); A().textures[k] = toTexture({ frames, size, fps }); return k; };
@@ -31,11 +32,17 @@ let solo = true;
 /** Show this one, from anywhere in the editor. */
 export function open(kind, name) { E.kind = kind; E.name = name; if (S.tab !== '#assets') api?.show?.(); else draw(); }
 export const target = (kind, name) => { E.kind = kind; E.name = name; };
-function draw() { bar(); side(); show(); }
+function newMusic(tune) { const n = freeName(A().sounds, 'Music'); A().sounds[n] = tuneSound(tune); done('sound', n); }
+function soundOf() {
+  const n = E.name, a = A().sounds[n]; if (a.tune) { body.replaceChildren(); return tuneEditor(body, n, { extra: () => [titled('sound', n)], saved: x => { E.asset = x; } }); } let on = false;
+  const b = h('button.btn'), show = () => b.replaceChildren(icon(on ? 'stop' : 'play', 14), on ? 'Stop' : 'Play'); b.addEventListener('click', () => { if (on) return silence(); on = true; show(); playSound(a, () => { on = false; show(); }).catch(() => { on = false; show(); toast('This sound cannot be played here', true); }); }); show();
+  body.replaceChildren(h('div.showcase', {}, h('div.blank', {}, icon('sound', 60), h('p', {}, `${(a.samples / a.rate).toFixed(1)} seconds, ${a.format.toUpperCase()}`), b)), h('div.inspect', {}, titled('sound', n), note(`play("${n}") in a script plays it once, music("${n}") again and again.`), note('It was imported: its notes cannot be changed.')));
+}
+function draw() { silence(); bar(); side(); show(); }
 function bar() {
   const b = host.querySelector('.pagebar');
   b.replaceChildren(...kinds().map(([k, l]) => h('button.cat' + (E.kind === k ? '.on' : ''), { 'aria-pressed': String(E.kind === k), onclick: () => { if (E.kind !== k) { E.kind = k; E.name = null; } draw(); } }, l)), h('span.sep'),
-    ...({ texture: [button('New texture', newTexture, 'plus'), button('New: color that changes', () => { const n = api.newHue(); done('texture', n); }, 'plus')], material: [button('New material', newMaterial, 'plus')], picture: [button(sector() ? 'New picture' : 'New sprite', newPicture, 'plus')], clip: [button('New character', () => { api.addCharacter(); E.name = S.sel; E.clip = 0; draw(); }, 'person'), button('New animation', async () => { const o = now() || animated(); if (!o) return toast('Make a character first, or select an object that has others attached to it', true); if (await newClip(o)) { E.name = o.id; E.clip = clipNow(); draw(); } }, 'plus')], video: [] }[E.kind]), ['texture', 'picture', 'video'].includes(E.kind) ? button('Import…', api.importFiles) : '');
+    ...({ texture: [button('New texture', newTexture, 'plus'), button('New: color that changes', () => { const n = api.newHue(); done('texture', n); }, 'plus')], material: [button('New material', newMaterial, 'plus')], picture: [button(sector() ? 'New picture' : 'New sprite', newPicture, 'plus')], clip: [button('New character', () => { api.addCharacter(); E.name = S.sel; E.clip = 0; draw(); }, 'person'), button('New animation', async () => { const o = now() || animated(); if (!o) return toast('Make a character first, or select an object that has others attached to it', true); if (await newClip(o)) { E.name = o.id; E.clip = clipNow(); draw(); } }, 'plus')], video: [], sound: [button('New music', () => newMusic(newTune()), 'plus'), button('New from an example', () => newMusic(exampleTune()), 'plus')] }[E.kind]), ['texture', 'picture', 'video', 'sound'].includes(E.kind) ? button('Import…', api.importFiles) : '');
 }
 const cloneClip = (o, i, to) => { if (copyClip(o, i, to)) { E.name = to.id; E.clip = clipNow(); draw(); } };
 const clipMenu = (e, o, i) => { e.preventDefault(); const others = S.scene.objects.filter(q => q !== o && (q.clips?.length || S.scene.objects.some(x => x.parent === q.id) && !q.parent)); menu(e.clientX, e.clientY, [{ label: 'Duplicate', run: () => cloneClip(o, i, o) }, ...(others.length ? ['-', { title: 'Copy to' }, ...others.slice(0, 12).map(q => ({ label: q.name, icon: 'person', run: () => cloneClip(o, i, q) }))] : [])]); };
@@ -46,14 +53,15 @@ function side() {
     material: () => Object.keys(A().materials).length ? Object.entries(A().materials).map(([n, m]) => row('material', n, n, h('img', { src: materialUrl(m), alt: '' }), String(users(n).length || ''))) : none('A material is a color, a texture and a finish that many objects share: change it here, and it changes on all of them.'),
     picture: () => [...(Object.keys(A().images).length ? part('In this project', Object.keys(A().images).map(n => pic(n))) : none('No pictures of yours yet.')), ...part('Included with Atera', Object.entries(PICTURES).map(([n, p]) => pic(n, p)))],
     clip: () => clipOwners().length ? clipOwners().flatMap(o => [h('h4', {}, o.name), ...(o.clips?.length ? o.clips.map((c, i) => h('button.arow' + (E.name === o.id && E.clip === i ? '.on' : ''), { onclick: () => { E.name = o.id; E.clip = i; draw(); }, oncontextmenu: e => clipMenu(e, o, i) }, icon('film', 16), h('span.nm', {}, c.name), h('span.dim', {}, `${c.length} s`))) : [h('button.arow', { onclick: () => { E.name = o.id; E.clip = 0; draw(); } }, icon('plus', 16), h('span.nm', {}, 'New animation'))])]) : none('Animations of 3D characters and objects. A new character comes with four, to change or copy.'),
+    sound: () => Object.keys(A().sounds).length ? Object.entries(A().sounds).map(([n, a]) => row('sound', n, n, icon(a.tune ? 'music' : 'sound', 22), `${(a.samples / a.rate).toFixed(1)} s`)) : none('No sounds yet. Make some music, or import a WAV or MP3 file.'),
     video: () => Object.keys(A().videos).length ? Object.entries(A().videos).map(([n, v]) => row('video', n, n, h('img', { src: `data:image/jpeg;base64,${v.frames[v.frames.length >> 2]}`, alt: '' }), `${(v.frames.length / v.fps).toFixed(1)} s`)) : none('Import an MP4 or WebM video, or an animated GIF, for cutscenes and screens.') }[E.kind]();
   list.replaceChildren(...l); list.scrollTop = top;
 }
 const blank = (i, t, ...more) => body.replaceChildren(h('div.blank', {}, icon(i, 34), h('p', {}, t), ...more));
 function show() {
   E.asset = now(); api.stage(null); const { kind, name } = E;
-  if (!name) return blank({ texture: 'image', material: 'cube', picture: 'image', clip: 'person', video: 'film' }[kind], { texture: 'Choose a texture on the left, or make one: 32 x 32 pixels, drawn here.', material: 'Choose a material, or make one.', picture: 'Choose a picture, or draw one here. With more frames it moves.', clip: 'Choose an animation: the object is shown here, and you turn and move its parts.', video: 'Choose a video.' }[kind]);
-  if (isBuilt(kind, name)) return built(kind, name); if (kind === 'clip') return clip(); if (kind === 'material') return material(); if (kind === 'video') return video(); if (E.asset.colors) return hue();
+  if (!name) return blank({ texture: 'image', material: 'cube', picture: 'image', clip: 'person', video: 'film', sound: 'sound' }[kind], { sound: 'Choose a sound, or make a tune: notes on a grid, for up to 8 instruments.', texture: 'Choose a texture on the left, or make one: 32 x 32 pixels, drawn here.', material: 'Choose a material, or make one.', picture: 'Choose a picture, or draw one here. With more frames it moves.', clip: 'Choose an animation: the object is shown here, and you turn and move its parts.', video: 'Choose a video.' }[kind]);
+  if (isBuilt(kind, name)) return built(kind, name); if (kind === 'clip') return clip(); if (kind === 'material') return material(); if (kind === 'video') return video(); if (kind === 'sound') return soundOf(); if (E.asset.colors) return hue();
   body.replaceChildren(); painter(body, kind, name, { extra: () => [titled(kind, name), use(kind, name)], saved: a => { E.asset = a; } });
 }
 const titled = (kind, n) => h('div.dhead', {}, h('b.nm', {}, n), button('Rename', () => rename(kind, n)), h('button.mini', { title: 'Delete', 'aria-label': 'Delete ' + n, onclick: () => api.remove(BOX[kind], n) }, icon('x', 13)));

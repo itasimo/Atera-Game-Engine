@@ -51,9 +51,12 @@ test('animations: poses in time, from one to the other, once or again and again'
   } finally { globalThis.Date = Real; }
 });
 test('attach: copies made by spawn have their own parts, scripts and animations', async () => {
+  const Real = Date; let t = Real.now(); try { // a clock of its own: a fast computer does many frames before the arms have moved
+    globalThis.Date = class extends Real { constructor(...a) { super(...(a.length ? a : [t])); } static now() { return t; } };
   const g = scene([o('Game', [0, 0, -30], scr('g.as')), ...man('Foe', 0, { copies: 3, ...scr('f.as') })], { 'g.as': 'var n = 0\non update {\n  n += 1\n  if n == 2 { spawn("Foe", 5, 0, 0, 90); spawn("Foe", -5, 0, 0, 0) }\n  if n == 6 { for f in all("Foe") { f.animate("Wave") } }\n  if n == 20 { for f in all("Foe") { if f.x > 0 { f.destroy() } } }\n  if n == 24 { spawn("Foe", 7, 0, 0, 0) }\n}\n', 'f.as': 'on start { game.born += 1 }\n', 'a.as': 'on start { game.arms += 1 }\non update { game.ticks += 1 }\n' }); g.objects[2].scripts = [{ asset: 'a.as', props: {} }];
-  const r = await start(g), arms = () => r.n('oVis').map((v, i) => [v, r.n('oX')[i], r.n('oZ')[i]]).filter((q, i) => i && i % 2 === 0 && q[0]).map(q => q.slice(1).map(v => Math.round(v * 100) / 100)), num = k => +r.V[k].value; r.step(1); assert.equal(arms().length, 0); assert.equal(num('game.ticks'), 0);
+  const s = await start(g), r = { ...s, step: k => { for (let i = 0; i < k; i++) { t += 20; s.step(1); } } }, arms = () => r.n('oVis').map((v, i) => [v, r.n('oX')[i], r.n('oZ')[i]]).filter((q, i) => i && i % 2 === 0 && q[0]).map(q => q.slice(1).map(v => Math.round(v * 100) / 100)), num = k => +r.V[k].value; r.step(1); assert.equal(arms().length, 0); assert.equal(num('game.ticks'), 0);
   r.step(4); assert.deepEqual(arms().sort(), [[-4, 0], [5, -1]].sort()); assert.equal(num('game.arms'), 2); assert.ok(num('game.ticks') >= 4); r.step(12); assert.ok(r.n('lRX').filter(v => v > 1).length === 2, 'both wave');
   r.step(4); assert.equal(arms().length, 1); const before = num('game.ticks'); r.step(1); assert.equal(num('game.ticks'), before + 1, 'the arm of the one that is gone does nothing'); r.step(4); assert.equal(arms().length, 2); assert.equal(num('game.born'), 3); assert.equal(num('game.arms'), 3); assert.ok(arms().some(a => Math.abs(a[0] - 8) < 0.01));
+  } finally { globalThis.Date = Real; }
 });
 test('attach: a tree that nothing moves costs nothing', () => { const g = scene([o('Tree', [0, 0, 0]), o('Leaves', [0, 1, 0], { parent: 'Tree' })], {}), h = structuredClone(g); delete h.objects[1].parent; assert.equal(buildGame(g).stats.blocks, buildGame(h).stats.blocks); });

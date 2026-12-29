@@ -302,7 +302,7 @@ function mapSettings() {
     skySection(true), note('The sky is seen in the rooms with Open sky.'),
     sec('Darkness', c('light', 'color', 'Color'), n('light', 'distance', 'Distance', { step: 2, min: 4, max: 300 }), h('div.note', {}, 'Rooms fade into this color with distance. Use a pale color for fog.')),
     sec('Start camera', field('Location', h('div.v3', {}, ['x', 'y', 'z'].map(k => num(st.camera[k], v => { st.camera[k] = v; commit('cam' + k); }, { step: 0.5, axis: k, label: 'Camera ' + k })))), n('camera', 'yaw', 'Yaw', { step: 5 }), n('camera', 'fov', 'Field of view', { step: 5, min: 30, max: 120 }), h('div.note', {}, 'The blue dot on the map. A player script usually moves the camera by itself.')),
-    levelLoading());
+    levelMusic(), levelLoading());
 }
 
 // ---------------------------------------------------------------- object actions
@@ -614,6 +614,11 @@ function worldSettings() {
     sec('Rendering', ...(sector() ? [n('column', 'Wall column', { step: 1, min: 2, max: 12 }), note('Walls are drawn in vertical stripes this wide, in pixels. Wider is faster.'), b('adapt', 'Keep 30 FPS'), note('When a computer is too slow, the stripes get wider and far textures simpler, and go back when there is time. With particles, it also times the computer at the start: a slow one gets fewer of them.')]
       : [n('lod', 'LOD distance', { step: 0.25, min: 0, max: 10 }), b('stamps', 'Stamp far objects'), b('round', 'Round shadows'), b('adapt', 'Keep 30 FPS'), note('When a computer is too slow, the game switches to simpler objects and pictures sooner, and goes back when there is time. With particles, it also times the computer at the start, and draws fewer of them if the scene leaves no time.'), note('Far static objects become a single picture, chosen from 48 directions. This is worked out when you press Play or export.'), note('Objects that look small use simpler meshes, made automatically. Higher keeps detail for longer; 0 turns it off.'), n('maxFace', 'Split faces over', { step: 1, min: 1, max: 100 }), note('Big faces are cut into pieces of this size so they sort correctly. Smaller is more accurate and slower.')])));
 }
+/** What plays in the background of this level. */
+function levelMusic() {
+  const st = S.scene.settings, m = st.music, all = Object.keys(S.scene.assets.sounds);
+  return sec('Music', choose('Plays', m?.name || '', [['', all.length ? 'What was playing goes on' : 'No sounds yet'], ...all.map(n => [n, n])], v => { if (v) st.music = { volume: 60, ...m, name: v }; else delete st.music; commit(); details(); }), m?.name ? number('Volume', m.volume ?? 100, v => { st.music.volume = v; commit('music'); }, { step: 5, min: 0, max: 100 }) : null, note(button('Make some music', () => openAsset('sound', S.scene.assets.sounds[m?.name] ? m.name : null), 'music')));
+}
 function levelSettings() {
   const st = S.scene.settings; for (const k in DEFAULT_SETTINGS) if (k !== 'render') st[k] = { ...DEFAULT_SETTINGS[k], ...st[k] };
   const n = (g, k, label, o = {}) => field(label, num(st[g][k], v => { st[g][k] = v; commit(g + k); }, { step: 0.5, label, ...o })); const c = (g, k, label) => pickColor(label, st[g][k], v => { st[g][k] = v; commit(g + k); }); const b = (g, k, label) => check(label, st[g][k], v => { st[g][k] = v; commit(); });
@@ -623,7 +628,7 @@ function levelSettings() {
     sec('Baked light', b('bake', 'occlusion', 'Skip hidden objects'), note('Static objects behind walls are not drawn.'), b('bake', 'shadows', 'Shadows'), n('bake', 'indoor', 'Light in closed rooms', { step: 0.05, min: 0, max: 1 }), n('bake', 'faces', 'Detail (extra faces)', { step: 50, min: 0, max: 3000 }), h('div.note', {}, 'Faces of static objects are split where light changes, up to this many times. More detail costs frame time.'), n('bake', 'moving', 'Moving light detail', { step: 0.5, min: 1, max: 50 }), h('div.note', {}, 'Near a movable light, faces are cut into pieces of this size. Smaller is smoother and slower.')),
     sec('Start camera', field('Location', h('div.v3', {}, ['x', 'y', 'z'].map(k => num(st.camera[k], v => { st.camera[k] = v; commit('cam' + k); }, { step: 0.5, axis: k, label: 'Camera ' + k })))), n('camera', 'yaw', 'Yaw', { step: 5 }), n('camera', 'pitch', 'Pitch', { step: 5, min: -90, max: 90 }), n('camera', 'fov', 'Field of view', { step: 5, min: 30, max: 120 }), n('camera', 'far', 'Draw distance', { step: 5, min: 5, max: 500 }),
       h('div.note', {}, h('button.btn', { onclick: () => { Object.assign(st.camera, ed.view.view()); commit(); } }, icon('camera', 14), 'Set from this view'))),
-    levelLoading());
+    levelMusic(), levelLoading());
 }
 const prefabNote = o => { const by = new Map(S.scene.objects.map(q => [q.id, q])); let r = o; while (r && !r.prefab && r.part) r = by.get(r.parent); if (!r?.prefab) return null; return sec('Prefab', h('div.note', {}, r === o ? `A copy of "${r.prefab}". Place, size and name are its own; anything else changes in all the copies, in every level.` : `Part of a copy of "${r.prefab}": a change here changes all the copies.`), h('div.note', {}, h('button.btn', { onclick: () => unlink(r) }, 'Unlink this copy'))); };
 const spawned = name => S.scene.objects.some(o => (o.scripts || []).some(s => usesOf(String(S.scene.assets.scripts[s.asset] ?? '')).names.includes(name)));
@@ -657,7 +662,7 @@ function bottom() {
       !sector() && show('mesh') && Object.entries(A.meshes).map(([n, m]) => card('mesh', n, n, `${m.faces.length} faces`, img(n), { open: () => add(n), kind: 'meshes' })),
       !sector() && show('material') && Object.entries(A.materials).map(([n, m]) => card('material', n, n, 'material', h('img', { src: materialUrl(m), alt: '', draggable: false }), { open: () => openAsset('material', n), kind: 'materials', tip: n + ': drag onto an object; double-click to change it' })),
       show('prefab') && Object.entries(A.prefabs).map(([n, p]) => card('prefab', n, n, `prefab, ${p.form.length} part${p.form.length > 1 ? 's' : ''}`, icon('prefab', 34), { open: () => addPrefab(n), kind: 'prefabs' })),
-      show('sound') && Object.entries(A.sounds).map(([n, s]) => card('sound', n, n, `${(s.samples / s.rate).toFixed(1)} s`, icon('sound', 34), { open: () => new Audio(`data:audio/${s.format === 'mp3' ? 'mpeg' : 'wav'};base64,${s.data}`).play(), kind: 'sounds', tip: `play("${n}")` })),
+      show('sound') && Object.entries(A.sounds).map(([n, s]) => card('sound', n, n, `${(s.samples / s.rate).toFixed(1)} s`, icon(s.tune ? 'music' : 'sound', 34), { open: () => s.tune ? openAsset('sound', n) : new Audio(`data:audio/${s.format === 'mp3' ? 'mpeg' : 'wav'};base64,${s.data}`).play(), kind: 'sounds', tip: `play("${n}")` })),
       cat === 'picture2' && Object.entries(A.images).map(([n, a]) => card('picture2', n, n, `${a.w} x ${a.h}${a.frames ? ', moves' : ''}`, h('img.fit', { src: `data:image/${a.format};base64,${a.data}`, alt: '', draggable: false }), { kind: 'images', tip: n + ': drag onto a screen of the UI page, or onto the sky' })),
       show('video') && Object.entries(A.videos).map(([n, v]) => card('video', n, n, `${(v.frames.length / v.fps).toFixed(1)} s`, h('img.fit', { src: `data:image/${v.format === 'jpg' ? 'jpeg' : v.format};base64,${v.frames[v.frames.length >> 2]}`, alt: '', draggable: false }), { open: () => videoDialog(n), kind: 'videos', tip: n + ': double-click to see it, drag onto a screen or a field' })),
       show('picture') && Object.keys(A.images).map(n => picture(n)), show('texture') && textures().filter(([n]) => A.textures[n]).map(texture)].flat().filter(Boolean);

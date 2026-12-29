@@ -28,6 +28,7 @@ import { Pictures, isSprite } from './sprites.js';
 import { huesIn, hueLists, hueOf } from './hues.js';
 import { walkers, solidGround, roomGround, navOf, navRuntime } from './nav.js';
 import { roomAt } from '../sector/map.js';
+import { musicTo, musicSprite } from './music.js';
 import { NEW_SOUND, voicesOf, voiceLists, soundLists, voiceSprites } from './sound.js';
 const LATE = ['ramp', 'sky', 'lStep', 'lGain', 'lMax']; // filled once every color used by scripts is known
 const at = (l, i) => B.item(l, i);
@@ -247,7 +248,9 @@ function makeApi(scene, baker, S) {
         'camera.follow': rt('cameraFollow', null, { label: 'camera.follow', hint: 'camera.follow(object, distance, height, smoothness)', defaults: [7, 3, 0] }),
         play: { fn: (cx, a) => { cx.emit(B.stack('sound_play', { SOUND_MENU: soundOf(cx, a) })); } },
         startTexture: hueOn(1), stopTexture: hueOn(0), setTexture: hueTo((cx, i, h, a, n) => { if (a.length !== 2) cx.fail('setTexture() needs the name of the texture and the number of the color, from 0: setTexture("Neon", 1)', n); call(cx, 'hueTo', [i, B.mul(cx.expr(a[1]), h.per)]); }),
-        stopSounds: { fn: cx => { if (S.voices) call(cx, 'soundsOff', []); cx.emit(B.stack('sound_stopallsounds')); } },
+        music: { fn: (cx, a) => { const s = soundOf(cx, a); for (const b of musicTo(song(S.uses, s), a[1] ? cx.expr(a[1]) : 100)) cx.emit(b); } },
+        stopMusic: { fn: cx => { for (const b of musicTo(0)) cx.emit(b); } },
+        stopSounds: { fn: cx => { if (S.voices) call(cx, 'soundsOff', []); if (S.uses.songs) for (const b of musicTo(0)) cx.emit(b); cx.emit(B.stack('sound_stopallsounds')); } },
         log: { fn: (cx, a) => { cx.list('console'); cx.emit(B.push('console', cx.expr(a[0]))); } },
         showScreen: screenTo(1), hideScreen: screenTo(0), screenShown: { type: 'bool', fn: (cx, a, n) => B.eq(at('scOn', screen(cx, a, n)), 1) }, screenSeen: { type: 'bool', fn: (cx, a, n) => B.eq(at('scSee', screen(cx, a, n)), 1) }, clicked: { type: 'bool', fn: (cx, a, n) => { const v = a[0]?.type === 'Literal' && a[0].value, id = typeof v === 'number' ? v : ui.ids.get(v); if (!id) cx.fail(`There is no button "${v}": write clicked("Screen/Button")`, n); return B.eq(B.V('screen click'), id); } },
         pauseGame: haltTo(1), resumeGame: haltTo(0),
@@ -392,7 +395,7 @@ function findWays(scene, baker, sector) {
  */
 function compileOnce(list, hide, { titles, first = 1, controls, ui, skies, voices = 0, at: only = 0 }) {
   const touch = controls?.on ? touchControls(controls, k => KEYS[k.toLowerCase()] || k.toLowerCase()) : null;
-  const hud = new Hud(), keys = new Set(), sector = list[0].scene.type === 'sector', uses = {}; let shared, before = skies.costumes.length; const cx = new Compiler(), pictures = new Pictures(), heard = []; uses.voice = name => { let i = heard.indexOf(name); if (i < 0) i = heard.push(name) - 1; return i + 1; };
+  const hud = new Hud(), keys = new Set(), sector = list[0].scene.type === 'sector', uses = {}; let shared, before = skies.costumes.length; const cx = new Compiler(), pictures = new Pictures(), heard = []; if (list.some(({ scene: s }) => s.settings?.music?.name || Object.values(s.assets?.scripts || {}).some(t => /\bmusic\s*\(/.test(String(t))))) { uses.songs = []; cx.variable('music'); cx.variable('music volume'); } uses.voice = name => { let i = heard.indexOf(name); if (i < 0) i = heard.push(name) - 1; return i + 1; };
   const hues = uses.hues = huesIn(list.map(l => l.scene));
   const levels = list.map(({ scene, promoted, pools, mortal, trees }, i) => {
     const S = { mortal, early: new Map(), pools: new Map(), pool: [], promoted, request: new Set(), listed: new Set(), movingRooms: new Set(), keys, messages: new Map(), anyMoved: false, hud, titles, touch, ui, skies, uses, voices }, at = list.length > 1 ? i : only;
@@ -481,6 +484,7 @@ function compileOnce(list, hide, { titles, first = 1, controls, ui, skies, voice
     return out.map(s => s.g ? B.ifElse(B.eq(at('zOn', s.z), 1), s.g) : s);
   };
   const own = units.filter(u => !u.always), over = units.filter(u => u.always), starts = [...invoke('$start', units.filter(u => !copies.has(u.self) && !u.late)), ...invoke('$start', units.filter(u => !copies.has(u.self) && u.late)), ...born.filter(([i, c]) => c.length && !scene.objects[i - 1].unborn).flatMap(([, c, v]) => [...v, ...c])], ticks = [...invoke('$tick', own.filter(u => !u.late)), ...invoke('$tick', own.filter(u => u.late))], guis = invoke('$gui', own); l.uiTicks = invoke('$tick', over); l.uiGuis = invoke('$gui', over);
+  const tune = scene.settings?.music; if (tune?.name) { if (!scene.assets?.sounds?.[tune.name]) throw new Error(`The music of the level, "${tune.name}", does not exist: choose another in Level Settings`); starts.unshift(...musicTo(song(uses, tune.name), Math.max(0, Math.min(100, +(tune.volume ?? 100))))); }
   l.starts = starts; l.ticks = ticks; l.guis = guis; l.inits = inits;
   l.bornNow = born.length ? [B.ifElse(B.eq(B.V(cx.slot(cx.globals.get('born'))), 1), [B.set(cx.slot(cx.globals.get('born')), 0), ...born.map(([i, c]) => B.ifElse(B.eq(at('oLive', i), 2), [B.setItem('oLive', i, 1), ...c]))])] : [];
   }
@@ -534,7 +538,7 @@ function compileOnce(list, hide, { titles, first = 1, controls, ui, skies, voice
     B.stack('looks_switchcostumeto', { COSTUME: 'blank' }),
     B.stack('looks_setsizeto', { SIZE: B.reporter('operator_divide', { NUM1: 1, NUM2: 0 }, {}) }), // infinite size: no stage fencing
     B.stack('pen_penUp'),
-    B.set('fps', 30), ...(tests.length ? [B.set('pace', 99), B.set('clock', days), ...Array.from({ length: 5 }, () => [...tests, B.stack('control_wait', { DURATION: 0 })]).flat()] : []), ...(touch?.before || []), ...(shown ? [B.set('hudMade', 0)] : []), ...(many || loads ? [B.set('loaded', 0)] : []), ...(film ? [B.set('film', 0)] : []), ...(stops ? [B.set('screen click', 0)] : []), ...(ui.intro ? watchFilm(ui.intro) : []),
+    B.set('fps', 30), ...(uses.songs ? [B.set('music', 0), B.set('music volume', 100)] : []), ...(tests.length ? [B.set('pace', 99), B.set('clock', days), ...Array.from({ length: 5 }, () => [...tests, B.stack('control_wait', { DURATION: 0 })]).flat()] : []), ...(touch?.before || []), ...(shown ? [B.set('hudMade', 0)] : []), ...(many || loads ? [B.set('loaded', 0)] : []), ...(film ? [B.set('film', 0)] : []), ...(stops ? [B.set('screen click', 0)] : []), ...(ui.intro ? watchFilm(ui.intro) : []),
     B.forever([
       B.set('time', 0), B.set('restart', 0), ...(cx.lists.has('console') ? [B.clearList('console')] : []), ...shared_, B.set('level', first), ...(stops ? [B.set('begins', 1)] : []),
       B.until(B.eq(B.V('restart'), 1), [
@@ -557,9 +561,11 @@ function compileOnce(list, hide, { titles, first = 1, controls, ui, skies, voice
     const cuts = parts.map((_, i) => { let k = Math.round(body.length * i / parts.length); while (i && k < body.length && body[k].op !== 'data_deletealloflist') k++; return k; }); parts.forEach((p, i) => cx.procs.push({ proc: p, body: body.slice(cuts[i], cuts[i + 1] ?? body.length) }));
     for (const k in vary) cx.lists.set('load consts ' + k, vary[k]);
   } else for (const k in S_.baker.lists) cx.lists.set(k, S_.baker.lists[k]);
-  return { cx, levels, main, hud, touch, film, stops, pictures, heard };
+  return { cx, levels, main, hud, touch, film, stops, pictures, heard, songs: uses.songs };
 }
 
+/** The songs of a game, by number: they are known when they are met. */
+const song = (uses, n) => { if (!uses.songs.includes(n)) uses.songs.push(n); return uses.songs.indexOf(n) + 1; };
 /** Objects that scripts turn out to move, hide or recolor are promoted to movable, then the level is compiled again. */
 function settle(scene, at, opt) {
   if (!scene.objects.length) scene = { ...scene, objects: [{ name: 'Empty', mesh: 'empty' }] };
@@ -596,6 +602,7 @@ export function buildGame(project, { quick = false, first = 1, parts = !quick } 
   if (touch) { more.sprites = [...(more.sprites || []), touch.sprite]; more.messages = [...(more.messages || []), ...touch.messages]; }
   if (shows?.films) more.sprites = [...(more.sprites || []), { ...shows.films, sounds: sounds.filter(s => shows.films.sounds.includes(s.name)) }];
   if (opt.voices) { const v = voiceSprites(opt.voices, r.heard.map(n => sounds.find(s => s.name === n)), blank); for (const l of v.shared) more.shared.set(l, l); more.sprites = [...(more.sprites || []), ...v.sprites]; more.messages = [...(more.messages || []), ...v.messages]; }
+  if (r.songs?.length) { const m = musicSprite(r.songs.map(n => sounds.find(s => s.name === n)), blank); for (const v of m.shared) more.shared.set(v, v); more.sprites = [...(more.sprites || []), m.sprite]; more.messages = [...(more.messages || []), ...m.messages]; }
   const p = buildProject({ vars: cx.vars, lists: cx.lists, procs: cx.procs, scripts: [{ op: 'event_whenflagclicked', body: main }], ...more }, { costumes: [blank, ...costumes], sounds, backdrop },
     { spriteName: 'Game', comment: `${project.name || 'Game'}\n\nMade with Atera Game Engine.\nThe blocks are generated: edit the game in Atera and export it again.\n\nThe engine is in the sprite "Game". It has thousands of blocks: when you select it, Scratch stops answering for up to a minute.` });
   const at = Math.min(project.level ?? 0, bakers.length - 1), baker = bakers[at];
