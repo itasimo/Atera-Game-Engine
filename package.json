@@ -12,6 +12,7 @@
     "tauri": "tauri",
     "mcp": "node mcp/server.mjs",
     "mcp:pack": "node scripts/mcp.mjs",
+    "licenses": "node scripts/licenses.mjs",
     "test": "node --test \"tests/*.test.js\""
   },
   "dependencies": {

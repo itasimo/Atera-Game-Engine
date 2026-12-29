@@ -342,4 +342,4 @@ What each project does, read from its blocks, and what Atera does instead. Scrat
 ## Credits
 The design was informed by studying [Lunar 3D Engine](https://scratch.mit.edu/projects/701357596) by TheGoodGuy8000, [Interstellar 3D Engine](https://scratch.mit.edu/projects/923196031) by TheGoodGuy2000 and [Crystal Seeker](https://scratch.mit.edu/projects/463553665) by ggenije. No code or assets from them are included. Play uses Scratch's BSD-3 packages by the Scratch Foundation; Atera is not affiliated with Scratch.
 
-MIT licence.
+MIT licence. The software inside the app is listed in [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt), with its licences; `npm run licenses` writes that file again.

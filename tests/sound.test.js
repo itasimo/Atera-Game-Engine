@@ -8,11 +8,15 @@ import { loadVM } from './helpers.js';
 const wav = { data: btoa('RIFF    WAVE'), format: 'wav', rate: 22050, samples: 22050 };
 const cube = (name, x, z, extra = {}) => ({ id: name, name, tag: '', mesh: 'cube', x, y: 1, z, rx: 0, ry: 0, rz: 0, sx: 1, sy: 1, sz: 1, color: '#ffffff', mobility: 'movable', visible: true, scripts: [], ...extra });
 const scene = (objects, scripts = {}) => { const g = blankGame(); g.settings.camera = { x: 0, y: 1, z: 0, yaw: 0, pitch: 0, fov: 75, far: 60 }; g.objects = objects.map(o => scripts[o.name] ? { ...o, scripts: [{ asset: o.name + '.as', props: {} }] } : o); g.assets.scripts = Object.fromEntries(Object.entries(scripts).map(([k, s]) => [k + '.as', s])); g.assets.sounds = { Bell: wav, Hum: { ...wav } }; return g; };
-/** Play with speakers that only write down what they are told. A sound lasts `long` steps. */
-async function listen(g, steps = 20, long = 1e9) {
+/** Play with speakers that only write down what they are told. A sound lasts `long` steps. `drawn`: one frame of the game in each step, as on a screen;
+ *  without it nothing is drawn, and Scratch fits as many frames in a step as the computer can. */
+async function listen(g, steps = 20, long = 1e9, drawn = false) {
   const vm = await loadVM(exportSb3(g).data), log = [], playing = new Map(); let step = 0;
+  let asked = 0; if (drawn) Object.defineProperty(vm.runtime, 'redrawRequested', { get: () => asked++ > 0, set(v) { asked = v ? 1 : 0; } }); // Scratch asks before each round of a step: yes after the first
   for (const t of vm.runtime.targets) { t.sprite.sounds.forEach((s, i) => { s.soundId = i; }); t.sprite.soundBank = { playSound(q, id) { log.push(['play', q.sprite.name, q.sprite.sounds.find(s => s.soundId === id).name, step]); return new Promise(done => playing.set(q.sprite.name, { end: step + long, done })); }, stop(q) { if (playing.has(q.sprite.name)) log.push(['stop', q.sprite.name, '', step]); playing.delete(q.sprite.name); }, stopAllSounds() { playing.delete(t.sprite.name); }, setEffects() {} }; }
-  vm.greenFlag(); const run = async n => { for (let i = 0; i < n; i++) { step++; vm.runtime._step(); for (const [k, p] of playing) if (p.end <= step) { playing.delete(k); p.done(); } await new Promise(r => setImmediate(r)); } }; await run(steps);
+  vm.greenFlag(); const run = async n => { for (let i = 0; i < n; i++) { step++; vm.runtime._step(); for (const [k, p] of playing) if (p.end <= step) { playing.delete(k); p.done(); } await new Promise(r => setImmediate(r)); } };
+  const dt = vm.runtime.targets.flatMap(t => Object.values(t.variables)).find(v => v.name === 'dt'); if (drawn) for (let i = 0; i < 20000 && !+dt.value; i++) await run(1); // what comes before the first frame of the game does not count
+  await run(steps);
   const voice = n => { const t = vm.runtime.targets.find(t => t.sprite.name === n); return { volume: t.volume, pan: t.getCustomState('Scratch.sound')?.effects.pan ?? 0 }; }; return { vm, log, playing, run, voice };
 }
 const SRC = { sound: { name: 'Hum', loop: true, range: 10, volume: 100, start: 'auto' } };
@@ -23,7 +27,7 @@ test('sound: louder when near, and from its side', async () => {
 });
 test('sound: what is too far does not play, and begins and ends as the object comes and goes', async () => {
   assert.equal((await listen(scene([cube('A', 0, 30, SRC)]))).log.length, 0);
-  const r = await listen(scene([cube('A', 0, 20, SRC)], { A: 'on update { self.z -= 0.5 }' }), 200); assert.deepEqual(r.log.map(l => l[0]), ['play', 'stop']);
+  const r = await listen(scene([cube('A', 0, 20, SRC)], { A: 'on update { self.z -= 0.5 }' }), 100, 1e9, true); assert.deepEqual(r.log.map(l => l[0]), ['play', 'stop']); assert.ok(r.log[1][3] - r.log[0][3] > 20, 'it is heard for as long as it is near');
 });
 test('sound: a loop plays again when it ends, one that does not loop plays once', async () => {
   assert.ok((await listen(scene([cube('A', 0, 2, SRC)]), 40, 5)).log.filter(l => l[0] === 'play').length > 3);
