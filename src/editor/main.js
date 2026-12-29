@@ -1,3 +1,4 @@
+import { EMPTY, samplesFor } from '../engine/samples.js';
 import { h, icon, menu, dialog, ask, enter, toast, num, tr, raw, dragging } from './dom.js';
 import { setLanguage, setOwn } from './words.js';
 import { S, on, emit, commit, undo, redo, openScene, adopt, select, selected, chosen, chosenRoots, selectAll, links, newId, uniqueName, history, eachAction, renamed, levels, levelAt, openLevel, addLevel, levelData, renameLevel, moveLevel, removeLevel, everywhere, keepMade } from './state.js';
@@ -51,7 +52,6 @@ import { NEW_HUES } from '../engine/hues.js';
 import { readImage, readVideo, videoFrom, pixelsOf } from './images.js';
 
 const app = document.getElementById('app');
-const NEW_SCRIPT = `// Runs on every object that has this script. "self" is that object.\nprop speed = 90\n\non start {\n\n}\n\non update {\n  self.yaw += speed * dt\n}\n`;
 const sector = () => S.scene?.type === 'sector';
 let disk = null, diskAt = 0, looking = null; // the project file as we last read or wrote it, and when it was written: an AI assistant (mcp/) or another program may change it too
 let ed = null; // the editor's live pieces: { view, code, els }
@@ -442,9 +442,16 @@ async function videoDialog(n) {
   const r = await dialog(n, h('div', {}, img, number('Frames a second', q.fps, x => { q.fps = x; }, { step: 1, min: 1, max: 30 }), choose('Sound', q.sound, [['', 'None'], ...Object.keys(S.scene.assets.sounds).map(k => [k, k])], x => { q.sound = x; }), check('Can be skipped', q.skip, x => { q.skip = x; }), note(`${v.frames.length} frames, ${v.w} x ${v.h}. playVideo("${n}") in a script, or an action of a trigger. The game waits until it ends; space or a click skips it.`)), ['Cancel', 'Save']); clearTimeout(stopAt);
   if (r === 'Save') { S.scene.assets.videos[n] = { ...v, ...q }; commit(null, 'assets'); emit('scene'); }
 }
+/** The name of a new script, and what to start from: nothing, or one of the samples. */
 async function newScript(attach) {
-  let n = await ask('New script', attach?.name ? attach.name.replace(/\W/g, '') : 'NewScript'); if (!n) return; n = n.replace(/\.as$/, '') + '.as';
-  if (S.scene.assets.scripts[n] == null) S.scene.assets.scripts[n] = NEW_SCRIPT; if (attach && !attach.scripts.some(s => s.asset === n)) attach.scripts.push({ asset: n, props: {} });
+  const has = S.scene.assets.scripts, free = n => { let k = n, i = 2; while (has[k + '.as'] != null) k = n + i++; return k; }, first = attach?.name ? attach.name.replace(/\W/g, '') : free('NewScript');
+  let from = null, typed = false; const field = enter(h('input.field', { value: first, 'aria-label': 'Name of the script', spellcheck: false, oninput: () => { typed = true; } }), 'Create'), need = h('p.dim', { hidden: true }, 'It looks for an object with "Player" as its name or tag, and there is none in this level yet.');
+  const pick = (s, b) => { from = s; for (const x of list.querySelectorAll('.sample')) x.setAttribute('aria-pressed', x === b); if (!typed) field.value = s ? free(s.name) : first; need.hidden = !s?.code.includes('"Player"') || S.scene.objects.some(o => o.name === 'Player' || o.tag === 'Player'); };
+  const row = (s, label, about) => h('button.sample', { type: 'button', 'aria-pressed': !s, onclick: e => pick(s, e.currentTarget), ondblclick: e => e.currentTarget.closest('dialog').close('Create') }, h('b', {}, label), h('small', {}, about)), all = samplesFor(S.scene.type);
+  const list = h('div.samples', {}, row(null, 'Empty', 'Only the beginning: it turns the object'), [...new Set(all.map(s => s.group))].map(g => [h('h4', {}, g), all.filter(s => s.group === g).map(s => row(s, s.label, s.about))]).flat(2));
+  const p = dialog('New script', h('div', {}, field, h('p.dim', { style: 'margin:12px 0 6px' }, 'Start from'), list, need), ['Cancel', 'Create']); field.select(); if (await p !== 'Create') return;
+  let n = field.value.trim(); if (!n) return; n = n.replace(/\.as$/, '') + '.as'; if (has[n] != null && from) toast(`${n} was already there: it stays as it is`, true);
+  if (has[n] == null) has[n] = from?.code ?? EMPTY; if (attach && !attach.scripts.some(s => s.asset === n)) attach.scripts.push({ asset: n, props: {} });
   commit(null, 'assets'); emit('scene'); openScript(n);
 }
 function openScript(n) { if (!S.open.includes(n)) S.open.push(n); setTab(n); }

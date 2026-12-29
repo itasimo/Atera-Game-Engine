@@ -203,6 +203,33 @@ Put one Bullet in the scene, with its own script: `spawn` makes copies of it.
 - *Copies* (Details > Gameplay, shown for objects that a script spawns) is how many can be in the game together, 10 if not changed and 100 at most. When all are in use `spawn` does nothing and gives 0.
 - An object that is spawned is not in the game at the beginning, unless *There at the start* is on. `$Bullet` is always the first copy. Lamps cannot be spawned.
 
+## Sample scripts
+
+**New script** asks what to start from: an empty script, or one that works as it is. Put it on an object, and change its `prop` values in Details. Samples that look for the player need an object with `Player` as its name or tag.
+
+| Sample | Project | What it does |
+| --- | --- | --- |
+| First person | Polygon 3D | WASD walks, the arrows look around, space jumps |
+| First person with the mouse | Polygon 3D | The view turns towards the pointer, WASD walks, space jumps |
+| Third person | Polygon 3D | The camera stays behind. WASD walks, the left and right arrows turn |
+| Third person, camera that orbits | Polygon 3D | The arrows or a drag of the mouse move the camera around. WASD walks where it looks |
+| Seen from above | Polygon 3D | WASD or the arrows walk, the camera looks down |
+| Platform game from the side | Polygon 3D | A and D or the arrows walk along one line, space jumps |
+| Car | Polygon 3D | W and S drive, A and D steer, space brakes |
+| First person | Sector 3D | WASD walks, the left and right arrows turn, E presses buttons |
+| First person with the mouse | Sector 3D | The view turns towards the pointer, WASD walks, E presses buttons |
+| Camera that goes around this | Polygon 3D | It circles the object by itself: for menus and endings |
+| Free camera | Polygon 3D | It flies through everything: WASD, Q and E, the arrows look around |
+| Orbit around a place | both | It goes in a circle around where it was put |
+| Back and forth | both | A platform or a danger that moves between two places |
+| Turn and float | both | For things to pick up |
+| Something to pick up | both | The player takes it by touching it: game.score goes up |
+| Enemy that chases | both | When the player is near it runs after it, around the walls, then goes home |
+| Door that opens | Polygon 3D | It goes up when the player is near, and comes down after |
+| Goes back when it falls | Polygon 3D | Under a height it returns to where it began |
+| Score and time | both | Writes game.score and the seconds on the screen |
+| Health bar | both | Shows game.health and starts again when it is over |
+
 ## Working with scripts in the editor
 - While a call is being written, a box shows what it takes, with the argument at the cursor marked. Esc closes it.
 - **F12** or **Ctrl+click** on a name goes to where it is declared. **Shift+F12** lists every place that uses it, in all the scripts.
