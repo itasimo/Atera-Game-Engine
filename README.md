@@ -15,7 +15,7 @@ A desktop 3D game editor that exports to **vanilla Scratch** (not TurboWarp). Bu
 - **3D sound** in both types of project: a sound comes from an object, louder when the camera is near, on the left or on the right.
 
 - **Characters and animations**: objects attached to others, animations made of poses on a timeline, and a ready-made character that walks, runs and jumps.
-- **Cameras** as objects: first person, third person, over the shoulder, from the side, from above, still, and cutscenes made of shots, with a preview in the editor. They follow softly, stop at walls, and glide from one to the other.
+- **Cameras** as objects: first person, third person, over the shoulder, from the side, from above, still, and cutscenes made of shots, with a preview in the editor. Every level has one in the Outliner, that can be attached to the player, let go by a script and attached again. They follow softly, stop at walls, and glide from one to the other.
 - **Enemies that find their way**: `self.walkTo($Player, 3)`, or a checkbox without scripts. Around walls, up steps and ramps, through doors and portals; the ways are worked out at export.
 - **Code before the game**: `on export` runs in the engine while the project is exported, to place objects, draw a map or a picture, or fill a table. The game only has the result.
 - **Big games**: several levels, and zones of one continuous world that are loaded when the camera gets near and put away when it leaves.

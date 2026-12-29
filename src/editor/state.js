@@ -1,6 +1,9 @@
 // The open project, the selection, and undo history.
 import { Links, topmost } from './links.js';
 import { migrate } from '../engine/world.js';
+import { giveCamera, syncCamera } from '../engine/camera.js';
+import { DEFAULT_SETTINGS } from '../engine/bake.js';
+import { SECTOR_SETTINGS } from '../sector/bake.js';
 const subs = {};
 export const on = (ev, f) => { for (const e of ev.split(' ')) (subs[e] ||= []).push(f); };
 export const emit = (ev, d) => (subs[ev] || []).forEach(f => f(d));
@@ -28,7 +31,7 @@ const restore = s => {
 };
 /** Record a change. Edits with the same key in quick succession become one undo step. */
 export function commit(key = null, what = 'scene') {
-  const t = Date.now(); links.follow(S.scene); links.sync(S.scene, () => layers());
+  const t = Date.now(); links.follow(S.scene); links.sync(S.scene, () => layers()); syncCamera(S.scene);
   const s = snap();
   if (s.core === now.core && sameLevels(s, now) && ['textures', 'images', 'videos', 'sounds'].every(k => Object.keys(s[k]).join() === Object.keys(now[k]).join() && Object.keys(s[k]).every(n => s[k][n] === now[k][n])) && Object.keys(s.meshes).join() === Object.keys(now.meshes).join() && Object.keys(s.sounds).join() === Object.keys(now.sounds).join()) return;
   if (!(key && key === lastKey && t - lastAt < 800)) { past.push(now); if (past.length > 100) past.shift(); }
@@ -55,8 +58,10 @@ export function adopt(scene) {
 function fill(scene) {
   scene.assets = { scripts: {}, meshes: {}, sounds: {}, textures: {}, images: {}, prefabs: {}, materials: {}, videos: {}, skies: {}, ...scene.assets }; scene.screens ||= []; migrate(scene);
   if (scene.type === 'sector') { scene.map.portals ||= []; scene.map.rooms.forEach(r => { r.id ||= 'r' + newId(); }); }
-  scene.objects.forEach(o => { o.id ||= newId(); });
+  scene.objects.forEach(o => { o.id ||= newId(); }); camera(scene);
 }
+/** The camera of the open level is an object like the others: it can be moved, attached and animated. */
+function camera(scene) { const flat = scene.type === 'sector'; scene.settings ||= {}; scene.settings.camera = { ...(flat ? SECTOR_SETTINGS : DEFAULT_SETTINGS).camera, ...scene.settings.camera }; giveCamera(scene, flat, newId); syncCamera(scene); }
 export function openScene(scene, path = null) {
   S.scene = scene; S.path = path; S.sel = null; S.more = []; S.dirty = false; S.open = []; S.tab = 'viewport';
   fill(scene); links.reset(scene); past = []; future = []; now = snap();
@@ -67,7 +72,7 @@ export function openScene(scene, path = null) {
 const DATA = ['objects', 'settings', 'map'], pickData = () => Object.fromEntries(DATA.filter(k => S.scene[k]).map(k => [k, S.scene[k]]));
 export const levels = () => S.scene.levels || [{ id: 'l1', name: 'Level 1', data: null }];
 export const levelAt = () => S.scene.level ?? 0;
-const put = data => { for (const k of DATA) if (data[k]) S.scene[k] = structuredClone(data[k]); else delete S.scene[k]; S.sel = null; S.more = []; };
+const put = data => { for (const k of DATA) if (data[k]) S.scene[k] = structuredClone(data[k]); else delete S.scene[k]; camera(S.scene); S.sel = null; S.more = []; };
 const changed = () => { links.reset(S.scene); commit(null, 'level'); emit('scene'); emit('select'); };
 export function openLevel(i) {
   const { scene } = S; if (i === levelAt() || !scene.levels?.[i]) return;

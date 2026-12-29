@@ -11,8 +11,10 @@ const KEY = { ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight', ArrowUp: 'ArrowU
 export class Player {
   /** screen: where to show the variables of the game, over the canvas */
   constructor(canvas, screen) { this.canvas = canvas; this.screen = screen; this.profiler = null; }
-  async load(sb3) {
-    await libs();
+  /** tell(id): what goes on now, for who is waiting */
+  async load(sb3, tell = () => {}) {
+    const seen = () => new Promise(ok => setTimeout(ok, 30)); // the page is drawn before a long step begins
+    tell('player'); await seen(); await libs();
     const VM = pick(window.VirtualMachine), Render = pick(window.ScratchRender), Storage = window.Scratch?.Storage || pick(window.ScratchStorage);
     const vm = this.vm = new VM();
     vm.attachStorage(new (Storage.ScratchStorage || Storage)());
@@ -25,7 +27,8 @@ export class Player {
     });
     try { const A = pick(await import('scratch-audio')); vm.attachAudioEngine(this.audio = new (A.AudioEngine || A)()); this.volume(); } catch (e) { console.warn('No sound:', e); }
     vm.setCompatibilityMode?.(true); // Scratch runs at 30 frames per second
-    await vm.loadProject(sb3);
+    tell('load'); await seen(); await vm.loadProject(sb3);
+    tell('begin'); await seen();
     return this;
   }
   /** How loud it is here: the game does not know. */
@@ -44,7 +47,7 @@ export class Player {
     // the game sees a clock that stops with the pause: everything that waits or moves goes on from where it was
     const rt = vm.runtime; this.lost = 0; rt.updateCurrentMSecs = () => { rt.currentMSecs = Date.now() - this.lost; };
     const days = rt._primitives.sensing_dayssince2000; if (days) rt._primitives.sensing_dayssince2000 = (...a) => days(...a) - this.lost / 864e5; // what dt comes from
-    vm.runtime._step = () => { if (this.paused) return; const run = () => { const t = performance.now(); step(); return performance.now() - t; }, d = this.profiler ? this.profiler.frame(run) : run(); this.ms = this.ms ? this.ms * 0.9 + d * 0.1 : d; this.frames++; };
+    vm.runtime._step = () => { if (this.paused) return; const run = () => { const t = performance.now(); step(); return performance.now() - t; }, d = this.profiler ? this.profiler.frame(run) : run(); this.ms = this.ms ? this.ms * 0.9 + d * 0.1 : d; this.frames++; if (this.first && this.frames > 2 && this.drawn()) { const f = this.first; this.first = null; f(); } };
     if (this.screen) { this.watches = new Map(); vm.on('MONITORS_UPDATE', s => this.drawWatches(s)); }
     vm.runtime.on('QUESTION', q => this.question(q));
     vm.postIOData('userData', { username: 'Player' }); // on Scratch it is the name of who plays
@@ -79,6 +82,8 @@ export class Player {
     });
     for (const [id, w] of this.watches) if (!seen.has(id)) { w.el.remove(); this.watches.delete(id); }
   }
+  /** Has the game drawn something? Before, it is still getting ready. */
+  drawn() { const v = this.read('drawn'); return v === undefined || +v > 0 || this.frames > 90 || !!this.vm.runtime.targets.find(t => !t.isStage && !t.isOriginal && t.visible); }
   get target() { return this.vm.runtime.targets.findLast(t => !t.isStage && t.isOriginal); }
   read(name) { const t = this.target; if (!t) return; return Object.values(t.variables).find(v => v.name === name)?.value; }
   /** Measure where the time goes, or stop doing it (null). */

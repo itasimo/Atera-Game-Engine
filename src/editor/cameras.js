@@ -5,7 +5,7 @@ import { check, choose, sec, note, button, number, field, remove } from './field
 import { sortable } from './drag.js';
 import { num } from './dom.js';
 import { actionList } from './parts.js';
-import { VIEWS, full, follows, newCamera, poseOf, fromView, aim, filmOf, filmAt } from '../engine/camera.js';
+import { mainOf, VIEWS, full, follows, newCamera, poseOf, fromView, aim, filmOf, filmAt } from '../engine/camera.js';
 
 const sector = () => S.scene.type === 'sector', R = v => Math.round(v * 100) / 100, save = () => { commit(); emit('details'); };
 const fovOf = () => S.scene.settings?.camera?.fov || (sector() ? 80 : 75);
@@ -15,6 +15,12 @@ export const shotOf = (o, view) => view?.point?.shot && view.point.id === o.id &
 export function placeOf(o, view) {
   const p = poseOf(o, S.scene.objects, sector(), fovOf()); if (o.camera.view !== 'scene') return p; const s = o.camera.shots?.[shotOf(o, view)]; return s ? towards(o, { ...p, x: s.x, y: s.y, z: s.z, yaw: s.yaw, pitch: s.pitch, fov: +s.fov || fovOf() }) : p;
 }
+/** The camera object that a level begins with, if there is one. */
+export const startsWith = objects => { const l = objects.filter(o => o.camera && o.camera.view !== 'scene' && (o.camera.main || o.camera.start !== false)); return l.find(o => !o.camera.main) || l[0]; };
+/** A camera that goes with somebody is under them in the Outliner, also when it follows them in its own way. */
+export const goesWith = o => o.camera && follows(o.camera) ? o.camera.target || null : null;
+/** Leave who it follows: it stays where it is now. */
+export function letGo(o, view) { const v = placeOf(o, view), { fov, start } = o.camera; Object.assign(o, { x: R(v.x), y: R(v.y), z: R(v.z), rx: R(v.pitch), ry: R(v.yaw) }); o.camera = { ...newCamera('fixed', sector()).camera, target: '', start, ...(fov && { fov }) }; }
 const targetOf = o => S.scene.objects.find(q => q.id === o.camera.target), towards = (o, p) => aim(p, full(o.camera, sector()), targetOf(o));
 /** Put a camera where v is: { x, y, z, yaw, pitch }. What this changes depends on the kind of camera. */
 export function putCamera(o, v, view) {
@@ -32,15 +38,16 @@ export function addCamera(kind, view) {
   const { objects } = S.scene, was = objects.find(o => o.id === S.sel), flat = sector(), n = newCamera(kind, flat), v = view.view(), who = others(null), p = [was, who.find(o => o.name === 'Player'), who.find(o => o.tag === 'Player')].find(o => o && who.includes(o));
   const o = { id: newId(), name: uniqueName(kind === 'scene' ? 'Cutscene' : 'Camera'), tag: '', x: R(v.x), y: R(v.y), z: R(v.z), rx: 0, ry: 0, rz: 0, sx: 1, sy: 1, sz: 1, solid: false, visible: true, scripts: [], ...(flat ? { picture: 'none' } : { mesh: 'empty', color: '#4fc3ff', mobility: 'movable', layer: 1 }), ...n };
   if (follows(o.camera)) o.camera.target = p?.id || ''; if (kind === 'fixed') Object.assign(o, { ry: R(v.yaw), rx: R(v.pitch) }); if (kind === 'scene') o.camera.shots = [shot(v)];
-  if (kind !== 'scene' && objects.some(q => q.camera && q.camera.view !== 'scene' && q.camera.start !== false)) o.camera.start = false; objects.push(o); S.sel = o.id; commit(); emit('select');
+  // one that follows somebody takes over from the camera that every level has; next to another one, it waits to be used
+  const main = mainOf(objects); if (main && follows(o.camera)) main.camera.start = false; if (kind !== 'scene' && objects.some(q => q.camera && q.camera.view !== 'scene' && q.camera.start !== false)) o.camera.start = false; objects.push(o); S.sel = o.id; commit(); emit('select');
 }
 
 export function cameraSection(o, view) {
   const flat = sector(), c = Object.assign(o.camera, full(o.camera, flat)), scene = c.view === 'scene', fol = follows(c), put = (k, v) => { c[k] = v; commit(o.id + 'camera' + k); }, now = (k, v) => { c[k] = v; save(); }, ang = (k, l) => number(l, o[k] || 0, v => { o[k] = v; commit(o.id + k); }, { step: 5 }), seen = !flat;
   const list = Object.entries(VIEWS).filter(([k, v]) => !(flat && v[1]) || k === c.view).map(([k, v]) => [k, v[0]]);
   const kind = choose('Kind', c.view, list, v => { const n = newCamera(v, flat), { target, fov } = c; Object.assign(o, n); o.camera = { ...n.camera, target: target || '', ...(fov && { fov }), start: v !== 'scene' && !scene ? c.start : n.camera.start }; if (v !== 'fixed') delete o.parent; if (v === 'scene') o.camera.shots = [shot(view.view())]; if (follows(o.camera) && !target) o.camera.target = others(o).find(q => q.name === 'Player')?.id || ''; view.point = null; save(); });
-  const who = choose(fol ? 'Follows' : 'Looks at', c.target || '', [['', fol ? 'Choose…' : scene ? 'Where each shot looks' : 'Straight ahead'], ...others(o).map(q => [q.id, q.name])], v => now('target', v)), fov = number('Field of view', c.fov || fovOf(), v => put('fov', v), { step: 5, min: 20, max: 120 }), use = `camera.from($"${o.name}", 1)`;
-  if (!scene) return [sec('Camera', kind, who, c.target || fol ? null : note('Turn it with the rotation above.'), check('At the start of the level', c.start !== false, v => { if (v) for (const q of S.scene.objects) if (q !== o && q.camera && q.camera.view !== 'scene') q.camera.start = false; now('start', v); }), fov, !fol && c.target ? number('Aims above', c.aim || 0, v => put('aim', v), { step: 0.25 }) : null,
+  const who = choose(fol ? 'Follows' : 'Looks at', c.target || '', [['', fol ? 'Choose…' : scene ? 'Where each shot looks' : 'Straight ahead'], ...others(o).map(q => [q.id, q.name])], v => now('target', v)), fov = number('Field of view', c.fov || fovOf(), v => { if (c.main) { delete c.fov; S.scene.settings.camera.fov = v; commit(o.id + 'fov'); } else put('fov', v); }, { step: 5, min: 20, max: 120 }), use = `camera.from($"${o.name}", 1)`;
+  if (!scene) return [sec('Camera', kind, who, c.target || fol ? null : note('Turn it with the rotation above.'), c.main ? note(flat ? 'The camera of the level. Scripts move it with camera.x and the like. To keep it on the player without scripts, choose First person or Third person.' : 'The camera of the level. Scripts move it with camera.x, camera.follow() and the like, or as an object: attach it to the player, detach it for a scene, and attach it again.') : null, check('At the start of the level', c.start !== false, v => { if (v) for (const q of S.scene.objects) if (q !== o && q.camera && q.camera.view !== 'scene') q.camera.start = false; now('start', v); }), fov, !fol && c.target ? number('Aims above', c.aim || 0, v => put('aim', v), { step: 0.25 }) : null,
     seen ? note(button('Look from this view', () => { putCamera(o, view.view(), view); save(); }, 'camera', fol && !c.target)) : null, note(`Another camera takes over with the action "Change camera" of a trigger, or in a script: ${use}. The number is the seconds it takes to glide there.`)),
   fol && sec('Where it is', c.view === 'first' ? null : number('Distance', c.distance, v => put('distance', v), { min: 0 }), number('Height', c.height, v => put('height', v), { step: 0.1 }), number('To the side', c.side, v => put('side', v), { step: 0.1 }), ang('rx', 'Up and down'), ang('ry', 'Around'), check('Turns with who it follows', c.turn, v => now('turn', v)), number('Follows softly', c.smooth, v => put('smooth', v), { step: 1, min: 0, max: 60 }), note('0: always exactly there. From 1, slow, to 20, almost at once.'), c.view === 'first' ? null : check('Walls stop it', c.walls, v => put('walls', v))),
   fol && sec('The player turns it', choose('With', c.control || '', [['', 'Nothing'], ['arrows', 'The arrow keys'], ['mouse', 'The mouse, near the borders'], ['drag', 'The mouse, dragging']], v => now('control', v)), ...(c.control ? [number('Speed', c.speed ?? 120, v => put('speed', v), { step: 10, min: 1 }), check('Who it follows turns too', !!c.face, v => put('face', v))] : []))];

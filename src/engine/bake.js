@@ -5,6 +5,7 @@ import { Lighting, lightTrees, leaves, isClosed } from './light.js';
 import { simplify } from './lod.js';
 import { visibility } from './visibility.js';
 import { bury, tree, hull } from './order.js';
+import { doing } from './progress.js';
 import { impostors, STEP, packs, roundShadows, FLATS, VIEWS, TILTS } from './impostor.js';
 import { turningSides } from './physics.js';
 import { attachLists } from './attach.js';
@@ -104,7 +105,7 @@ export class Baker {
     for (const s of statics) if (s.o.visible !== false && !s.o.glow && s.o.castShadow !== false && s.verts.length) light.occluder(s.verts, s.world, s.closed);
     const tile = o => o.tex ? o.tex.size * (o.textureSize || 1) : 0;
     const key = JSON.stringify([sun, bake, lights, statics.map(s => [tile(s.o), s.o.castShadow, s.o.glow, s.o.visible, s.verts, s.faces.map(f => f.v)])]);
-    this.last = cached('lit', key, () => {
+    this.last = cached('lit', key, () => { doing('light');
       const trees = lightTrees(light, statics.map(s => ({ verts: s.verts, tile: tile(s.o), faces: s.faces.map(f => ({ ...f, glow: s.o.glow, cap: s.o.tex || s.o.hue ? undefined : rgb(f.color && !s.o.overrideColor ? f.color : s.o.color || '#c8c8c8').map(c => Math.min(2, 255 / Math.max(1, c))) })) })), bake.faces);
       return { trees, verts: statics.map(s => s.verts), probes: null };
     }); this.lastKey = key;
@@ -125,6 +126,7 @@ export class Baker {
     const lo = [1, 1, 1].map((_, k) => Math.min(...box.map(s => Math.min(...s.verts.map(v => v[k]))))), hi = [1, 1, 1].map((_, k) => Math.max(...box.map(s => Math.max(...s.verts.map(v => v[k])))));
     hi[1] += 1.5; let cell = 1, n; do { n = lo.map((v, k) => Math.max(1, Math.ceil((hi[k] - v) / cell))); if (n[0] * n[1] * n[2] <= 2500) break; cell *= 1.08; } while (true);
     if (!this.last.probes) {
+      doing('probes');
       const P = []; for (let y = 0; y < n[1]; y++) for (let z = 0; z < n[2]; z++) for (let x = 0; x < n[0]; x++) {
         const p = [x, y, z].map((v, k) => lo[k] + (v + 0.5) * cell); if (light.inside(p)) { P.push(null); continue; }
         const v = light.probe(p).map(b => this.level(b)), d = [0, 1, 2].map(k => (v[2 * k] - v[2 * k + 1]) / 2), mean = v.reduce((a, b) => a + b) / 6;
@@ -148,7 +150,7 @@ export class Baker {
     if (!this.hide || !this.set.bake.occlusion) return none;
     const walls = statics.filter(s => s.o.visible !== false && s.verts.length);
     const key = JSON.stringify([walls.map(s => [s.verts, s.world.map(f => f.v), s.o.doubleSided]), this.records.map(r => [r.id, r.layer, r.sprite ? r.units.verts : r.faces?.map(f => f.v), r.units?.faces.map(f => f.v)])]);
-    const v = cached('seen', key, () => visibility(walls.map(s => ({ verts: s.verts, faces: s.world, twoSided: s.o.doubleSided })), this.records, p => light.inside(p))); this.pvs = v; if (!v) return none;
+    const v = cached('seen', key, () => { doing('hidden'); return visibility(walls.map(s => ({ verts: s.verts, faces: s.world, twoSided: s.o.doubleSided })), this.records, p => light.inside(p)); }); this.pvs = v; if (!v) return none;
     // for each group of cells: is there anything to draw below each entry of the tree, and in each place of tIds?
     const M = L.tA.length, W = L.tIds.length, flags = new Map(), from = [], byId = new Map(this.records.map(r => [r.id, r]));
     // for the objects: which of their faces can be seen from there, as a place in vset (0: none of them)
@@ -199,7 +201,7 @@ export class Baker {
     });
     if (!faces.length) return { ...none, DYN: ls.length };
     const range = Math.max(...ls.map(l => l.range)), shadows = this.set.bake.shadows && ls.some(l => l.shadows), key = JSON.stringify([this.lastKey, faces, range, shadows]);
-    const r = cached('reach', key, () => reach(faces, light, range, shadows)); L.litAt = r.at; L.litN = r.count; L.litF = r.list; L.litOAt = r.objAt; L.litON = r.objCount; L.litO = r.objs;
+    const r = cached('reach', key, () => { doing('reach'); return reach(faces, light, range, shadows); }); L.litAt = r.at; L.litN = r.count; L.litF = r.list; L.litOAt = r.objAt; L.litON = r.objCount; L.litO = r.objs;
     return { DYN: ls.length, GX: r.n[0], GY: r.n[1], GZ: r.n[2], GX0: r.lo[0], GY0: r.lo[1], GZ0: r.lo[2], GCELL: r.cell, PIECE: this.piece() };
   }
 

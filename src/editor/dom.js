@@ -45,6 +45,23 @@ export async function ask(title, value = '') {
   const p = dialog(title, i, ['Cancel', 'OK']); i.select(); return (await p) === 'OK' ? i.value.trim() : null;
 }
 export function toast(text, bad) { const t = h('div.toast' + (bad ? '.bad' : ''), { role: 'status' }, text); document.body.append(t); setTimeout(() => t.remove(), bad ? 6000 : 3200); }
+/** A number that is being dragged. The panel it is in is made again only at the end. */
+export const dragging = { on: false, after: null };
+/** Drag sideways as far as wanted: the pointer is held, and the one drawn here goes round, from one side of the page to the other. */
+function dragNumber(e, move, end) {
+  let d = 0, x = e.clientX, last = e.clientX, held = false, moved = false, cur = null; const root = document.documentElement, id = e.pointerId;
+  const go = m => {
+    if (m.pointerId !== id && !held) return; const by = held ? m.movementX : m.clientX - last; last = m.clientX; d += by * (m.shiftKey ? 10 : 1); x += by;
+    if (!moved) { if (Math.abs(d) < 4) return; moved = true; dragging.on = true; document.body.classList.add('numdrag'); try { const p = root.requestPointerLock?.(); p?.catch?.(() => {}); } catch { /* then it goes as far as the screen */ } }
+    if (held) { const w = innerWidth; x = ((x % w) + w) % w; cur.style.left = x + 'px'; } move(d);
+  };
+  const lock = () => { if (document.pointerLockElement === root) { if (!dragging.on) return document.exitPointerLock(); held = true; cur = h('div.numcur', { style: `left:${x}px;top:${e.clientY}px` }); document.body.append(cur); } else if (held) stop(); };
+  const stop = () => {
+    removeEventListener('pointermove', go, true); removeEventListener('pointerup', stop, true); removeEventListener('pointercancel', stop, true); removeEventListener('blur', stop); held = false; cur?.remove(); document.body.classList.remove('numdrag');
+    const { after } = dragging; Object.assign(dragging, { on: false, after: null }); if (document.pointerLockElement === root) document.exitPointerLock(); setTimeout(() => document.removeEventListener('pointerlockchange', lock), 500); end(moved); after?.();
+  };
+  addEventListener('pointermove', go, true); addEventListener('pointerup', stop, true); addEventListener('pointercancel', stop, true); addEventListener('blur', stop); document.addEventListener('pointerlockchange', lock);
+}
 /** Number field: type, or drag sideways on the label/field like in Unreal. */
 export function num(value, set, { step = 0.1, axis = '', min = -Infinity, max = Infinity, label = 'Value' } = {}) {
   const show = v => String(+(+v).toFixed(3));
@@ -53,10 +70,8 @@ export function num(value, set, { step = 0.1, axis = '', min = -Infinity, max = 
   i.addEventListener('change', () => { const v = Number(i.value.replace(',', '.')); if (isNaN(v)) i.value = show(value); else put(v); });
   i.addEventListener('keydown', e => { if (e.key === 'Enter') i.blur(); if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); put(+i.value + (e.key === 'ArrowUp' ? step : -step) * (e.shiftKey ? 10 : 1)); } });
   i.addEventListener('pointerdown', e => {
-    if (document.activeElement === i) return; e.preventDefault(); const x0 = e.clientX, v0 = +i.value; let moved = false; i.setPointerCapture(e.pointerId);
-    const mv = m => { const d = m.clientX - x0; if (Math.abs(d) > 3) moved = true; if (moved) put(Math.round((v0 + d * step * 0.25) / step * 4) * step / 4); };
-    const up = () => { i.removeEventListener('pointermove', mv); if (!moved) { i.focus(); i.select(); } };
-    i.addEventListener('pointermove', mv); i.addEventListener('pointerup', up, { once: true });
+    if (document.activeElement === i) return; if (e.button) return; e.preventDefault(); const v0 = +i.value; let was = v0;
+    dragNumber(e, d => { const v = Math.round((v0 + d * step * 0.25) / step * 4) * step / 4; if (v !== was) put(was = v); }, moved => { if (!moved) { i.focus(); i.select(); } });
   });
   i.refresh = v => { if (document.activeElement !== i) i.value = show(v); };
   return i;

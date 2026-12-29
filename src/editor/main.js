@@ -1,9 +1,11 @@
-import { h, icon, menu, dialog, ask, toast, num, tr, raw } from './dom.js';
+import { h, icon, menu, dialog, ask, toast, num, tr, raw, dragging } from './dom.js';
 import { setLanguage, setOwn } from './words.js';
 import { S, on, emit, commit, undo, redo, openScene, adopt, select, selected, chosen, chosenRoots, selectAll, links, newId, uniqueName, history, eachAction, renamed, levels, levelAt, openLevel, addLevel, levelData, renameLevel, moveLevel, removeLevel, everywhere, keepMade } from './state.js';
 import { field, check, pickColor, colorInput, choose, sec, note, button, number, pick, remove as dropButton } from './fields.js';
 import { movement, physics, sound, trigger, colors, machine, areaBox, actionList, hueFields } from './parts.js';
-import { cameraSection, cameraItems } from './cameras.js';
+import { cameraSection, cameraItems, startsWith, goesWith, letGo } from './cameras.js';
+import { follows } from '../engine/camera.js';
+import { Busy } from './busy.js';
 import { skySection } from './sky.js';
 import { particleSection, particleCard } from './emitter.js';
 import { PARTICLES, preset } from '../engine/particles.js';
@@ -113,19 +115,22 @@ let copyTimer = 0, copyAt = 0;
 const forgetCopy = () => { clearTimeout(copyTimer); copyTimer = 0; return autosave.drop().catch(() => {}); };
 const keepCopy = () => { if (!S.dirty || !ed) return; clearTimeout(copyTimer); copyTimer = setTimeout(() => { copyTimer = 0; copyAt = Date.now(); if (S.dirty && ed) autosave.keep(S.scene, S.path).catch(e => console.warn('No automatic copy', e)); }, Math.max(0, Math.min(4000, copyAt + prefs.copyEvery * 1000 - Date.now()))); };
 const goHome = async () => { if (await leave()) { S.dirty = false; home(); } };
+let busyWith = null; // what the bar next to a button is about
+const busyDone = b => { if (busyWith === b) { busyWith = null; toolbar(); } };
 async function exportGame() {
-  const r = await compile(); if (!r) { showLog(); return toast('Fix the errors in the Output Log first', true); }
+  if (busyWith || starting) return; const b = busyWith = new Busy('export', S.scene.name); toolbar(); let r; try { r = await compile(false, 1, b); if (r) { b.enter('save'); b.end(); } } finally { busyDone(b); }
+  if (!r) { showLog(); return toast('Fix the errors in the Output Log first', true); }
   try { const p = await files.save(r.data, S.scene.name, 'sb3', 'Scratch project'); if (p) { log('info', `Exported ${p}: ${r.stats.blocks} blocks, ${r.stats.faces} faces, ${kb(r.data.length)}`); did('export'); toast('Exported. On scratch.mit.edu: Create, then File > Load from your computer.'); } } catch (e) { toast('Could not export: ' + (e.message || e), true); }
 }
 const kb = n => n > 1e6 ? (n / 1e6).toFixed(2) + ' MB' : Math.ceil(n / 1000) + ' KB';
 
 // ---------------------------------------------------------------- compile, play, log
-const worker = new Worker(new URL('./build.worker.js', import.meta.url), { type: 'module' }); let buildId = 0; const waiting = new Map();
-worker.onmessage = ({ data }) => { waiting.get(data.id)?.(data); waiting.delete(data.id); };
+const worker = new Worker(new URL('./build.worker.js', import.meta.url), { type: 'module' }); let buildId = 0; const waiting = new Map(), building = new Map();
+worker.onmessage = ({ data }) => { if (data.doing) return void building.get(data.id)?.enter(data.doing); building.delete(data.id); waiting.get(data.id)?.(data); waiting.delete(data.id); };
 worker.onerror = e => { console.error(e); for (const [id, f] of waiting) f({ id, problems: [{ message: 'The compiler stopped: ' + (e.message || 'unknown error') }], result: null }); waiting.clear(); };
 /** Build the game in the background. Returns null when there are errors. */
-async function compile(quick, first = 1) {
-  const id = ++buildId, me = ed, d = await new Promise(ok => { waiting.set(id, ok); worker.postMessage({ id, scene: S.scene, quick, first }); });
+async function compile(quick, first = 1, b = null) {
+  const id = ++buildId, me = ed, d = await new Promise(ok => { waiting.set(id, ok); if (b) building.set(id, b); worker.postMessage({ id, scene: S.scene, quick, first, tell: !!b }); });
   if (id !== buildId || ed !== me) return d.result; // a newer build is on its way: let that one update the screen
   problems = d.problems; const r = d.result; for (const p of problems) if (p.crash) console.error(p.crash);
   ed.code.diagnose(problems); ed.stats = r?.stats; ed.view.setBaked(r?.baked); ed.size = r?.data.length;
@@ -137,12 +142,14 @@ async function compile(quick, first = 1) {
 let compileTimer; const later = () => { clearTimeout(compileTimer); compileTimer = setTimeout(() => { if (!ed || player) return; if (waiting.size) later(); else compile(true); }, 450); };
 async function play() {
   if (player || starting) return stop();
-  starting = true; toolbar(); const r = await compile(false, levelAt() + 1); if (!starting) return; if (!r) { stop(); showLog(); return toast('Fix the errors in the Output Log first', true); }
-  const canvas = h('canvas', { width: 480, height: 360 }); const meter = h('div.meter', { hidden: !prefs.meter }, 'Loading…'); did('play');
-  const watches = h('div.watches'); ed.playbox.replaceChildren(h('div.screen', {}, canvas, watches), meter); ed.playbox.hidden = false; ed.view.paused = true; setTab('viewport'); toolbar();
+  if (busyWith) return; const b = busyWith = new Busy('play', S.scene.name), over = b.view(true); did('play');
+  // the screen of the game is there at once, with the bar over it until the game has drawn something
+  const canvas = h('canvas', { width: 480, height: 360 }), meter = h('div.meter', { hidden: true }), watches = h('div.watches'); ed.playbox.replaceChildren(h('div.screen', {}, canvas, watches, over), meter); ed.playbox.hidden = false; ed.view.paused = true; setTab('viewport');
+  starting = true; toolbar(); const r = await compile(false, levelAt() + 1, b); if (busyWith !== b) return; if (!r) { stop(); showLog(); return toast('Fix the errors in the Output Log first', true); }
   const p = new Player(canvas, watches);
-  try { await p.load(r.data); } catch (e) { starting = false; p.stop(); stop(); console.error(e); return toast('The Scratch player could not start: ' + (e.message || e), true); }
-  if (!starting) return p.stop(); // stopped while loading
+  try { await p.load(r.data, id => b.enter(id)); } catch (e) { starting = false; p.stop(); stop(); console.error(e); return toast('The Scratch player could not start: ' + (e.message || e), true); }
+  if (busyWith !== b) return p.stop(); // stopped while loading
+  p.first = () => { b.end(); over.remove(); meter.hidden = !prefs.meter; busyDone(b); };
   starting = false; player = p; p.parts = r.parts; perf.now = null; perfRows(); document.activeElement?.blur?.(); p.start(); logs.splice(0, logs.length, ...logs.filter(l => l.kind !== 'game')); toolbar();
   let f0 = 0, t0 = performance.now(), seen = 0;
   meterTimer = setInterval(() => {
@@ -229,7 +236,7 @@ async function renameName(unit, pos) {
   toast(`${sure.length} place${sure.length === 1 ? '' : 's'} in ${units.length} script${units.length === 1 ? '' : 's'}${more ? `, and ${more} on the screens and in the levels` : ''}` + (left ? `. ${left} left as they were: other scripts have the same name, and the object is not known` : ''), left > 0);
 }
 function stop() {
-  starting = false; clearInterval(meterTimer); player?.stop(); player = null;
+  starting = false; if (busyWith?.kind === 'play') busyWith = null; clearInterval(meterTimer); player?.stop(); player = null;
   if (ed) { ed.playbox.hidden = true; ed.playbox.replaceChildren(); ed.playbox.classList.remove('paused'); ed.view.paused = false; toolbar(); liveRows(); }
 }
 function log(kind, text, quiet) { logs.push({ kind, text }); if (logs.length > 500) logs.shift(); if (!quiet) drawLog(); }
@@ -297,13 +304,14 @@ function thingDetails(o) {
       ...(!spawned(o.name) ? [] : [field('Copies', num(o.copies ?? COPIES, v => put('copies', Math.round(v)), { step: 1, min: 1, max: MOST, label: 'Copies' })), check('There at the start', !!o.atStart, v => put('atStart', v))])),
     ...(button || o.camera ? [] : [movement(o, ed.view), physics(o), machine(o, () => setTab('#states'))]), ...(o.camera ? [] : [sound(o), trigger(o)]), varSection(o, all), scriptSection(o)].filter(Boolean));
 }
+const cameraLink = () => { const o = startsWith(S.scene.objects); return note(button('Select the camera', () => select(o.id), 'camera'), ' It is an object of the level: it is in the Outliner.'); };
 function mapSettings() {
   const st = S.scene.settings; for (const k in SECTOR_SETTINGS) if (k !== 'render') st[k] = { ...SECTOR_SETTINGS[k], ...st[k] };
   const n = (g, k, label, o = {}) => field(label, num(st[g][k], v => { st[g][k] = v; commit(g + k); }, { step: 0.5, label, ...o })), c = (g, k, label) => pickColor(label, st[g][k], v => { st[g][k] = v; commit(g + k); });
   ed.details.replaceChildren(h('div.dhead', {}, icon('gear'), h('b', {}, 'Level Settings')), levelNote(),
     skySection(true), note('The sky is seen in the rooms with Open sky.'),
     sec('Darkness', c('light', 'color', 'Color'), n('light', 'distance', 'Distance', { step: 2, min: 4, max: 300 }), h('div.note', {}, 'Rooms fade into this color with distance. Use a pale color for fog.')),
-    sec('Start camera', field('Location', h('div.v3', {}, ['x', 'y', 'z'].map(k => num(st.camera[k], v => { st.camera[k] = v; commit('cam' + k); }, { step: 0.5, axis: k, label: 'Camera ' + k })))), n('camera', 'yaw', 'Yaw', { step: 5 }), n('camera', 'fov', 'Field of view', { step: 5, min: 30, max: 120 }), h('div.note', {}, 'The blue dot on the map. A player script usually moves the camera by itself.')),
+    startsWith(S.scene.objects) ? sec('Start camera', n('camera', 'fov', 'Field of view', { step: 5, min: 30, max: 120 }), cameraLink()) : sec('Start camera', field('Location', h('div.v3', {}, ['x', 'y', 'z'].map(k => num(st.camera[k], v => { st.camera[k] = v; commit('cam' + k); }, { step: 0.5, axis: k, label: 'Camera ' + k })))), n('camera', 'yaw', 'Yaw', { step: 5 }), n('camera', 'fov', 'Field of view', { step: 5, min: 30, max: 120 }), h('div.note', {}, 'The blue dot on the map. A player script usually moves the camera by itself.')),
     levelMusic(), levelLoading());
 }
 
@@ -355,7 +363,7 @@ const canUngroup = () => { const o = selected(); return !!o && isGroup(o) && S.s
 function ungroup() { const o = selected(), kids = S.scene.objects.filter(q => q.parent === o.id); for (const q of kids) { if (o.parent) q.parent = o.parent; else delete q.parent; } if (!o.scripts?.length) S.scene.objects = S.scene.objects.filter(q => q !== o); commit(); selectAll(kids.map(q => q.id)); }
 /** Attach objects to another one, or let them go. */
 function attachTo(list, id) {
-  list = topmost(S.scene.objects, list).filter(o => o.id !== id && !below(S.scene.objects, o.id).some(q => q.id === id)); if (!list.length) return; for (const o of list) if (id) o.parent = id; else delete o.parent; if (id) unfolded.add(id); commit(); outliner(); details();
+  list = topmost(S.scene.objects, list).filter(o => o.id !== id && !below(S.scene.objects, o.id).some(q => q.id === id)); if (!list.length) return; for (const o of list) if (o.camera && o.camera.view === 'scene') continue; else if (goesWith(o) !== null || (o.camera && sector())) { if (!id) letGo(o, ed.view); else if (follows(o.camera)) o.camera.target = id; } else if (id) o.parent = id; else delete o.parent; if (id) unfolded.add(id); commit(); outliner(); details();
 }
 async function makePrefab() {
   const o = selected(); const n = (await ask('Name of the prefab', o.name.replace(/ \d+$/, '')))?.trim(); if (!n) return; if (S.scene.assets.prefabs[n]) return toast('That name is already used', true);
@@ -366,7 +374,7 @@ function addPrefab(n, at, on) { const p = at || ed.view.dropPoint(), up = S.scen
 function addCharacter(at) {
   const [x, y, z] = at || ed.view.dropPoint(), A = S.scene.assets.scripts; A['Character.as'] ??= MOVER; const list = character(newId, { name: uniqueName('Character'), pos: [x, y + 0.9, z] }); if (!/\.animate\s*\(/.test(A['Character.as'])) list[0].machine = newMachine(list[0]); S.scene.objects.push(...list); commit(null, 'assets'); emit('scene'); select(list[0].id);
 }
-const objectMenuItems = () => [{ label: 'Focus', key: 'F', run: () => ed.view.focus() }, ...(sector() || !selected() ? [] : [{ label: 'Group', key: 'Ctrl+G', off: chosenRoots().length < 2, run: group }, { label: 'Ungroup', key: 'Ctrl+Shift+G', off: !canUngroup(), run: ungroup }, { label: 'Detach', off: !chosen().some(o => o.parent), run: () => attachTo(chosen(), null) }]), ...(selected() ? [selected().prefab ? { label: 'Unlink from the prefab', run: () => unlink(selected()) } : { label: 'Make a prefab…', off: chosen().length > 1, run: makePrefab }] : []), '-', { label: 'Duplicate', key: 'Ctrl+D', run: duplicate }, { label: 'Delete', key: 'Del', run: remove }];
+const objectMenuItems = () => [{ label: 'Focus', key: 'F', run: () => ed.view.focus() }, ...(sector() || !selected() ? [] : [{ label: 'Group', key: 'Ctrl+G', off: chosenRoots().length < 2, run: group }, { label: 'Ungroup', key: 'Ctrl+Shift+G', off: !canUngroup(), run: ungroup }, { label: 'Detach', off: !chosen().some(o => o.parent || goesWith(o)), run: () => attachTo(chosen(), null) }]), ...(selected() ? [selected().prefab ? { label: 'Unlink from the prefab', run: () => unlink(selected()) } : { label: 'Make a prefab…', off: chosen().length > 1, run: makePrefab }] : []), '-', { label: 'Duplicate', key: 'Ctrl+D', run: duplicate }, { label: 'Delete', key: 'Del', run: remove }];
 function duplicate() { const q = sector() && selectedRoom(); if (q) { const c = { ...structuredClone(q), id: 'r' + newId(), name: uniqueIn(S.scene.map.rooms, q.name) }, w = Math.max(...c.points.map(p => p[0])) - Math.min(...c.points.map(p => p[0])); c.points = c.points.map(p => [p[0] + w + 1, p[1]]); S.scene.map.rooms.push(c); S.sel = c.id; commit(); emit('select'); return; } if (selected()) insert(wholes()); }
 function remove() { const q = sector() && selectedRoom(); if (q) { const M = S.scene.map, gone = new Set(M.portals.filter(p => p.room === q.id).map(p => p.name)); M.rooms = M.rooms.filter(x => x !== q); M.portals = M.portals.filter(p => !gone.has(p.name)); for (const p of M.portals) if (gone.has(p.to)) delete p.to; S.sel = null; commit(); emit('select'); return; } if (!selected()) return; const gone = new Set(wholes()); S.scene.objects = S.scene.objects.filter(x => !gone.has(x)); S.sel = null; S.more = []; commit(); emit('select'); }
 let clip = null;
@@ -500,11 +508,11 @@ function onRow(o, d, e) {
   if (make3(d)) return o.zone || o.light ? null : { say: `Add ${d.label} to ${o.name}`, run: () => { unfolded.add(o.id); make3(d)(d.n, [o.x, o.y + (o.mesh === 'empty' || d.k === 'particles' ? 0 : o.sy / 2), o.z], o.id); } };
   if (d.k !== 'objects') return onObject(o, d); const all = S.scene.objects, list = topmost(all, known(d)); if (list.some(q => q.id === o.id || below(all, q.id).some(x => x.id === o.id))) return { quiet: true };
   const r = e.currentRow.getBoundingClientRect(), y = (e.clientY - r.top) / r.height, side = filter ? null : y < (sector() ? 0.5 : 0.25) ? 'before' : y > (sector() ? 0.5 : 0.75) ? 'after' : null;
-  if (side) return { say: 'Move here', side, run: () => { S.scene.objects = all.filter(q => !list.includes(q)); S.scene.objects.splice(S.scene.objects.indexOf(o) + (side === 'after' ? 1 : 0), 0, ...list); if (!sector()) for (const q of list) if (o.parent) q.parent = o.parent; else delete q.parent; commit(); emit('select'); } };
+  if (side) return { say: 'Move here', side, run: () => { S.scene.objects = all.filter(q => !list.includes(q)); S.scene.objects.splice(S.scene.objects.indexOf(o) + (side === 'after' ? 1 : 0), 0, ...list); if (!sector()) for (const q of list) if (goesWith(q)) { if (goesWith(q) !== o.parent && q.camera.target !== goesWith(o)) letGo(q, ed.view); } else if (o.parent) q.parent = o.parent; else delete q.parent; commit(); emit('select'); } };
   if (sector()) return null; if (o.zone) return { say: `${d.label} in the zone ${o.name}`, run: () => { for (const q of list) if (!q.zone) q.area = o.name; commit(); details(); } };
   return { say: `Attach ${d.label} to ${o.name}`, run: () => attachTo(list, o.id) };
 }
-const onOutliner = d => d.k === 'objects' && !sector() ? { say: known(d).some(o => o.parent) ? 'Detach' : 'Leave here', run: () => attachTo(known(d), null) } : make3(d) ? { say: `Add ${d.label}`, run: () => make3(d)(d.n) } : null;
+const onOutliner = d => d.k === 'objects' && !sector() ? { say: known(d).some(o => o.parent || goesWith(o)) ? 'Detach' : 'Leave here', run: () => attachTo(known(d), null) } : make3(d) ? { say: `Add ${d.label}`, run: () => make3(d)(d.n) } : null;
 const onContent = d => d.k === 'objects' ? d.ids.length > 1 ? { no: 'Group them first, to make one prefab' } : { say: `Make a prefab of ${d.label}`, run: () => { select(d.ids[0]); if (selected().prefab) return toast('It is already a copy of a prefab', true); makePrefab(); } } : null;
 /** On the code: the words that use it. */
 function onCode(d, e) {
@@ -517,7 +525,7 @@ function onCode(d, e) {
 let live = [];
 const zones = () => S.scene.objects.filter(o => o.zone);
 function details() {
-  if (!ed) return; live = []; const o = selected(); if (S.world && !o && !(sector() && selectedRoom())) return worldSettings(); if (sector()) { const q = selectedRoom(); return q ? roomDetails(q) : o ? thingDetails(o) : mapSettings(); } if (!o) return levelSettings();
+  if (!ed) return; if (dragging.on) { dragging.after = details; return; } live = []; const o = selected(); if (S.world && !o && !(sector() && selectedRoom())) return worldSettings(); if (sector()) { const q = selectedRoom(); return q ? roomDetails(q) : o ? thingDetails(o) : mapSettings(); } if (!o) return levelSettings();
   const all = chosen(), others = all.slice(1), put = (k, v, key = k) => { for (const q of all) q[k] = v; commit(o.id + key); };
   const move = (k, v) => { const was = o[k]; o[k] = v; for (const q of chosenRoots()) if (q !== o) q[k] = +(k[0] === 's' ? q[k] * (was ? v / was : 1) : q[k] + v - was).toFixed(4); commit(o.id + k); };
   const n3 = (label, ks, step, min) => field(label, h('div.v3', {}, ks.map((k, i) => { const f = num(o[k], v => move(k, v), { step, axis: 'xyz'[i], label: label + ' ' + 'XYZ'[i], min }); live.push([f, k]); return f; })));
@@ -628,7 +636,7 @@ function levelSettings() {
     skySection(), sec('Fog', b('fog', 'enabled', 'Fog'), n('fog', 'start', 'Fog start', { step: 0.05, min: 0, max: 0.95 }), note('It has the color of the horizon, and follows the sky when it changes.')),
     sec('Sun', n('sun', 'yaw', 'Direction', { step: 5 }), n('sun', 'pitch', 'Height', { step: 5, min: -90, max: 90 }), c('sun', 'color', 'Light color'), n('sun', 'ambient', 'Ambient', { step: 0.05, min: 0, max: 1 })),
     sec('Baked light', b('bake', 'occlusion', 'Skip hidden objects'), note('Static objects behind walls are not drawn.'), b('bake', 'shadows', 'Shadows'), n('bake', 'indoor', 'Light in closed rooms', { step: 0.05, min: 0, max: 1 }), n('bake', 'faces', 'Detail (extra faces)', { step: 50, min: 0, max: 3000 }), h('div.note', {}, 'Faces of static objects are split where light changes, up to this many times. More detail costs frame time.'), n('bake', 'moving', 'Moving light detail', { step: 0.5, min: 1, max: 50 }), h('div.note', {}, 'Near a movable light, faces are cut into pieces of this size. Smaller is smoother and slower.')),
-    sec('Start camera', field('Location', h('div.v3', {}, ['x', 'y', 'z'].map(k => num(st.camera[k], v => { st.camera[k] = v; commit('cam' + k); }, { step: 0.5, axis: k, label: 'Camera ' + k })))), n('camera', 'yaw', 'Yaw', { step: 5 }), n('camera', 'pitch', 'Pitch', { step: 5, min: -90, max: 90 }), n('camera', 'fov', 'Field of view', { step: 5, min: 30, max: 120 }), n('camera', 'far', 'Draw distance', { step: 5, min: 5, max: 500 }),
+    startsWith(S.scene.objects) ? sec('Start camera', n('camera', 'fov', 'Field of view', { step: 5, min: 30, max: 120 }), n('camera', 'far', 'Draw distance', { step: 5, min: 10, max: 400 }), cameraLink()) : sec('Start camera', field('Location', h('div.v3', {}, ['x', 'y', 'z'].map(k => num(st.camera[k], v => { st.camera[k] = v; commit('cam' + k); }, { step: 0.5, axis: k, label: 'Camera ' + k })))), n('camera', 'yaw', 'Yaw', { step: 5 }), n('camera', 'pitch', 'Pitch', { step: 5, min: -90, max: 90 }), n('camera', 'fov', 'Field of view', { step: 5, min: 30, max: 120 }), n('camera', 'far', 'Draw distance', { step: 5, min: 5, max: 500 }),
       h('div.note', {}, h('button.btn', { onclick: () => { Object.assign(st.camera, ed.view.view()); commit(); } }, icon('camera', 14), 'Set from this view'))),
     levelMusic(), levelLoading());
 }
@@ -640,13 +648,13 @@ function outliner() {
   if (!ed) return; const f = filter.toLowerCase();
   const rooms = !sector() ? [] : S.scene.map.rooms.filter(r => !f || r.name.toLowerCase().includes(f)).map(r => land(h('div.item' + (r.id === S.sel ? '.on' : ''), { role: 'option', tabIndex: -1, 'aria-selected': r.id === S.sel, onclick: () => { ed.view.wall = -1; select(r.id); }, ondblclick: () => { select(r.id); ed.view.focus(); }, oncontextmenu: e => { select(r.id); objectMenu(e); }, ...lift('room', r.name, { id: r.id }) }, h('span.gap'), h('img.sw', { src: texUrl(r.wall || NEW_ROOM.wall, r.wallColor || NEW_ROOM.wallColor), alt: '' }), h('span.nm', {}, raw(r.name)), h('span.ty', {}, S.scene.map.portals.some(p => p.room === r.id) ? 'portal' : 'room')), d => d.k === 'texture' ? { say: `${d.label} on the walls of ${r.name}`, run: () => onRoom(r, d.n) } : null));
   // what is attached to something is under it
-  const all = S.scene.objects, p = parentsOf(all), kids = all.map(() => []), rows = [], on = new Set(chosen().map(o => o.id)); p.forEach((k, i) => { if (k >= 0) kids[k].push(i); }); for (const id of on) for (let k = p[all.findIndex(o => o.id === id)]; k >= 0; k = p[k]) unfolded.add(all[k].id);
+  const all = S.scene.objects, p = parentsOf(all); all.forEach((o, i) => { const id = goesWith(o); if (id) p[i] = all.findIndex(q => q.id === id); }); const kids = all.map(() => []), rows = [], on = new Set(chosen().map(o => o.id)); p.forEach((k, i) => { if (k >= 0) kids[k].push(i); }); for (const id of on) for (let k = p[all.findIndex(o => o.id === id)]; k >= 0; k = p[k]) unfolded.add(all[k].id);
   const go = (i, deep) => { rows.push([all[i], deep, kids[i].length]); if (unfolded.has(all[i].id)) kids[i].forEach(k => go(k, deep + 1)); }; if (f) all.forEach(o => { if ((o.name + ' ' + o.tag + ' ' + (o.mesh || o.picture)).toLowerCase().includes(f)) rows.push([o, 0, 0]); }); else p.forEach((k, i) => { if (k < 0) go(i, 0); });
   const pick = (o, e) => { if (e.shiftKey && anchor) { const a = rows.findIndex(r => r[0].id === anchor), b = rows.findIndex(r => r[0] === o); if (a >= 0) { const ids = rows.slice(Math.min(a, b), Math.max(a, b) + 1).map(r => r[0].id).filter(id => id !== o.id); return selectAll([...ids, o.id]); } } if (!e.shiftKey) anchor = o.id; select(o.id, e.ctrlKey || e.metaKey ? 'toggle' : undefined); };
   const drag = o => lift('objects', o.name, () => { const ids = on.has(o.id) ? [...on] : [o.id]; return { ids, label: ids.length > 1 ? `${ids.length} objects` : o.name }; });
   ed.outliner.replaceChildren(...rooms, ...rows.map(([o, deep, many]) => land(h('div.item' + (o.id === S.sel ? '.on' : on.has(o.id) ? '.also' : ''), { role: 'option', tabIndex: -1, 'aria-selected': on.has(o.id), onclick: e => pick(o, e), ondblclick: () => { select(o.id); ed.view.focus(); }, oncontextmenu: e => { if (!on.has(o.id)) select(o.id); objectMenu(e); }, ...drag(o) },
     p.some(k => k >= 0) && !f ? h('button.fold', { style: `margin-left:${deep * 14}px;visibility:${many ? 'visible' : 'hidden'}`, 'aria-label': unfolded.has(o.id) ? 'Fold' : 'Unfold', onclick: e => { e.stopPropagation(); if (!unfolded.delete(o.id)) unfolded.add(o.id); outliner(); } }, icon(unfolded.has(o.id) ? 'down' : 'right', 10)) : null,
-    h('button', { title: 'Hide in editor', 'aria-label': 'Hide in editor', onclick: e => { e.stopPropagation(); o.hiddenInEditor = !o.hiddenInEditor; commit(); } }, icon(o.hiddenInEditor ? 'eyeoff' : 'eye', 14)), h('span.sw', { style: `background:${o.light ? o.light.color : o.particles ? o.particles.color : o.mesh === 'empty' ? 'transparent' : o.color || '#6db3ff'}` }), h('span.nm', {}, raw(o.name)), h('span.ty', {}, o.prefab ? 'prefab' : o.tag || (o.scripts?.length ? o.scripts[0].asset : ''))), (d, e) => onRow(o, d, e))));
+    h('button', { title: 'Hide in editor', 'aria-label': 'Hide in editor', onclick: e => { e.stopPropagation(); o.hiddenInEditor = !o.hiddenInEditor; commit(); } }, icon(o.hiddenInEditor ? 'eyeoff' : 'eye', 14)), o.camera ? h('span.swi', {}, icon(o.camera.view === 'scene' ? 'film' : 'camera', 12)) : h('span.sw', { style: `background:${o.light ? o.light.color : o.particles ? o.particles.color : o.mesh === 'empty' ? 'transparent' : o.color || '#6db3ff'}` }), h('span.nm', {}, raw(o.name)), h('span.ty', {}, o.prefab ? 'prefab' : o.tag || (o.scripts?.length ? o.scripts[0].asset : ''))), (d, e) => onRow(o, d, e))));
   ed.count.textContent = tr(sector() ? `${rooms.length} rooms, ${S.scene.objects.length} things` : `${S.scene.objects.length} objects`); ed.outliner.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
 }
 let cat = 'all', assetFilter = ''; const folded = new Set();
@@ -700,8 +708,8 @@ function toolbar() {
     h('button.tb.add', { title: 'Add an object', onclick: e => { const r = e.currentTarget.getBoundingClientRect(); menu(r.left, r.bottom + 4, addItems()); } }, icon('plus'), 'Add'), h('button.tb', { title: 'Levels of the game', onclick: e => { const r = e.currentTarget.getBoundingClientRect(); menu(r.left, r.bottom + 4, levelItems()); } }, icon('levels'), h('span.lvl', {}, levels()[levelAt()].name), icon('down', 12)), h('span.sep'),
     sector() ? h('div.seg', {}, tool('translate', 'move', 'Select and move', 'W'), tool('room', 'rect', 'Draw a room', 'R'), tool('poly', 'poly', 'Draw a room corner by corner', 'C'), tool('portal', 'portal', 'Join two walls with a portal', 'P')) : h('div.seg', {}, tool('translate', 'move', 'Move', 'W'), tool('rotate', 'rotate', 'Rotate', 'E'), tool('scale', 'scale', 'Scale', 'R')),
     h('button.tb' + (S.snap ? '.on' : ''), { title: 'Snap to grid', 'aria-label': 'Snap to grid', 'aria-pressed': S.snap, onclick: () => { S.snap = !S.snap; emit('tool'); toolbar(); } }, icon('magnet')), snapStep(), h('span.sep'),
-    h('button.tb.play' + (busy ? '.on' : ''), { title: busy ? 'Stop (Esc)' : 'Play (Alt+P)', onclick: play }, icon(busy ? 'stop' : 'play'), busy ? 'Stop' : 'Play'), ...(player ? [h('button.tb' + (player.paused ? '.on' : ''), { title: player.paused ? 'Go on (F6)' : 'Pause (F6)', 'aria-label': player.paused ? 'Go on' : 'Pause', 'aria-pressed': !!player.paused, onclick: () => pause() }, icon(player.paused ? 'play' : 'pause')), h('button.tb', { title: 'One frame (F7)', 'aria-label': 'One frame', onclick: nextFrame }, icon('next'))] : []), h('span.grow'),
-    h('button.tb', { title: 'Sky, light and camera of this level', onclick: () => { S.world = false; select(null); details(); } }, icon('gear'), h('span.wide', {}, 'Level Settings')), h('button.tb', { title: 'What counts for the whole game', onclick: () => { select(null); S.world = true; details(); } }, icon('world'), h('span.wide', {}, 'World Settings')), h('button.btn.primary', { title: 'Export to Scratch (Ctrl+E)', onclick: exportGame }, icon('export'), 'Export to Scratch')); undoState();
+    h('button.tb.play' + (busy ? '.on' : ''), { title: busy ? 'Stop (Esc)' : 'Play (Alt+P)', onclick: play }, icon(busy ? 'stop' : 'play'), busy ? 'Stop' : 'Play'), ...(busyWith?.kind === 'play' ? [busyWith.view()] : []), ...(player ? [h('button.tb' + (player.paused ? '.on' : ''), { title: player.paused ? 'Go on (F6)' : 'Pause (F6)', 'aria-label': player.paused ? 'Go on' : 'Pause', 'aria-pressed': !!player.paused, onclick: () => pause() }, icon(player.paused ? 'play' : 'pause')), h('button.tb', { title: 'One frame (F7)', 'aria-label': 'One frame', onclick: nextFrame }, icon('next'))] : []), h('span.grow'),
+    h('button.tb', { title: 'Sky, light and camera of this level', onclick: () => { S.world = false; select(null); details(); } }, icon('gear'), h('span.wide', {}, 'Level Settings')), h('button.tb', { title: 'What counts for the whole game', onclick: () => { select(null); S.world = true; details(); } }, icon('world'), h('span.wide', {}, 'World Settings')), ...(busyWith?.kind === 'export' ? [busyWith.view()] : []), h('button.btn.primary', { title: 'Export to Scratch (Ctrl+E)', disabled: !!busyWith, onclick: exportGame }, icon('export'), 'Export to Scratch')); undoState();
 }
 /** The step of the magnet, for the tool in use. */
 const snapOf = () => sector() ? ['snapMap', ''] : { rotate: ['snapTurn', '°'], scale: ['snapSize', ''] }[S.tool] || ['snapMove', ''];

@@ -9,6 +9,8 @@ import { buildFont } from './font.js';
 import { Hud } from './hud.js';
 import { withCopies } from './spawn.js';
 import { moveTogether, parentsOf, attaches, below } from './attach.js';
+import { doing } from './progress.js';
+import { mainOf, placeCamera, movedCamera, lightCamera } from './camera.js';
 import runtime from './runtime.js';
 import { SectorBaker } from '../sector/bake.js';
 import sectorRuntime from '../sector/runtime.js';
@@ -259,7 +261,7 @@ function makeApi(scene, baker, S) {
         playVideo: { fn: (cx, a, n) => { const name = str(cx, a[0], 'The name of the video'), i = ui.films.findIndex(f => f.name === name) + 1; if (!i) cx.fail(`There is no video called "${name}": import it in the Content Browser`, n); S.uses.film = true; cx.emit(B.set('film', i)); cx.emit(B.stack('event_broadcast', { BROADCAST_INPUT: 'film' })); } },
         setSky: { fn: (cx, a, n) => { const name = str(cx, a[0], 'The name of the sky'), i = name ? skies.known.get(name) : 0; if (i === undefined) cx.fail(`There is no sky called "${name}". Skies: ${[...new Set([...Object.keys(scene.assets?.skies || {}), ...Object.keys(SKIES)])].join(', ')}`, n); call(cx, 'skyTo', [i, a[1] ? cx.expr(a[1]) : 2]); } },
         penText: { type: null, fn: (cx, a, n, w) => texts.fn(cx, a, n, w) }, penRect: { type: null, fn: (cx, a, n, w) => rects.fn(cx, a, n, w) }, penBar: { type: null, fn: (cx, a, n, w) => bars.fn(cx, a, n, w) },
-        'camera.from': { fn: (cx, a) => { S.uses.camera = true; if (a.length !== 1 && a.length !== 2) cx.fail('camera.from() needs the object to look from and, if you want, in how many seconds to get there: camera.from($Eye, 1)', a[0]); call(cx, 'setCamera', a.length > 1 ? cx.many(a) : [cx.expr(a[0]), 0]); } }, 'camera.back': { fn: (cx, a) => { S.uses.camera = true; call(cx, 'setCamera', [0, a.length ? cx.expr(a[0]) : 0]); } }, cameraReach: rt('cameraReach', 'num'),
+        'camera.from': { fn: (cx, a) => { S.uses.camera = true; if (a.length !== 1 && a.length !== 2) cx.fail('camera.from() needs the object to look from and, if you want, in how many seconds to get there: camera.from($Eye, 1)', a[0]); call(cx, 'setCamera', a.length > 1 ? cx.many(a) : [cx.expr(a[0]), 0]); } }, 'camera.back': { fn: (cx, a) => { S.uses.camera = true; call(cx, 'setCamera', [0, a.length ? cx.expr(a[0]) : 0]); } }, cameraReach: rt('cameraReach', 'num'), ...(!rooms && { cameraGoes: rt('carry') }),
         restart: { fn: cx => { cx.emit(B.set('restart', 1)); } },
         loadZone: zoneTo(1), unloadZone: zoneTo(0), zoneLoaded: { type: 'bool', fn: (cx, a, n) => B.eq(at('zOn', zone(cx, a, n)), 1) },
         // the level changes at the end of the frame
@@ -282,6 +284,7 @@ function makeApi(scene, baker, S) {
         ...Object.fromEntries(['X', 'Y', 'Z'].map(k => ['speed' + k, { list: 'oV' + k, type: 'num', get: (cx, o, n) => { hasBody(cx, o, n); return at('oV' + k, o); }, set: (cx, o, v, n) => { hasBody(cx, o, n); cx.emit(B.setItem('oV' + k, o, v)); } }])),
         intensity: prop('oPow', { moves: 1 }), moving: prop('oMove', {}), coloring: prop('oTint', {}),
         visible: { list: 'oVis', type: 'bool', set(cx, o, v) { move(cx, o); setVis(cx, o, v); } }, grounded: prop('oGround', { type: 'bool', readonly: true }),
+        ...(!rooms && { ground: prop('oBase', { readonly: true }), parent: { list: 'oPar', type: 'num', readonly: true, get: (cx, o) => tied ? at('oPar', o) : 0 } }),
         emitting: { type: 'bool', list: 'oPtB', get: (cx, o, n) => { needPart(cx, o, n); return B.eq(at('oPtB', o), 1e9); }, set(cx, o, v, n) { needPart(cx, o, n); call(cx, 'emitTo', [o, v]); } },
         color: { type: 'str', list: 'oMat', setNode: (cx, o, n) => setColor(cx, o, n) },
         picture: { type: 'str', list: 'oPic', setNode: setPicture },
@@ -310,7 +313,7 @@ function makeApi(scene, baker, S) {
         startMotion: motions(1), stopMotion: motions(0), startCutscene: scenes_(1), stopCutscene: scenes_(0), startColors: colorings(1), stopColors: colorings(0),
         ...(rooms ? { tintFloor: tintRoom('sFM', flatOf, 'sFT'), tintCeiling: tintRoom('sCM', flatOf, 'sCT'), tintWall: tintRoom('sWM', wallOf) } : { tint: { fn: (cx, o, a, n) => { const i = cx.expr(o); move(cx, i); const glow = typeof i === 'number' && !!scene.objects[i - 1].glow; cx.emit(B.setItem('oMat', i, shades(cx, a, n, c => baker.material(c, glow) + baker.mid))); } } }),
         ...(!rooms && {
-          attach: { fn: (cx, o, a, n) => { if (a.length !== 1) cx.fail('attach() needs the object to attach it to: $Sword.attach($Hand)', n); const i = one(cx, o); move(cx, i); call(cx, 'attachTo', [i, cx.expr(a[0])]); } },
+          attach: { fn: (cx, o, a, n) => { if (a.length !== 1 && a.length !== 2) cx.fail('attach() needs the object to attach it to: $Sword.attach($Hand). For a camera, also in how many seconds to get there: $Camera.attach($Player, 1)', n); const i = one(cx, o); move(cx, i); call(cx, 'attachTo', [i, cx.expr(a[0])]); if (a[1]) { S.uses.camera = true; call(cx, 'cameraGlide', [i, cx.expr(a[1])]); } } },
           detach: { fn: (cx, o) => { const i = cx.expr(o); move(cx, i); call(cx, 'detach', [i]); } },
           part: { type: 'num', fn: (cx, o, a, n) => {
             const name = str(cx, a[0], 'The name of the part'), i = cx.expr(o), find = q => scene.objects.indexOf(below(scene.objects, q.id).find(c => c.name === name)) + 1;
@@ -401,7 +404,7 @@ function findWays(scene, baker, sector) {
  * @param list [{ scene, promoted: objects that scripts turned out to move, pools, mortal }]
  */
 function compileOnce(list, hide, { titles, first = 1, controls, ui, skies, voices = 0, at: only = 0 }) {
-  const touch = controls?.on ? touchControls(controls, k => KEYS[k.toLowerCase()] || k.toLowerCase()) : null;
+  doing('scene'); const touch = controls?.on ? touchControls(controls, k => KEYS[k.toLowerCase()] || k.toLowerCase()) : null;
   const hud = new Hud(), keys = new Set(), sector = list[0].scene.type === 'sector', uses = {}; let shared, before = skies.costumes.length; const cx = new Compiler(), pictures = new Pictures(), heard = []; if (list.some(({ scene: s }) => s.settings?.music?.name || Object.values(s.assets?.scripts || {}).some(t => /\bmusic\s*\(/.test(String(t))))) { uses.songs = []; cx.variable('music'); cx.variable('music volume'); } uses.voice = name => { let i = heard.indexOf(name); if (i < 0) i = heard.push(name) - 1; return i + 1; };
   const hues = uses.hues = huesIn(list.map(l => l.scene));
   const levels = list.map(({ scene, promoted, pools, mortal, trees }, i) => {
@@ -413,12 +416,13 @@ function compileOnce(list, hide, { titles, first = 1, controls, ui, skies, voice
     const body = bodyLists(scene); Object.assign(baker.lists, body.lists); Object.assign(baker.consts, body.consts);
     const hue = hueLists(hues, scene.assets, baker.hues); Object.assign(baker.lists, hue.lists); Object.assign(baker.consts, hue.consts);
     if (sector) shared = baker.shared; else before += baker.costumes.length;
+    const main = scene.objects.indexOf(mainOf(scene.objects)) + 1, look = main && scene.objects[main - 1].camera; Object.assign(baker.consts, { MAIN: main, MAINW: main && look.view === 'fixed' && !look.target ? 1 : 0 });
     const cam = baker.set.camera; baker.lists.pool = S.pool;
     ['sunX', 'sunY', 'sunZ'].forEach((k, i) => { baker.consts[k] = baker.sunHalf[i]; });
     Object.assign(baker.consts, { 'first camX': cam.x, 'first camY': cam.y, 'first camZ': cam.z, 'first camYaw': cam.yaw, 'first camPitch': cam.pitch, 'first camFov': cam.fov, 'first camFar': cam.far });
     return { scene, S, baker, pools, mortal, trees };
   });
-  const { fixed, vary } = linkConsts(levels.map(l => l.baker.consts)), many = levels.length > 1, level = B.V('level'), S = levels[0].S;
+  doing(hide ? 'blocks' : 'scripts'); const { fixed, vary } = linkConsts(levels.map(l => l.baker.consts)), many = levels.length > 1, level = B.V('level'), S = levels[0].S;
   // engine
   for (const l of levels) l.api = makeApi(l.scene, l.baker, l.S);
   cx.variable('level', first); cx.variable('go', 0);
@@ -595,7 +599,8 @@ function settle(scene, at, opt) {
  * `first` is the number of the level where the game begins.
  */
 export function buildGame(project, { quick = false, first = 1, parts = !quick } = {}) {
-  const early = atExport(project, levelsOf(project)); project = early.project; preset = early.game;
+  doing('export'); const given = levelsOf(project).map(placeCamera), was = given.map(l => structuredClone(l.settings)), early = atExport(project, given); project = early.project; preset = early.game;
+  early.levels = early.levels.map((l, i) => { movedCamera(l, was[i]); return lightCamera(l, project, l !== given[i]); });
   const titles = levelNames(project), raw = early.levels, ui = new Screens(project, worldOf(project), raw.map(s => s.settings)), scenes = raw.map(s => withComponents(ui.with(s))), sector = project.type === 'sector';
   const controls = project.touch, skies = new SkySet(scenes, sector ? 260 : 360), opt = { titles, controls, ui, skies, voices: voicesOf(scenes, project.assets?.sounds) }, list = scenes.map((s, i) => { try { return settle(s, i, opt); } catch (e) { if (scenes.length > 1) e.level = i; throw e; } });
   const r = list.length === 1 && list[0].r && (quick || sector) ? list[0].r : compileOnce(list, !quick && !sector, { ...opt, first }), { cx, levels, main, hud, touch } = r;
@@ -611,7 +616,7 @@ export function buildGame(project, { quick = false, first = 1, parts = !quick } 
   if (shows?.films) more.sprites = [...(more.sprites || []), { ...shows.films, sounds: sounds.filter(s => shows.films.sounds.includes(s.name)) }];
   if (opt.voices) { const v = voiceSprites(opt.voices, r.heard.map(n => sounds.find(s => s.name === n)), blank); for (const l of v.shared) more.shared.set(l, l); more.sprites = [...(more.sprites || []), ...v.sprites]; more.messages = [...(more.messages || []), ...v.messages]; }
   if (r.songs?.length) { const m = musicSprite(r.songs.map(n => sounds.find(s => s.name === n)), blank); for (const v of m.shared) more.shared.set(v, v); more.sprites = [...(more.sprites || []), m.sprite]; more.messages = [...(more.messages || []), ...m.messages]; }
-  const p = buildProject({ vars: cx.vars, lists: cx.lists, procs: cx.procs, scripts: [{ op: 'event_whenflagclicked', body: main }], ...more }, { costumes: [blank, ...costumes], sounds, backdrop },
+  doing('blocks'); const p = buildProject({ vars: cx.vars, lists: cx.lists, procs: cx.procs, scripts: [{ op: 'event_whenflagclicked', body: main }], ...more }, { costumes: [blank, ...costumes], sounds, backdrop },
     { spriteName: 'Game', comment: `${project.name || 'Game'}\n\nMade with Atera Game Engine.\nThe blocks are generated: edit the game in Atera and export it again.\n\nThe engine is in the sprite "Game". It has thousands of blocks: when you select it, Scratch stops answering for up to a minute.` });
   const at = Math.min(project.level ?? 0, bakers.length - 1), baker = bakers[at];
   p.walks = levels.map(l => l.baker.walks); p.stats = { blocks: p.blockCount, faces: sum(b => b.nearFaces), lodFaces: sum(b => b.consts.NF - b.nearFaces), vertices: sum(b => b.consts.NV), objects: list.reduce((n, l) => n + l.real, 0), copies: list.reduce((n, l) => n + l.scene.objects.length - l.real, 0), materials: sum(b => b.mats.size), promoted: list.flatMap(l => [...l.promoted].map(i => l.scene.objects[i - 1].name)), hidden: baker.pvs ? 1 - baker.pvs.drawn : 0, levels: levels.length };
@@ -622,4 +627,4 @@ export function buildGame(project, { quick = false, first = 1, parts = !quick } 
   p.stats.warnings = bakers.flatMap((b, i) => (b.warnings || []).map(w => levels.length > 1 ? `${titles[i]}: ${w}` : w)); p.stats.stamps = sector ? bakers[0].pictures : sum(b => b.pictures); p.stats.lamps = levels.flatMap(l => l.baker.lamps.map(i => l.scene.objects[i].name));
   return p;
 }
-export const exportSb3 = (scene, opt) => { const p = buildGame(scene, opt); return { data: packSb3(p), stats: p.stats, baked: p.baked, made: p.made, parts: p.parts }; };
+export const exportSb3 = (scene, opt) => { const p = buildGame(scene, opt); doing('sb3'); return { data: packSb3(p), stats: p.stats, baked: p.baked, made: p.made, parts: p.parts }; };

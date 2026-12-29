@@ -20,7 +20,7 @@ test('fewer colors', () => { const f = [Array.from({ length: N }, (_, i) => '#' 
 test('a material changes on everything that has it, in every level, and undo brings it back', () => {
   const g = blankGame(); g.objects = [cube('A'), cube('B'), cube('C')]; openScene(g); S.scene.assets.materials.Gold = { color: '#ffcc00', glow: true };
   putMaterial([S.scene.objects[0], S.scene.objects[1]], 'Gold'); addLevel('Two', levelData()); changeMaterial('Gold', { color: '#ff0000', texture: 'brick', glow: false });
-  const look = () => S.scene.objects.map(o => [o.color, o.texture, o.glow]); assert.deepEqual(look(), [['#ff0000', 'brick', undefined], ['#ff0000', 'brick', undefined], ['#111111', undefined, undefined]]);
+  const look = () => S.scene.objects.filter(o => !o.camera).map(o => [o.color, o.texture, o.glow]); assert.deepEqual(look(), [['#ff0000', 'brick', undefined], ['#ff0000', 'brick', undefined], ['#111111', undefined, undefined]]);
   openLevel(0); assert.equal(S.scene.objects[1].texture, 'brick'); assert.ok(materialOf(S.scene.objects[0])); buildGame(S.scene);
   renameMaterial('Gold', 'Red'); assert.equal(S.scene.objects[0].material, 'Red'); renameMaterial('Red', null); assert.ok(!('material' in S.scene.objects[0])); assert.equal(S.scene.objects[0].color, '#ff0000');
   openScene(blankGame()); S.scene.assets.materials.M = { color: '#ffffff' }; S.scene.objects.push(cube('X')); putMaterial([S.scene.objects.at(-1)], 'M'); changeMaterial('M', { color: '#123456' }); undo(); assert.equal(S.scene.assets.materials.M.color, '#ffffff'); assert.equal(S.scene.objects.at(-1).color, '#ffffff');
@@ -28,7 +28,7 @@ test('a material changes on everything that has it, in every level, and undo bri
 });
 test('a material in a prefab changes the prefab too', () => {
   const g = blankGame(); g.objects = [cube('A', { prefab: 'Box' }), cube('B', { prefab: 'Box' })]; openScene(g); S.scene.assets.materials.M = { color: '#00ff00' }; putMaterial([S.scene.objects[0]], 'M'); assert.equal(S.scene.objects[1].material, 'M');
-  changeMaterial('M', { color: '#0000ff' }); assert.deepEqual(S.scene.objects.map(o => o.color), ['#0000ff', '#0000ff']); assert.equal(S.scene.assets.prefabs.Box.form[0].rest.color, '#0000ff');
+  changeMaterial('M', { color: '#0000ff' }); assert.deepEqual(S.scene.objects.filter(o => !o.camera).map(o => o.color), ['#0000ff', '#0000ff']); assert.equal(S.scene.assets.prefabs.Box.form[0].rest.color, '#0000ff');
 });
 test('an animation of a character goes on another one, by the names of the parts', async () => {
   const { character } = await import('../src/engine/character.js'), { clipOnto } = await import('../src/engine/attach.js'); let i = 0; const id = () => 'q' + ++i, a = character(id, { name: 'A', pos: [0, 1, 0] }), b = character(id, { name: 'B', pos: [3, 1, 0] });

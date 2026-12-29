@@ -34,9 +34,11 @@ export function moveTogether(scene) {
   scene.objects.forEach((o, i) => { const t = top(i), b = big.get(t); if (drawn(o) && (b === undefined || wide(o) > wide(scene.objects[b]))) big.set(t, i); });
   return { ...scene, objects: scene.objects.map((o, i) => { const t = top(i); return !moves(i) || !(p[i] >= 0 || p.includes(i)) ? o : { ...o, ...(p[i] >= 0 && { mobility: 'movable' }), castShadow: big.get(t) === i }; }) };
 }
+/** Does some script ask what an object stands on? */
+export const grounds = scene => Object.values(scene.assets?.scripts || {}).some(s => /\.\s*ground\b/.test(String(s)));
 export const attaches = scene => Object.values(scene.assets?.scripts || {}).some(s => /\.\s*(attach|detach)\s*\(/.test(String(s)));
 
-const CH = ['RX', 'RY', 'RZ', 'X', 'Y', 'Z'];
+const CH = ['RX', 'RY', 'RZ', 'X', 'Y', 'Z'], FOLLOWS = c => !!c && c.view !== 'fixed' && c.view !== 'scene';
 /** The keys of an animation, in order and with one at the beginning and one at the end. */
 export function keysOf(c) {
   const length = Math.max(0.05, +c.length || 1), loop = c.loop !== false, keys = (c.keys || []).filter(k => k.t <= length + 1e-6).sort((a, b) => a.t - b.t); if (!keys.length) keys.push({ t: 0, pose: {} });
@@ -59,7 +61,10 @@ export function attachLists(L, scene, dyn) {
   const att = p.map((k, i) => i).filter(i => p[i] >= 0).sort((a, b) => depth(a) - depth(b) || p[a] - p[b]), on = att.length > 0 || attaches(scene), zeros = () => new Array(on ? n : 0).fill(0);
   const rest = objects.map((o, i) => p[i] < 0 ? [0, 0, 0, 0, 0, 0] : localOf(objects[p[i]], o)), names = ['RX', 'RY', 'RZ', 'X', 'Y', 'Z'];
   names.forEach((k, j) => { L['i_L' + k] = on ? rest.map(r => r[j]) : []; L['l' + k] = L['i_L' + k].slice(); });
-  L.iAtt = att.map(i => i + 1); L.att = on ? [...L.iAtt, ...new Array(n - att.length).fill(0)] : []; L.iPar = on ? p.map(k => k + 1) : []; L.oPar = L.iPar.slice(); L.oShow = zeros(); L.oK = zeros();
+  // a camera that follows somebody is attached in its own way: its script puts it in its place, and only has to know who it goes with
+  const loose = attaches(scene), at = new Map(objects.map((o, i) => [o.id, i + 1])), soft = objects.map(o => loose && FOLLOWS(o.camera) && at.get(o.camera.target) || 0);
+  L.oSoft = soft.some(Boolean) ? soft.map(k => k ? 1 : 0) : []; for (const k of ['oRide', ...CH.flatMap(c => ['q' + c, 'w' + c])]) L[k + '_'] = loose ? zeros() : []; L.oBase = grounds(scene) ? new Array(n).fill(0) : [];
+  L.iAtt = att.map(i => i + 1); L.att = on ? [...L.iAtt, ...new Array(n - att.length).fill(0)] : []; L.iPar = on ? p.map((k, i) => soft[i] || k + 1) : []; L.oPar = L.iPar.slice(); L.oShow = zeros(); L.oK = zeros();
   // Animations: poses at some times. All the poses in between are worked out here, so that the game only copies numbers, and only the ones
   // that change in that animation. Slow animations have fewer of them. Parts that a pose does not have are where they were at the beginning
   for (const k of ['rO', 'uFrom', 'uPart', 'cRate', 'cCount', 'cLoop', 'cPose', 'cWide', 'sFrom', 'sPart', 'sOff', 'pose', 'aClip', 'aTime', 'aSpeed', 'aBlend', 'aFrame', ...CH.map(c => 'uN' + c), ...CH.map(c => 'sN' + c)]) L[k] = [];
@@ -77,7 +82,7 @@ export function attachLists(L, scene, dyn) {
     clips.set(i, mine);
   });
   if (clips.size) for (const k of ['aClip', 'aTime', 'aSpeed', 'aBlend', 'aFrame']) L[k] = new Array(n).fill(0);
-  return { parents: p, clips, consts: { ATT: on ? 1 : 0, NATT: att.length, NCLIP: clips.size } };
+  return { parents: p, clips, consts: { RIDES: loose ? 1 : 0, SOFT: L.oSoft.length ? 1 : 0, GROUNDS: L.oBase.length ? 1 : 0, ATT: on ? 1 : 0, NATT: att.length, NCLIP: clips.size } };
 }
 
 export const attachRuntime = String.raw`
@@ -85,7 +90,7 @@ let natt = 0;
 function attachReset() {
   natt = NATT;
   for (let i = 1; i <= iPar.length; i++) {
-    $put(oPar, i, $at(iPar, i)); $put(oShow, i, $at(iVis, i)); $put(oK, i, 1);
+    $put(oPar, i, $at(iPar, i)); $put(oShow, i, $at(iVis, i)); $put(oK, i, 1); if (RIDES) $put(oRide_, i, 0);
     $put(lX, i, $at(i_LX, i)); $put(lY, i, $at(i_LY, i)); $put(lZ, i, $at(i_LZ, i)); $put(lRX, i, $at(i_LRX, i)); $put(lRY, i, $at(i_LRY, i)); $put(lRZ, i, $at(i_LRZ, i));
     if (NCLIP) $put(aClip, i, 0);
   }
@@ -100,6 +105,7 @@ function attached() {
     const o = $at(att, i), p = $at(oPar, o);
     if ($at(oVis, p) && $at(oShow, o)) {
       if (LIVES) if ($at(oLive, o) == -1) $put(oLive, o, 1);
+      if (RIDES && $at(oRide_, o) == 1) carry(o); else {
       if (!(p == was)) { was = p; k = $at(oSX, p) / $at(iSX, p); cy = $cos($at(oRY, p)); sy = $sin($at(oRY, p)); } // parts of the same thing are one after the other
       if (!(k == $at(oK, o))) { $put(oK, o, k); $put(oSX, o, $at(iSX, o) * k); $put(oSY, o, $at(iSY, o) * k); $put(oSZ, o, $at(iSZ, o) * k); }
       const x = $at(lX, o) * k, y = $at(lY, o) * k, z = $at(lZ, o) * k;
@@ -113,6 +119,7 @@ function attached() {
         $put(oX, o, $at(oX, p) + r1 * x + r2 * y + r3 * z); $put(oY, o, $at(oY, p) + r4 * x + r5 * y + r6 * z); $put(oZ, o, $at(oZ, p) + r7 * x + r8 * y + r9 * z);
         if ($at(lRX, o) == 0 && $at(lRY, o) == 0 && $at(lRZ, o) == 0) { $put(oRX, o, $at(oRX, p)); $put(oRY, o, $at(oRY, p)); $put(oRZ, o, $at(oRZ, p)); }
         else { combined(r1, r2, r3, r4, r5, r6, r7, r8, r9, $at(lRX, o), $at(lRY, o), $at(lRZ, o)); $put(oRX, o, trx); $put(oRY, o, tr_y); $put(oRZ, o, trz); }
+      }
       }
       $put(oVis, o, 1);
     } else {
@@ -141,17 +148,54 @@ function combined(r1, r2, r3, r4, r5, r6, r7, r8, r9, rx, ry, rz) {
   if (Math.abs(s) > 0.99999) { tr_y = $atan2(-(r7 * q1 + r8 * q4 + r9 * q7), r1 * q1 + r2 * q4 + r3 * q7); trz = 0; }
   else { tr_y = $atan2(r1 * q3 + r2 * sx + r3 * q9, r7 * q3 + r8 * sx + r9 * q9); trz = $atan2(r4 * q1 + r5 * q4 + r6 * q7, r4 * q2 + r5 * q5 + r6 * q8); }
 }
+/** Where o is, seen from something at (px, py, pz) with these angles, k times its first size. */
+function seenFrom(o, px, py, pz, prx, pry, prz, k) {
+  const cy = $cos(pry), sy = $sin(pry), x = ($at(oX, o) - px) / k, y = ($at(oY, o) - py) / k, z = ($at(oZ, o) - pz) / k;
+  if (prx == 0 && prz == 0) {
+    $put(lX, o, cy * x - sy * z); $put(lY, o, y); $put(lZ, o, sy * x + cy * z);
+    $put(lRX, o, $at(oRX, o)); $put(lRY, o, $at(oRY, o) - pry); $put(lRZ, o, $at(oRZ, o));
+  } else {
+    const cx = $cos(prx), sx = $sin(prx), cz = $cos(prz), sz = $sin(prz);
+    const r1 = cy * cz - sy * sx * sz, r2 = -cy * sz - sy * sx * cz, r3 = sy * cx, r4 = cx * sz, r5 = cx * cz, r6 = sx, r7 = -sy * cz - cy * sx * sz, r8 = sy * sz - cy * sx * cz, r9 = cy * cx;
+    $put(lX, o, r1 * x + r4 * y + r7 * z); $put(lY, o, r2 * x + r5 * y + r8 * z); $put(lZ, o, r3 * x + r6 * y + r9 * z);
+    combined(r1, r4, r7, r2, r5, r8, r3, r6, r9, $at(oRX, o), $at(oRY, o), $at(oRZ, o));
+    $put(lRX, o, trx); $put(lRY, o, tr_y); $put(lRZ, o, trz);
+  }
+}
+/** Remember where o and the one it is attached to are now. */
+function remember(o, p) {
+  $put(qX_, o, $at(oX, p)); $put(qY_, o, $at(oY, p)); $put(qZ_, o, $at(oZ, p)); $put(qRX_, o, $at(oRX, p)); $put(qRY_, o, $at(oRY, p)); $put(qRZ_, o, $at(oRZ, p));
+  $put(wX_, o, $at(oX, o)); $put(wY_, o, $at(oY, o)); $put(wZ_, o, $at(oZ, o)); $put(wRX_, o, $at(oRX, o)); $put(wRY_, o, $at(oRY, o)); $put(wRZ_, o, $at(oRZ, o));
+}
+/** Something attached during the game can still go around by itself, like who walks on a boat: what its own scripts did since the last time
+ * is kept, and then it goes where the other one went. It can be called more than once in a frame. */
+function carry(o) {
+  if ($at(oRide_, o) == 1) {
+    const p = $at(oPar, o), k = $at(oSX, p) / $at(iSX, p);
+    if (!($at(oX, o) == $at(wX_, o) && $at(oY, o) == $at(wY_, o) && $at(oZ, o) == $at(wZ_, o) && $at(oRY, o) == $at(wRY_, o) && $at(oRX, o) == $at(wRX_, o) && $at(oRZ, o) == $at(wRZ_, o)))
+      seenFrom(o, $at(qX_, o), $at(qY_, o), $at(qZ_, o), $at(qRX_, o), $at(qRY_, o), $at(qRZ_, o), $at(oK, o));
+    if (!(k == $at(oK, o))) { $put(oK, o, k); $put(oSX, o, $at(iSX, o) * k); $put(oSY, o, $at(iSY, o) * k); $put(oSZ, o, $at(iSZ, o) * k); }
+    const x = $at(lX, o) * k, y = $at(lY, o) * k, z = $at(lZ, o) * k, cy = $cos($at(oRY, p)), sy = $sin($at(oRY, p));
+    if ($at(oRX, p) == 0 && $at(oRZ, p) == 0) {
+      $put(oX, o, $at(oX, p) + cy * x + sy * z); $put(oY, o, $at(oY, p) + y); $put(oZ, o, $at(oZ, p) + cy * z - sy * x);
+      $put(oRX, o, $at(lRX, o)); $put(oRY, o, $at(oRY, p) + $at(lRY, o)); $put(oRZ, o, $at(lRZ, o));
+    } else {
+      const cx = $cos($at(oRX, p)), sx = $sin($at(oRX, p)), cz = $cos($at(oRZ, p)), sz = $sin($at(oRZ, p));
+      const r1 = cy * cz - sy * sx * sz, r2 = -cy * sz - sy * sx * cz, r3 = sy * cx, r4 = cx * sz, r5 = cx * cz, r6 = sx, r7 = -sy * cz - cy * sx * sz, r8 = sy * sz - cy * sx * cz, r9 = cy * cx;
+      $put(oX, o, $at(oX, p) + r1 * x + r2 * y + r3 * z); $put(oY, o, $at(oY, p) + r4 * x + r5 * y + r6 * z); $put(oZ, o, $at(oZ, p) + r7 * x + r8 * y + r9 * z);
+      combined(r1, r2, r3, r4, r5, r6, r7, r8, r9, $at(lRX, o), $at(lRY, o), $at(lRZ, o)); $put(oRX, o, trx); $put(oRY, o, tr_y); $put(oRZ, o, trz);
+    }
+    remember(o, p);
+  }
+}
 function attachTo(o, p) {
   let up = p;
   $until(up == 0 || up == o, () => { up = $at(oPar, up); });
+  if (SOFT) if (up == 0) if ($at(oSoft, o)) { $put(oPar, o, p); up = -1; }
   if (up == 0) { // never to itself, or to something that hangs from it
     detach(o);
-    const cy = $cos($at(oRY, p)), sy = $sin($at(oRY, p)), cx = $cos($at(oRX, p)), sx = $sin($at(oRX, p)), cz = $cos($at(oRZ, p)), sz = $sin($at(oRZ, p)), k = $at(oSX, p) / $at(iSX, p);
-    const r1 = cy * cz - sy * sx * sz, r2 = -cy * sz - sy * sx * cz, r3 = sy * cx, r4 = cx * sz, r5 = cx * cz, r6 = sx, r7 = -sy * cz - cy * sx * sz, r8 = sy * sz - cy * sx * cz, r9 = cy * cx;
-    const x = ($at(oX, o) - $at(oX, p)) / k, y = ($at(oY, o) - $at(oY, p)) / k, z = ($at(oZ, o) - $at(oZ, p)) / k;
-    $put(lX, o, r1 * x + r4 * y + r7 * z); $put(lY, o, r2 * x + r5 * y + r8 * z); $put(lZ, o, r3 * x + r6 * y + r9 * z);
-    combined(r1, r4, r7, r2, r5, r8, r3, r6, r9, $at(oRX, o), $at(oRY, o), $at(oRZ, o));
-    $put(lRX, o, trx); $put(lRY, o, tr_y); $put(lRZ, o, trz); $put(oK, o, k); $put(oShow, o, $at(oVis, o));
+    const k = $at(oSX, p) / $at(iSX, p);
+    seenFrom(o, $at(oX, p), $at(oY, p), $at(oZ, p), $at(oRX, p), $at(oRY, p), $at(oRZ, p), k); $put(oK, o, k); remember(o, p); $put(oRide_, o, 1); $put(oShow, o, $at(oVis, o));
     natt += 1; $put(att, natt, o); $put(oPar, o, p);
     // what hangs from it has to come after it
     let i = 1;
@@ -164,7 +208,10 @@ function attachTo(o, p) {
   }
 }
 function detach(o) {
+  if (SOFT && $at(oSoft, o) == 1) $put(oPar, o, 0);
   if ($at(oPar, o) > 0) {
+    if ($at(oRide_, o) == 1) carry(o); // where the other one is by now
+    $put(oRide_, o, 0);
     let i = 1;
     $until($at(att, i) == o, () => { i += 1; });
     $until(i >= natt, () => { $put(att, i, $at(att, i + 1)); i += 1; });

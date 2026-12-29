@@ -245,8 +245,19 @@ An object attached to another goes and turns with it: an arm with a body, a whee
 
 - Scripts move it from there: `$Arm.localRot.x = 30`, `self.localPos.y += dt`. Its `pos` and `rot` tell where it is in the world.
 - `self.part("Arm")` is what is attached to this object, by name. Copies made by `spawn` or Duplicate each find their own.
-- `$Sword.attach($Hand)` and `$Sword.detach()` do it during the game.
+- `$Sword.attach($Hand)` and `$Sword.detach()` do it during the game. `$Sword.parent` is what it is attached to, 0 if nothing.
+- What is attached during the game can still go around by itself: `slide`, `self.x += 1`, turning and jumping work as before, and the movement of the other one is added.
 - Hiding or destroying an object does the same to what is attached to it.
+
+**Moving platforms**: who stands on one is attached to it, and let go when leaving. `self.ground` is the object under the feet after `slide()`, 0 in the air. In the script of the player, after `self.slide(…)`:
+
+```
+if self.ground == $Raft {
+  if self.parent == 0 { self.attach($Raft) }
+} else if self.parent == $Raft { self.detach() }
+```
+
+With many platforms, use `self.attach(self.ground)` when `self.ground != self.parent`, and `self.detach()` when `self.ground == 0`. All this is for Polygon 3D.
 
 **Animations** are poses at some times. Select the object, open the *Animation* panel, choose a time, and turn the parts in the viewport. Then:
 
@@ -305,7 +316,7 @@ Details has these sections for an object. Each one becomes a small script at exp
 - `camera.from($Eye, 1)` looks from a camera or any other object, gliding there in a second, until `camera.back()`. See [Cameras and cutscenes](#cameras-and-cutscenes).
 
 ## Cameras and cutscenes
-A camera is an object: *Add > Camera*. Without any, scripts move the camera (`camera.pos`, `camera.follow`), or it stays at the start camera of the level.
+A camera is an object. Every level has one, called *Camera*: select it in the Outliner to move and turn it, or drag it onto the player to attach it. Scripts move the camera of the level with `camera.pos`, `camera.follow` and the like, or as any other object: `$Camera.pos`. More cameras: *Add > Camera*.
 
 | Kind | What it does |
 |---|---|
@@ -325,6 +336,20 @@ on update {
   if key("z") { $Back.distance = 3 } else { $Back.distance = 7 }   // zoom of the camera called Back
 }
 ```
+
+In Polygon 3D a camera can leave who it goes with and come back, for example for a scene made by a script. It works for one attached to an object and for one that follows somebody (first person, third person…):
+
+```
+on message "scene" {
+  $Camera.detach()                 // no longer with the player: it stays where it is
+  $Camera.pos = (0, 9, -20)        // move it, turn it, animate it
+  $Camera.lookAt($Tower.pos)
+  wait 3
+  $Camera.attach($Player, 1)       // with the player again, gliding there in 1 second
+}
+```
+
+A camera that follows goes back to its own place. One that stays where it is, and was only attached, keeps the place it has: write it down first (`const seat = $Camera.localPos`) and give it back after attaching (`$Camera.localPos = seat`).
 
 `.distance`, `.height`, `.side` and `.fov` of a camera that follows can be changed while it is in use; `.side` only if it is not 0 in the Details. `camera.object` is the one in use (0: the scripts), `camera.cutscene` is 1 during a cutscene. A cutscene can stop the game, show black bars and be skipped with a key; at its end the camera before comes back and a list of actions runs.
 

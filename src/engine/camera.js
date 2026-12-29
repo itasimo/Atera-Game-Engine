@@ -59,8 +59,9 @@ export function filmAt(film, seconds) { const { rows, cuts } = film, t = Math.mi
 
 // ---------------------------------------------------------------- the script
 /** @param then the instructions for when a cutscene ends  @param first is it the camera of the start of the level? */
-export function cameraCode(o, scene, nameOf, then, first) {
-  const sector = scene.type === 'sector', c = full(o.camera, sector), fov = +c.fov || scene.settings?.camera?.fov || (sector ? 80 : 75), who = c.target ? nameOf(c.target) : null, T = `$"${who}"`, tied = o.parent !== undefined && o.parent !== '';
+export function cameraCode(o, scene, nameOf, then, first, loose) {
+  const sector = scene.type === 'sector', c = full(o.camera, sector), fov = +c.fov || scene.settings?.camera?.fov || (sector ? 80 : 75), who = c.target ? nameOf(c.target) : null, held = loose && follows(c), T = held ? 'to' : `$"${who}"`, // when scripts attach things, who it follows can change: it is who it is attached to
+     tied = o.parent !== undefined && o.parent !== '';
   if (follows(c) && !who) wrong(o, 'choose who this camera follows'); if (who === o.name) wrong(o, 'a camera cannot follow itself'); if (tied && (who || c.view === 'scene')) wrong(o, 'this camera is attached to something, which already moves it: detach it, or choose "Stays where it is" with nobody to look at');
   const look = `  var lx = ${T}.x - self.x\n  var lz = ${T}.z - self.z\n  self.yaw = atan2(lx, lz)\n  self.pitch = atan2(${T}.y + ${N(c.aim)} - self.y, sqrt(lx * lx + lz * lz))`, low = sector ? 35 : 80;
   if (c.view === 'scene') {
@@ -101,6 +102,7 @@ ${who ? look : ''}
 ${c.bars ? 'on gui {\n  if goes == 1 {\n    rect(-240, 144, 480, 36, #000000)\n    rect(-240, -180, 480, 36, #000000)\n  }\n}' : ''}`;
   }
   const start = first ? 'on start { camera.from(self) }' : '';
+  if (c.main && c.view === 'fixed' && !who) return start; // the scripts move it, or who it is attached to
   if (c.view === 'fixed') return `var fov = ${N(fov)}\n${start}\non update {\n  if camera.object == self {\n    camera.fov = fov\n${who ? look : ''}\n  }\n}`;
 
   const own = !c.turn || c.control, S = +c.smooth || 0, speed = N(c.speed ?? 120), limit = `self.pitch = clamp(self.pitch, ${-low}, ${low})`, always0 = c.view === 'first' && !c.side;
@@ -112,12 +114,12 @@ var height = ${N(c.height)}
 ${c.side ? `var side = ${N(c.side)}` : ''}
 var fov = ${N(fov)}
 ${own ? '' : `var turn = ${N(o.ry)}`}
-${S ? 'var ready = 0\nvar ax = 0\nvar ay = 0\nvar az = 0' : ''}
+${S ? (held ? 'var had = 0\n' : '') + 'var ready = 0\nvar ax = 0\nvar ay = 0\nvar az = 0' : ''}
 ${S && !own ? 'var aw = 0' : ''}
 ${c.control === 'drag' ? 'var held = 0\nvar mx = 0\nvar my = 0' : ''}
 ${start}
 on update {
-  if camera.object == self {
+${held ? '  var to = self.parent\n' + (S ? '  if to != had { had = to\n    ready = 0 }\n' : '') + '  if to > 0 { cameraGoes(to) }\n' : ''}  if camera.object == self${held ? ' and to > 0' : ''} {
 ${control}
 ${control && c.face ? `${T}.yaw = self.yaw` : ''}
     camera.fov = fov
@@ -141,6 +143,39 @@ ${c.walls ? '    var r = cameraReach(self, dx, dy, dz)\n    dx = dx * r\n    dy 
 }`;
 }
 
+// ---------------------------------------------------------------- the camera of the level
+/** Every level has one: the object with camera.main. In older projects, and in those made without the editor, it was only in the settings. */
+export const mainOf = objects => objects.find(o => o.camera?.main);
+/** Give an open level its camera as an object, if it does not begin with another one. */
+export function giveCamera(data, sector, newId) {
+  if (data.objects.some(o => o.camera && (o.camera.main || (o.camera.view !== 'scene' && o.camera.start !== false)))) return null;
+  const s = { x: 0, y: 5, z: -10, yaw: 0, pitch: 0, ...data.settings?.camera }, names = new Set(data.objects.map(o => o.name)); let name = 'Camera'; for (let i = 2; names.has(name); i++) name = 'Camera ' + i;
+  const o = { id: newId(), name, tag: '', x: s.x, y: s.y, z: s.z, rx: s.pitch || 0, ry: s.yaw || 0, rz: 0, sx: 1, sy: 1, sz: 1, solid: false, visible: true, scripts: [], ...(sector ? { picture: 'none' } : { mesh: 'empty', color: '#4fc3ff', mobility: 'movable', layer: 1 }), camera: { view: 'fixed', target: '', start: true, main: true } };
+  data.objects.push(o); return o;
+}
+const PLACE = [['x', 'x'], ['y', 'y'], ['z', 'z'], ['yaw', 'ry'], ['pitch', 'rx']];
+/** The settings of a level with the camera where its object is. */
+export function placeCamera(level) {
+  const o = mainOf(level.objects); if (!o) return level; const sector = level.type === 'sector', p = poseOf(o, level.objects, sector, level.settings?.camera?.fov);
+  return { ...level, settings: { ...level.settings, camera: { ...level.settings?.camera, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, ...(p.fov && { fov: p.fov }) } } };
+}
+/** While a project is open: its settings always say where the object is, and only one object is the camera of the level. */
+export function syncCamera(scene) {
+  const o = mainOf(scene.objects); if (!o) return; for (const q of scene.objects) if (q !== o && q.camera?.main) { delete q.camera.main; q.camera.start = false; }
+  scene.settings ||= {}; scene.settings.camera = Object.assign(scene.settings.camera || {}, placeCamera(scene).settings.camera);
+}
+/** The object where the settings say, if they are not the ones from before: on export can write them. */
+export function movedCamera(level, before) {
+  const o = mainOf(level.objects), c = level.settings?.camera, b = before?.camera; if (!o || !c || !b || !PLACE.some(([k]) => c[k] !== b[k])) return; for (const [k, f] of PLACE) o[f] = c[k];
+}
+/** Without its object, when nothing needs it: the camera is then as light as numbers in the settings. */
+export function lightCamera(level, project, numbered) {
+  const o = mainOf(level.objects); if (!o) return level; const c = o.camera, bare = c.view === 'fixed' && !c.target && !o.parent && !o.scripts?.length && !['motion', 'trigger', 'colors', 'machine', 'sound'].some(k => o[k]) && !o.vars?.length; if (!bare) return level;
+  const text = Object.values(project.assets?.scripts || {}).join('\n'), rest = level.objects.filter(q => q !== o), used = text.includes('$' + o.name) || text.includes('"' + o.name + '"') || JSON.stringify([rest, project.screens, project.world, level.map]).includes(`"${o.id}"`);
+  // on export has written down objects by their number: then its place in the list stays
+  return used ? level : { ...level, objects: numbered ? level.objects.map(q => { if (q !== o) return q; const { camera, ...plain } = q; return { ...plain, mobility: 'static' }; }) : rest };
+}
+
 // ---------------------------------------------------------------- the game
 const V = ['X', 'Y', 'Z', 'Yaw', 'Pitch', 'Fov'], all = f => V.map(k => f(k)).join(' ');
 /** camBy: the object that has the camera, or 0 when the scripts move it. s*: the last picture. f*: where a glide begins. o*: the camera of the scripts, kept for when it comes back. */
@@ -149,18 +184,43 @@ let camBy = 0, camScene = 0, camLeft = 0, camRate = 1;
 let ${V.flatMap(k => ['s', 'f', 'o', 'm'].map(p => `cam_${p}${k} = 0`)).join(', ')};
 /** Object o has the camera, or nobody: 0. secs: how long it takes to get there. */
 function setCamera(o, secs) {
-  if (o != camBy) {
+  let to = o, from = camBy;
+  if (MAIN) if (to == 0) to = MAIN; // the camera of the level is an object too
+  if (to != camBy) {
     if (camBy == 0) { ${all(k => `cam_o${k} = cam${k};`)} }
+    if (MAINW) if (camBy == MAIN) cam_oFov = camFov;
     ${all(k => `cam_f${k} = cam_s${k};`)}
-    camBy = o; camLeft = 0;
-    if (o == 0) { ${all(k => `cam${k} = cam_o${k};`)} }
+    camBy = to; camLeft = 0;
+    if (MAINW) if (to == MAIN) {
+      cam_mX = $at(oX, to); cam_mY = $at(oY, to); cam_mZ = $at(oZ, to); cam_mPitch = $at(oRX, to); cam_mYaw = $at(oRY, to);
+      camFov = cam_oFov; cam_mFov = camFov;
+      if (from > 0) { camX = cam_mX; camY = cam_mY; camZ = cam_mZ; camPitch = cam_mPitch; camYaw = cam_mYaw; }
+    }
+    if (to == 0) { ${all(k => `cam${k} = cam_o${k};`)} }
     if (secs > 0) { camLeft = 1; camRate = 1 / secs; }
   }
 }
+/** Object o has been attached to another one: if it is the camera in use, it glides to its new place. */
+function cameraGlide(o, secs) {
+  if (camBy == o) if (secs > 0) { ${all(k => `cam_f${k} = cam_s${k};`)} camLeft = 1; camRate = 1 / secs; }
+}
 /** Scripts find the camera where they left it, and not on its way. */
-function cameraBefore() { if (camLeft > 0) if (camBy == 0) { ${all(k => `cam${k} = cam_m${k};`)} } }
+function cameraBefore() { if (camLeft > 0) if (camBy == 0 || (MAINW && camBy == MAIN)) { ${all(k => `cam${k} = cam_m${k};`)} } }
 function cameraFrom() {
-  if (camBy > 0) { camX = $at(oX, camBy); camY = $at(oY, camBy); camZ = $at(oZ, camBy); camYaw = $at(oRY, camBy); camPitch = $at(oRX, camBy); }
+  // what is attached goes to its place now, also the camera: otherwise it would be one frame late
+  if (ATT) { attDone = 0; if (paused == 0 || redraw > 0 || camScene > 0 || camLeft > 0) { attached(); attDone = 1; } }
+  // scripts that write camera.x and the like move the camera of the level, if nothing else does
+  if (MAINW) if (camBy == MAIN) {
+    let free = 1;
+    if (ATT) if ($at(oPar, MAIN) > 0) free = 0;
+    if (free) if ($at(oX, MAIN) == cam_mX && $at(oY, MAIN) == cam_mY && $at(oZ, MAIN) == cam_mZ && $at(oRX, MAIN) == cam_mPitch && $at(oRY, MAIN) == cam_mYaw) {
+      $put(oX, MAIN, camX); $put(oY, MAIN, camY); $put(oZ, MAIN, camZ); $put(oRX, MAIN, camPitch); $put(oRY, MAIN, camYaw);
+    }
+    cam_mFov = camFov;
+  }
+  if (camBy > 0) { camX = $at(oX, camBy); camY = $at(oY, camBy); camZ = $at(oZ, camBy); camYaw = $at(oRY, camBy); camPitch = $at(oRX, camBy);
+    if (MAINW) if (camBy == MAIN) { cam_mX = camX; cam_mY = camY; cam_mZ = camZ; cam_mPitch = camPitch; cam_mYaw = camYaw; }
+  }
   if (camLeft > 0) {
     if (camBy == 0) { ${all(k => `cam_m${k} = cam${k};`)} }
     camLeft -= dt * camRate; redraw = 1;

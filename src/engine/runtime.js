@@ -39,6 +39,7 @@ let nq = 0, haze_ = 0, foggy = 0, clear = 0, direct = 0, least = 0, most = 0, nt
 let lampKey = '', born = 0;
 let polyX = [], polyY = [], polyZ = [];
 let near_ids = [];
+let underId = 0, attDone = 0, falls_ = 0;
 let wideX = 0, wideY = 0, mist = 0, ox = 0, oy = 0, oz = 0, off = 0, pal = 0, hand = 1, lr = 0, lg = 0, lb = 0;
 
 function reset() {
@@ -58,6 +59,7 @@ function reset() {
   if (TURNS) for (let i = 1; i <= tuS.length; i++) $put(tuS, i, 0);
   if (SKY) skyReset();
   if (ATT) attachReset();
+  if (GROUNDS) for (let i = 1; i <= NOBJ; i++) $put(oBase, i, 0);
   if (VOICES) soundReset();
   if (HUES) hueReset();
   if (PARTS) partsReset();
@@ -1105,7 +1107,7 @@ let litBy = 0, litX = 0, litY = 0, litZ = 0, litGlow = 0;
 function render() {
   $phase('ready');
   if (ZONES) zones();
-  if (ATT) attached();
+  if (ATT) if (attDone == 0) attached();
   if (DYN) lamps();
   if (PARTS) partsTick();
   if (PARTS && ADAPT) crowd();
@@ -1401,6 +1403,7 @@ function solveSide(list, half, off, scale, o, d, axis, step, kick) {
     const s = $at(near_ids, i);
     if (overlap(oX, hX, cX, oSX, o, s)) if (overlap(oZ, hZ, cZ, oSZ, o, s)) if (overlap(oY, hY, cY, oSY, o, s)) {
       let climb = step, slanted = 0;
+      if (NMOVE) if (falls_) if (climb < 0.12) if ($at(oDyn, s)) climb = 0.12; // it came up under who was falling: land on it, not beside it
       in_ = 1;
       if (SLOPES) if ($at(sN, s)) { span(s, o, 2); slanted = 1; if (flat_ > STEEP) climb += Math.abs(d) * CLIMB + 0.001; else climb = 0; }
       if (BODIES) if ($at(oBody, s)) climb = 0; // it is pushed, not climbed
@@ -1440,7 +1443,7 @@ function solveUp(o, d) {
         if (in_) {
           const off = $at(cY, o) * $at(oSY, o);
           if (d > 0) { $put(oY, o, from_ - off); hit = 1; }
-          else if (flat_ > STEEP) { $put(oY, o, to_ - off); hit = 1; }
+          else if (flat_ > STEEP) { $put(oY, o, to_ - off); hit = 1; if (GROUNDS) underId = s; }
           else {
             const x = $at(oX, o), z = $at(oZ, o), nx = $at(qX, side_), nz = $at(qZ, side_), k = (to_ - off - $at(oY, o)) * flat_ / (nx * nx + nz * nz);
             $put(oX, o, x + nx * k); $put(oZ, o, z + nz * k);
@@ -1449,7 +1452,7 @@ function solveUp(o, d) {
         }
       } else {
         const e = $at(hY, o) * $at(oSY, o) + $at(hY, s) * $at(oSY, s), c = $at(oY, s) + $at(cY, s) * $at(oSY, s) - $at(cY, o) * $at(oSY, o);
-        hit = 1;
+        hit = 1; if (GROUNDS) underId = s;
         if (d > 0) $put(oY, o, c - e); else $put(oY, o, c + e);
       }
     }
@@ -1467,6 +1470,7 @@ function meets(s, o, x, y, z, rx, ry, rz) {
  * and ramps, and stays on them going down. */
 function moveAndSlide(o, dx, dy, dz) {
   near_ids.length = 0;
+  if (RIDES) carry(o); // on something that has already moved in this frame
   let step = 0, stay = 0;
   if ($at(oGround, o)) {
     step = $at(hY, o) * $at(oSY, o) * 0.5;
@@ -1495,6 +1499,7 @@ function moveAndSlide(o, dx, dy, dz) {
     if (turned_ids.length > 0) turnedIn();
   } else for (let i = 1; i <= NMOVE; i++) { const s = $at(solMove, i); meets(s, o, x, y, z, rx, ry, rz); }
   let hits = 0;
+  if (dy < 0) falls_ = 1; else falls_ = 0;
   $put(oX, o, $at(oX, o) + dx); if (near_ids.length > 0) hits += solveSide(oX, hX, cX, oSX, o, dx, 1, step, oKX);
   $put(oZ, o, $at(oZ, o) + dz); if (near_ids.length > 0) hits += solveSide(oZ, hZ, cZ, oSZ, o, dz, 3, step, oKZ);
   $put(oY, o, $at(oY, o) + dy - stay);
@@ -1505,6 +1510,7 @@ function moveAndSlide(o, dx, dy, dz) {
   hits += floor;
   $put(oGround, o, 0);
   if (floor == 1) if (dy < 0) $put(oGround, o, 1);
+  if (GROUNDS) { if ($at(oGround, o)) $put(oBase, o, underId); else $put(oBase, o, 0); }
   return hits > 0;
 }
 

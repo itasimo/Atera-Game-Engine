@@ -13,7 +13,7 @@ import { paintSky } from './sky.js';
 import { prefs } from './prefs.js';
 import { Cloud } from './emitter.js';
 import { S, on, select, commit, emit, selected, chosenRoots, links } from './state.js';
-import { placeOf, putCamera, filmFor, shotOf } from './cameras.js';
+import { placeOf, putCamera, filmFor, shotOf, startsWith } from './cameras.js';
 
 const D = Math.PI / 180;
 const LAMPS = 'for (int i = 0; i < 8; i++) { if (i >= nl) break; vec3 v = lp[i].xyz - q; float r = length(v); if (r < lp[i].w) { v /= r; float a = 1. - r * r / (lp[i].w * lp[i].w); a *= a; if (ld[i].w > -1.5) a *= pow(smoothstep(ld[i].w, ld[i].w + (1. - ld[i].w) * .4, -dot(v, ld[i].xyz)), 1.5); m += lc[i] * a * max(0., dot(normalize(n), v)); } }';
@@ -99,7 +99,7 @@ export class Viewport {
       for (const l of it.children) l.layers.set(1); it.material.side = o.doubleSided ? THREE.DoubleSide : THREE.FrontSide; it.visible = !o.hiddenInEditor && (!this.only || this.only.has(o.id)); this.lampShape(it, o); this.useBaked(it, o);
     }
     for (const [id, it] of this.items) if (!seen.has(id)) { if (this.gizmo.object === it) this.gizmo.detach(); it.removeFromParent(); this.items.delete(id); this.dropBaked(id); }
-    const c = st.camera; this.camIcon.position.set(c.x, c.y, -c.z); this.camIcon.rotation.set(c.pitch * D, -c.yaw * D, 0, 'YXZ');
+    const c = st.camera; this.camIcon.visible = !startsWith(S.scene.objects); this.camIcon.position.set(c.x, c.y, -c.z); this.camIcon.rotation.set(c.pitch * D, -c.yaw * D, 0, 'YXZ');
     this.guide(); this.pick();
   }
   put(it, o) { if (this.dragging && this.gizmo.object === it) return; if (o.camera) { const v = placeOf(o, this); it.position.set(v.x, v.y, -v.z); it.rotation.set(v.pitch * D, -v.yaw * D, 0); it.scale.set(1, 1, 1); return; } const p = this.pose?.get(o.id) || o; it.position.set(p.x, p.y, -p.z); it.rotation.set(p.rx * D, -p.ry * D, p.rz * D); if (o.mesh === 'sprite') { const s = o.sy || 0.001; it.quaternion.copy(this.cam.quaternion); it.scale.set(s * aspectOf(S.scene.assets, o.picture), s, s); } else it.scale.set(o.sx || 0.001, o.sy || 0.001, o.sz || 0.001); }

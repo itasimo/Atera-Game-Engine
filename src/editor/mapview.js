@@ -6,7 +6,7 @@ import { S, on, emit, commit, select, selected, chosen, newId } from './state.js
 import { roomAt, inside } from '../sector/map.js';
 import { NEW_ROOM } from '../sector/bake.js';
 import { PICTURES, pictureOf } from '../sector/textures.js';
-import { placeOf, putCamera, filmFor, shotOf } from './cameras.js';
+import { placeOf, putCamera, filmFor, shotOf, startsWith } from './cameras.js';
 
 export const selectedRoom = () => S.scene?.map?.rooms.find(r => r.id === S.sel) || null;
 const imgs = new Map();
@@ -42,7 +42,9 @@ export class MapView {
   snap(v) { const s = S.snap ? prefs.snapMap : 0.05; return +(Math.round(v / s) * s).toFixed(4); }
   at(e) { const r = this.canvas.getBoundingClientRect(); return [(e.clientX - r.left - r.width / 2) / this.k + this.cx, -(e.clientY - r.top - r.height / 2) / this.k + this.cz]; }
   px([x, z]) { return [(x - this.cx) * this.k + this.w / 2, -(z - this.cz) * this.k + this.h / 2]; }
-  thingAt(p) { return S.scene.objects.findLast(o => !o.hiddenInEditor && ((q = o.camera ? placeOf(o, this) : o) => Math.hypot(q.x - p[0], q.z - p[1]))() < Math.max(o.trigger ? 0 : o.sx / 2, 9 / this.k)); }
+  /** What is under the mouse. A camera is often where the player is: it comes after the other things, unless it is selected. */
+  thingAt(p) { const cam = o => o.camera && o.id !== S.sel; return this.thingLike(p, o => o.camera && o.id === S.sel) || this.thingLike(p, o => !o.camera) || this.thingLike(p, cam); }
+  thingLike(p, ok) { return S.scene.objects.findLast(o => !o.hiddenInEditor && ok(o) && ((q = o.camera ? placeOf(o, this) : o) => Math.hypot(q.x - p[0], q.z - p[1]))() < Math.max(o.trigger ? 0 : o.sx / 2, 9 / this.k)); }
   wallAt(p, rooms = S.scene.map.rooms) { let best = null; for (const r of rooms) r.points.forEach((a, i) => { const [d, t] = dist(p, a, r.points[(i + 1) % r.points.length]); if (d * this.k < 8 && (!best || d < best.d - 1e-6 || (Math.abs(d - best.d) < 1e-6 && inside(r.points, ...p)))) best = { r, i, d, t }; }); return best; }
 
   down(e) {
@@ -51,7 +53,7 @@ export class MapView {
     if (S.tool === 'room') { this.drag = { kind: 'room', a: q }; return; }
     if (S.tool === 'poly') { const d = this.draft ||= []; if (d.length > 2 && same(d[0], q)) this.closePoly(); else if (!d.length || !same(d.at(-1), q)) d.push(q); this.draw(); return; }
     if (S.tool === 'portal') { const w = this.wallAt(p); if (!w) { this.link = null; this.draw(); return; } if (!this.link) this.link = w; else this.join(this.link, w); this.draw(); return; }
-    const cam = S.scene.settings.camera; if (Math.hypot(cam.x - p[0], cam.z - p[1]) * this.k < 11) { this.drag = { kind: 'camera' }; return; }
+    const cam = S.scene.settings.camera; if (!startsWith(S.scene.objects) && Math.hypot(cam.x - p[0], cam.z - p[1]) * this.k < 11) { this.drag = { kind: 'camera' }; return; }
     const own = S.scene.objects.find(o => o.id === S.sel && o.motion?.type === 'path'), n0 = own ? own.motion.points.findIndex(q => Math.hypot(own.x + q[0] - p[0], own.z + q[2] - p[1]) * this.k < 9) : -1; if (n0 >= 0) { this.drag = { kind: 'point', o: own, i: n0 }; return; }
     const cut = S.scene.objects.find(o => o.id === S.sel && o.camera?.view === 'scene'), n1 = cut ? cut.camera.shots.findIndex(q => Math.hypot(q.x - p[0], q.z - p[1]) * this.k < 9) : -1; if (n1 >= 0) { this.point = { id: cut.id, shot: true, i: n1 }; this.drag = { kind: 'shot', o: cut }; emit('details'); return this.draw(); }
     const o = this.thingAt(p); if (o) { const more = e.ctrlKey || e.metaKey || e.shiftKey; if (more || !(o.id === S.sel || S.more.includes(o.id))) select(o.id, more ? 'toggle' : undefined); this.wall = -1; this.drag = { kind: 'thing', o, dx: o.x - p[0], dz: o.z - p[1] }; return; }
@@ -147,7 +149,7 @@ export class MapView {
       const i = imageFor(o.picture, () => this.draw()); if (i) { const q = R * 1.7, f = Math.min(q / i.naturalWidth, q / i.naturalHeight); g.drawImage(i, x - i.naturalWidth * f / 2, y - i.naturalHeight * f / 2, i.naturalWidth * f, i.naturalHeight * f); }
       if (on || k > 34) { g.font = '10.5px system-ui,sans-serif'; g.fillStyle = on ? '#ffd08a' : 'rgba(255,255,255,.6)'; g.fillText(o.name, x, y + R + 9); }
     }
-    { const m = S.scene.settings.camera, [x, y] = this.px([m.x, m.z]), a = (m.yaw || 0) * Math.PI / 180, f = (m.fov || 80) / 2 * Math.PI / 180; g.fillStyle = 'rgba(109,179,255,.16)'; g.beginPath(); g.moveTo(x, y); g.arc(x, y, 42, a - f - Math.PI / 2, a + f - Math.PI / 2); g.fill(); g.fillStyle = '#6db3ff'; g.beginPath(); g.arc(x, y, 5, 0, 7); g.fill(); }
+    if (!startsWith(S.scene.objects)) { const m = S.scene.settings.camera, [x, y] = this.px([m.x, m.z]), a = (m.yaw || 0) * Math.PI / 180, f = (m.fov || 80) / 2 * Math.PI / 180; g.fillStyle = 'rgba(109,179,255,.16)'; g.beginPath(); g.moveTo(x, y); g.arc(x, y, 42, a - f - Math.PI / 2, a + f - Math.PI / 2); g.fill(); g.fillStyle = '#6db3ff'; g.beginPath(); g.arc(x, y, 5, 0, 7); g.fill(); }
     if (sel && S.tool === 'translate') { if (this.wall >= 0 && sel.points[this.wall]) { g.strokeStyle = '#fff'; g.lineWidth = 3; line(sel.points[this.wall], sel.points[(this.wall + 1) % sel.points.length]); } for (const p of sel.points) { const [x, y] = this.px(p); g.fillStyle = '#17181b'; g.strokeStyle = '#f0a83c'; g.lineWidth = 2; g.fillRect(x - 4, y - 4, 8, 8); g.strokeRect(x - 4, y - 4, 8, 8); } }
     if (this.aimed) { const { id, point } = this.aimed, r = M.rooms.find(q => q.id === id), o = S.scene.objects.find(q => q.id === id), [x, y] = this.px(o ? [o.x, o.z] : [point[0], point[2]]); g.globalAlpha = 1; g.strokeStyle = '#4aa3ff'; g.lineWidth = 2.5; if (r) { path(r.points); g.stroke(); } else { g.beginPath(); g.arc(x, y, o ? 13 : 7, 0, 7); g.stroke(); } }
     if (this.drag?.kind === 'room' && this.drag.b) { const { a, b } = this.drag, [x0, y0] = this.px(a), [x1, y1] = this.px(b); g.strokeStyle = '#f0a83c'; g.lineWidth = 2; g.strokeRect(x0, y0, x1 - x0, y1 - y0); g.fillStyle = '#ffd08a'; g.font = '12px system-ui,sans-serif'; g.fillText(`${Math.abs(b[0] - a[0]).toFixed(1)} x ${Math.abs(b[1] - a[1]).toFixed(1)}`, (x0 + x1) / 2, (y0 + y1) / 2); }
