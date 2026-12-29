@@ -115,3 +115,14 @@ test('a wall texture of one color is a plain wall of that color', async () => {
   const walls = (o, textures) => { const g = game({ rooms: [room('A', 0, 0, 4, 4, o)] }, [thing('X', 2, 3)]); g.assets.textures = textures; return g; }, pixels = Array(1024).fill('#3060a0');
   const a = await play(walls({ wall: 'mine' }, { mine: { size: 2, pixels } }), 3), b = await play(walls({ wall: 'plain', wallColor: '#3060a0' }, {}), 3); assert.equal(a.V('tCols').length, 0); assert.deepEqual(a.V('mFlat'), b.V('mFlat'));
 });
+test('floors and ceilings with a texture: the picture is where the world is, and a new color takes its place', async () => {
+  const map = { rooms: [room('A', 0, 0, 12, 12, { floorTexture: 'checker', ceilingTexture: 'water', wall: 'plain', floorColor: '#ffffff', ceilingColor: '#4080c0', light: 1 })] };
+  const g = await play(game(map, [thing('X', 11, 11, { sx: 0.1, sy: 0.1, code: 'on start { wait 1\n room("A").floorColor = "#ff0000" }' })], { x: 6.5, z: 1, pitch: -20 }), 4), P = g.rt._primitives, calls = { colors: new Set(), n: 0 };
+  assert.equal(+g.V('sFT')[0] > 0, true); assert.equal(+g.V('sCT')[0] > 0, true);
+  const strokes = f => { const out = []; let c = 0, x = 0, y = 0, down = false; const was = {}; for (const [k, h] of Object.entries({ pen_setPenColorToColor: a => { c = +a.COLOR; }, pen_penDown: () => { down = true; }, pen_penUp: () => { down = false; }, motion_gotoxy: a => { if (down && +a.Y === y && y < -100) out.push([x, +a.X, y, c]); x = +a.X; y = +a.Y; } })) { was[k] = P[k]; P[k] = function (a, u) { h(a); return was[k].call(this, a, u); }; } for (const t of g.rt.targets) t.blocks.resetCache(); g.run(f); for (const k in was) P[k] = was[k]; for (const t of g.rt.targets) t.blocks.resetCache(); return out; };
+  const l = strokes(1); assert.ok(l.length > 30, l.length + ' strokes'); const F = g.N('F'), hor = g.N('hor'); let right = 0, all = 0;
+  // each stroke, brought back on the floor, is on one square of the board: they are one unit wide
+  for (const [a, b, y, c] of l) { if (Math.abs(b - a) < 14) continue; const z = 1.6 * F / (hor - y), wz = 1 + z, x = 6.5 + ((a + b) / 2) * z / F, light = ((c >> 8) & 255) > 150; if (Math.abs(wz % 1 - 0.5) > 0.35 || Math.abs(x % 1 - 0.5) > 0.35) continue; all++; right += light === (Math.floor(x) + Math.floor(wz)) % 2 === 0 || 0; }
+  assert.ok(all > 10, all + ' strokes to look at'); const share = right / all; assert.ok(share > 0.95 || share < 0.05, 'on the right square: ' + share.toFixed(2)); calls.n = share;
+  g.run(60); await new Promise(r => setTimeout(r, 1100)); g.run(10); assert.equal(+g.V('sFT')[0], 0, 'the color took the place of the texture'); assert.ok(+g.V('sCT')[0] > 0);
+});

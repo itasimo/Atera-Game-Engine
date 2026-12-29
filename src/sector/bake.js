@@ -60,6 +60,20 @@ export class SectorBaker {
       return id;
     };
     this.wall = material; this.hues = [];
+    // floors and ceilings with a texture: the same picture at 16, 8 and 4 pixels for each side, row after row. The game walks along each row of the screen from one pixel to the next
+    list('fAt', 'fSize', 'fFlat', 'fFr', 'fFps', 'fCol', 'sFT', 'sCT'); const flats = new Map();
+    const flat = (name, hex) => {
+      const T = textureOf(scene.assets, name); if (!T) return 0; const key = T.own ? name : name + hex; if (flats.has(key)) return flats.get(key); const id = L.fAt.length + 1, base = rgb(hex); flats.set(key, id); let main = 0;
+      T.frames.forEach((at, frame) => {
+        const tint = k => typeof k === 'string' ? k.toLowerCase() : hexOf(base.map(v => Math.min(255, v * k))), pic = Array.from({ length: TEXELS }, (_, y) => Array.from({ length: TEXELS }, (_, x) => tint(at(x, y))));
+        if (!frame) main = this.color(hexOf(pic.flat().reduce((s, c) => s.map((v, k) => v + rgb(c)[k]), [0, 0, 0]).map(v => v / TEXELS ** 2)));
+        L.fAt.push(L.fCol.length); L.fSize.push(T.size); L.fFlat.push(main); L.fFr.push(T.frames.length); L.fFps.push(T.fps || 0);
+        // a thin joint is in less than half of a pixel: a color that is there and is not the main one of the picture wins earlier
+        const count = new Map(); for (const c of pic.flat()) count.set(c, (count.get(c) || 0) + 1);
+        for (const n of [16, 8, 4]) { const f = TEXELS / n; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const c = new Map(); for (let j = 0; j < f; j++) for (let i = 0; i < f; i++) { const k = pic[y * f + j][x * f + i]; c.set(k, (c.get(k) || 0) + 1 + 0.4 * (1 - count.get(k) / TEXELS ** 2)); } L.fCol.push(this.color([...c].sort((a, b) => b[1] - a[1])[0][0])); } }
+      });
+      return id;
+    }; this.flat = flat;
     // colors that change: the rooms show the first one
     R.forEach((r, i) => { for (const [k, c, what] of [['floorTexture', 'floorColor', 1], ['ceilingTexture', 'ceilingColor', 2], ['wall', 'wallColor', 3]]) {
       const h = hueOf(scene.assets, r[k]); if (h) { this.hues.push({ name: r[k], at: i + 1, what, cols: h.list.map(x => what < 3 ? this.color(x) : material('plain', x)) }); r[c] = h.list[0]; if (what === 3) r.wall = 'plain'; }
@@ -67,8 +81,8 @@ export class SectorBaker {
     } });
     // rooms
     list('sF', 'sC', 'sL', 'sFM', 'sCM', 'sWM', 'sSky');
-    for (const r of R) { L.sF.push(+r.floor); L.sC.push(Math.max(+r.ceiling, +r.floor)); L.sL.push(+r.light); L.sFM.push(this.color(r.floorColor)); L.sCM.push(this.color(r.ceilingColor)); L.sWM.push(material(r.wall, r.wallColor)); L.sSky.push(r.sky ? 1 : 0); }
-    L.iFM = L.sFM.slice(); L.iCM = L.sCM.slice(); L.iWM = L.sWM.slice(); L.iF = L.sF.slice(); L.iC = L.sC.slice(); L.iL = L.sL.slice();
+    for (const r of R) { L.sF.push(+r.floor); L.sC.push(Math.max(+r.ceiling, +r.floor)); L.sL.push(+r.light); L.sFM.push(this.color(r.floorColor)); L.sCM.push(this.color(r.ceilingColor)); L.sWM.push(material(r.wall, r.wallColor)); L.sSky.push(r.sky ? 1 : 0); for (const [k, c, t, m] of [['floorTexture', 'floorColor', 'sFT', 'sFM'], ['ceilingTexture', 'ceilingColor', 'sCT', 'sCM']]) { const id = r[k] && !hueOf(scene.assets, r[k]) && !solidColor(scene.assets, r[k]) ? flat(r[k], r[c]) : 0; L[t].push(id); if (id) L[m][L[m].length - 1] = L.fFlat[id - 1]; } }
+    L.iFT = L.sFT.slice(); L.iCT = L.sCT.slice(); L.iFM = L.sFM.slice(); L.iCM = L.sCM.slice(); L.iWM = L.sWM.slice(); L.iF = L.sF.slice(); L.iC = L.sC.slice(); L.iL = L.sL.slice();
     // tree and cells
     list('nA', 'nB', 'nC', 'nL', 'nR', 'cS', 'cE', 'cEN', 'eX', 'eZ', 'eEX', 'eEZ', 'eIn', 'eTo', 'eFrom', 'eU', 'eLen', 'eK', 'eNX', 'eNZ', 'eD', 'cNear', 'cNearN', 'nearE');
     for (const n of nodes) { L.nA.push(n.a); L.nB.push(n.b); L.nC.push(n.c); L.nL.push(n.left); L.nR.push(n.right); }
@@ -138,7 +152,7 @@ export class SectorBaker {
     const DIM = SHADES / Math.max(1, this.set.light.distance), fov = Math.max(30, Math.min(120, this.set.camera.fov)); this.set.camera.fov = fov;
     const clouds = particleLists(L, scene.objects, () => true, (name, own) => { if (!own) return (n => ({ n, frames: picN[n - 1], high: picH[n - 1] }))(this.picture(name)); const k = '@' + own.name; if (!pics.has(k)) { pics.set(k, this.costumes.push(own) + 1); picH.push(64); picN.push(1); picFps.push(0); picCut.push(0); picA.push(1); } return { n: pics.get(k) }; });
     this.nearFaces = edges.filter(e => !e.to).length;
-    this.consts = { ...zoned, ...this.skies.consts(this.at, L), ...clouds, FOG: 0, OPEN: R.some(r => r.sky) ? 1 : 0, LEVELS: 1, FOGK: 1, NCLIP: 0, SPRITES: 0, NOBJ: scene.objects.length, NSEC: R.length, NCELL: cells.length, ROOT: root, NSOLID: L.solidO.length, NPORT: portals.length, NBUT: L.butO.length, VIEWS: views, PLATE: this.color('#4a4e58'), OFF: this.color('#e0483a'), ON: this.color('#58e078'), SHADES, DIM, CUTS, TMAX, ROWH, NEAR, STEP: 0.5, COLW: Math.max(2, Math.min(12, Math.round(this.set.render.column))), ADAPT: this.set.render.adapt ? 1 : 0, MOVING: L.mFr.some(n => n > 1) ? 1 : 0, MOVES: 1, NF: this.nearFaces, NV: edges.length };
+    this.consts = { ...zoned, ...this.skies.consts(this.at, L), ...clouds, FOG: 0, OPEN: R.some(r => r.sky) ? 1 : 0, LEVELS: 1, FOGK: 1, NCLIP: 0, SPRITES: 0, NOBJ: scene.objects.length, NSEC: R.length, NCELL: cells.length, ROOT: root, NSOLID: L.solidO.length, NPORT: portals.length, NBUT: L.butO.length, VIEWS: views, PLATE: this.color('#4a4e58'), OFF: this.color('#e0483a'), ON: this.color('#58e078'), SHADES, DIM, CUTS, TMAX, ROWH, NEAR, STEP: 0.5, COLW: Math.max(2, Math.min(12, Math.round(this.set.render.column))), ADAPT: this.set.render.adapt ? 1 : 0, MOVING: L.mFr.some(n => n > 1) ? 1 : 0, FLOORS: L.fAt.length ? 1 : 0, MOVES: 1, NF: this.nearFaces, NV: edges.length };
     return this;
   }
   finish() {

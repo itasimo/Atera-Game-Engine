@@ -114,7 +114,7 @@ function build(G, r, doors, cs) {
 const around = sector => {
   const half = i => sector ? `$at(oSX, ${i}) * 0.5` : `$at(hX, ${i}) * $at(oSX, ${i})`;
   return `
-let stX = 0, stZ = 0;
+let stX = 0, stZ = 0, stWait = 0;
 /** Is this among the places where a walker can be? */
 function standsAt(x, y, z) {
   navFind(x, y, z);
@@ -126,7 +126,7 @@ function standsAt(x, y, z) {
 function goAround(o, x, z, y, ux, uz) {
   const ox = $at(oX, o), oz = $at(oZ, o), mine = ${half('o')} + 0.12;
   let best = 2.5, who = 0, side = 0, wide = 0;
-  stX = 0; stZ = 0;
+  stX = 0; stZ = 0; stWait = 0;
   for (let i = 1; i <= CROWD; i++) {
     const s = $at(avO, i), px = $at(oX, s) - ox, pz = $at(oZ, s) - oz, f = px * ux + pz * uz;
     if (f > 0) if (f - ${half('s')} < best) if (s != o) if ($at(oVis, s)) {
@@ -143,7 +143,13 @@ function goAround(o, x, z, y, ux, uz) {
     const cx = $at(oX, who), cz = $at(oZ, who), rx = uz * wide, rz = -ux * wide;
     if (standsAt(cx + rx * go, y, cz + rz * go) == 0) { go = -go; if (standsAt(cx + rx * go, y, cz + rz * go) == 0) go = 0; }
     $put(oAv, o, go * who);
-    if (go != 0) { stX = cx + rx * go - ox; stZ = cz + rz * go - oz; }
+    if (go != 0) { 
+      stX = cx + rx * go - ox; stZ = cz + rz * go - oz;
+      // already close to it: only sideways, or the last bit before the corner would be slower and slower
+      if (best < mine + 0.15) { const f = stX * ux + stZ * uz; if (f > 0) { stX -= f * ux; stZ -= f * uz; } }
+    }
+    // two that push each other on the same side: one stops and lets the other pass, in turns
+    if (Math.abs($at(oAv, who)) == o) if (best < mine + 0.1) { if (o > who) stWait = Math.floor(time) % 2; else stWait = 1 - Math.floor(time) % 2; }
   }
 }
 `;
@@ -223,6 +229,7 @@ function walkTo(o, x, y, z, speed, near) {
       if (CROWD) {
         goAround(o, x, z, oy, gx / d, gz / d);
         if (stX != 0 || stZ != 0) { gx = stX; gz = stZ; k = speed * dt / Math.sqrt(gx * gx + gz * gz); }
+        if (stWait) k = 0;
       }` : ''}
       const turn = ($atan2(gx, gz) - $at(oRY, o) + 540) % 360 - 180, most = 540 * dt;
       if (turn > most) $put(oRY, o, $at(oRY, o) + most); else if (turn < -most) $put(oRY, o, $at(oRY, o) - most); else $put(oRY, o, $at(oRY, o) + turn);

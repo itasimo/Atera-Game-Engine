@@ -37,6 +37,7 @@ for (const [group, list] of API) for (const [name, snippet] of list) test(`${gro
   s.objects.push({ ...s.objects[1], id: 'p', name: 'Player', tag: 'Coin', scripts: [] });
   if (group === 'Screens and videos') { s.screens = [{ name: 'Menu', items: [{ id: 'b', type: 'button', name: 'Play', x: 0, y: 0, w: 60, h: 20, text: 'Play', size: 12, fill: '#ff0000' }] }]; s.assets.videos = { Intro: { frames: ['', ''], format: 'jpg', w: 4, h: 3, fps: 10 } }; }
   s.objects.push({ ...s.objects[1], id: 'lens', name: 'Lens', tag: '', mesh: 'empty', scripts: [] }); if (/Cutscene/.test(name)) s.objects[1].camera = { view: 'scene', shots: [{ x: 0, y: 1, z: 0, yaw: 0, pitch: 0 }, { x: 5, y: 1, z: 0, yaw: 0, pitch: 0 }] };
+  if (/push|speedX/.test(name)) for (const o of s.objects) o.body = {};
   if (/Sound$/.test(name)) s.objects[1].sound = { name: 'ding' };
   if (/Motion|Colors/.test(name)) Object.assign(s.objects[1], { motion: { type: 'spin', speed: 10 }, colors: { list: ['#ff0000', '#00ff00'], every: 5 } });
   if (/^emit/.test(name)) Object.assign(s.objects[1], { mesh: 'empty', particles: {} });

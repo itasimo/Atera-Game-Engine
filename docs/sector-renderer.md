@@ -58,7 +58,13 @@ A portal is a wall that shows, and leads to, another wall. It adds one more **vi
 ### 3. Painting
 Cells are painted from far to near. The ones of a portal come just before the cell where the portal is.
 
-**Floors and ceilings** are horizontal lines, 6 px high. In a row all points have the same depth, so there is one color for each row. Where a row begins and ends comes from the borders of the cell, in one pass over them. The function for the ceiling is the same, upside down. Where the other side is lower, the edge is followed by a line, because no wall will cover it. A strip lower than a row and a half is one line.
+**Floors and ceilings** are horizontal lines, 6 px high. In a row all points have the same depth, so there is one color for each row. Where a row begins and ends comes from the borders of the cell, in one pass over them. The function for the ceiling is the same, upside down.
+
+With a texture, a row is walked from one pixel of the picture to the next: all along a row a pixel of the screen is the same piece of world, so where the next border is comes from one addition. The pen changes color only where the picture does. The picture has 16, 8 or 4 pixels for each side, chosen so that one is about 12 px wide on the screen and not much lower than the row; farther away there is its mean color.
+
+It is the most expensive thing in this renderer. On 6 random maps where every floor and every ceiling has a texture, without *Keep 30 FPS*, the median frame goes from 24 to 35 ms with textures on the walls too, and from 9 to 23 ms with plain walls. With *Keep 30 FPS*, 94% of the places stay under 33 ms, and the worst takes 36 ms (`node bench/variety.mjs 401 406 sector floors adapt`). A map without them costs what it did before.
+
+ Where the other side is lower, the edge is followed by a line, because no wall will cover it. A strip lower than a row and a half is one line.
 
 **Walls** are vertical lines, one for each column of 4 px. Every column takes its strokes from the list of its texture, and going down only changes y and color. The version depends on how high one tile looks:
 
@@ -101,6 +107,5 @@ Tried and not used:
 
 ## Limits
 - A room cannot be above another one.
-- Floors and ceilings have a color, that can change, but no picture.
 - Things always face the camera.
 - Many small rooms, pillars and platforms in view together are the slowest case: each one adds borders.

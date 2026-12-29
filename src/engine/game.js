@@ -100,7 +100,7 @@ function makeApi(scene, baker, S) {
   const scenes_ = oneOf(null, 'oMove', 'cutscene', 'cutscene: choose it in the Details of a camera'), motions = oneOf(null, 'oMove', 'motion', 'movement'), colorings = oneOf(null, 'oTint', 'colors', 'colors that change'), singers = oneOf(null, 'oSing', 'sound', 'sound');
   // one of these colors, by number from 0
   const shades = (cx, a, n, base) => { if (a.length < 3) cx.fail('It needs a number and at least two colors: self.tint(k, #ff0000, #0000ff)', n); const cs = a.slice(1).map(hexOf); if (cs.some(c => !c)) cx.fail('Colors must be written directly, like #ff8800: the engine prepares their shades in advance', n); const l = cx.list(cx.unique('shades'), cs.map(base)); return at(l, B.add(cx.expr(a[0]), 1)); };
-  const tintRoom = (list, base) => ({ fn: (cx, o, a, n) => { const [i] = [cx.expr(o)]; cx.emit(B.setItem(list, i, shades(cx, a, n, base(i)))); } }), roomColor = (list, base) => ({ type: 'str', list, setNode: (cx, o, n) => { const c = hexOf(n); if (!c) cx.fail('Colors must be written directly, like #ff8800', n); cx.emit(B.setItem(list, o, base(o)(c))); } });
+  const tintRoom = (list, base, tex) => ({ fn: (cx, o, a, n) => { const [i] = [cx.expr(o)]; if (tex && baker.consts.FLOORS) cx.emit(B.setItem(tex, i, 0)); cx.emit(B.setItem(list, i, shades(cx, a, n, base(i)))); } }), roomColor = (list, base, tex) => ({ type: 'str', list, setNode: (cx, o, n) => { const c = hexOf(n); if (!c) cx.fail('Colors must be written directly, like #ff8800', n); cx.emit(B.setItem(list, o, base(o)(c))); if (tex && baker.consts.FLOORS) cx.emit(B.setItem(tex, o, 0)); } });
   const wallOf = i => c => baker.wall(typeof i === 'number' && rooms[i - 1]?.wall || 'brick', c), flatOf = () => c => baker.color(c);
   const op1 = (f, type) => ({ type, fn: (cx, a, n) => { if (a.length !== 1) cx.fail('One value expected', n); return f(cx.expr(a[0])); } });
   const mathFn = name => ({ fn: (cx, a, n) => cx.math(name, a, n) });
@@ -285,7 +285,7 @@ function makeApi(scene, baker, S) {
         emitting: { type: 'bool', list: 'oPtB', get: (cx, o, n) => { needPart(cx, o, n); return B.eq(at('oPtB', o), 1e9); }, set(cx, o, v, n) { needPart(cx, o, n); call(cx, 'emitTo', [o, v]); } },
         color: { type: 'str', list: 'oMat', setNode: (cx, o, n) => setColor(cx, o, n) },
         picture: { type: 'str', list: 'oPic', setNode: setPicture },
-        ...(rooms && { floorColor: roomColor('sFM', flatOf), ceilingColor: roomColor('sCM', flatOf), wallColor: roomColor('sWM', wallOf), floor: roomProp('sF'), ceiling: zoned ? { ...roomProp('sC'), set(cx, o, v) { S.movingRooms.add(typeof o === 'number' ? o - 1 : 0); if (typeof o !== 'number') rooms.forEach((_, i) => S.movingRooms.add(i)); const f = cx.globals.get('setCeiling'); f.used = true; cx.emit(B.call(cx.procOf(f), [o, v])); } } : roomProp('sC'), light: roomProp('sL'), 
+        ...(rooms && { floorColor: roomColor('sFM', flatOf, 'sFT'), ceilingColor: roomColor('sCM', flatOf, 'sCT'), wallColor: roomColor('sWM', wallOf), floor: roomProp('sF'), ceiling: zoned ? { ...roomProp('sC'), set(cx, o, v) { S.movingRooms.add(typeof o === 'number' ? o - 1 : 0); if (typeof o !== 'number') rooms.forEach((_, i) => S.movingRooms.add(i)); const f = cx.globals.get('setCeiling'); f.used = true; cx.emit(B.call(cx.procOf(f), [o, v])); } } : roomProp('sC'), light: roomProp('sL'), 
           on: { list: 'oOn', type: 'bool', set(cx, o, v) { cx.emit(B.setItem('oOn', o, v)); } }, pressed: { list: 'oPressed', type: 'bool', readonly: true },
           open: { list: 'pOpen', type: 'bool', set(cx, o, v) { cx.emit(B.setItem('pOpen', o, v)); } }, to: { list: 'pTo', type: 'num', set(cx, o, v) { cx.emit(B.setItem('pTo', o, v)); } } })
       },
@@ -308,7 +308,7 @@ function makeApi(scene, baker, S) {
         emit: { fn: (cx, o, a, n) => { const i = one(cx, o); needPart(cx, i, n); if (a.length) cx.fail('emit() has no values: how many particles is in the Details of the emitter', n); call(cx, 'emitNow', [i]); } },
         startSound: singers(1), stopSound: singers(0),
         startMotion: motions(1), stopMotion: motions(0), startCutscene: scenes_(1), stopCutscene: scenes_(0), startColors: colorings(1), stopColors: colorings(0),
-        ...(rooms ? { tintFloor: tintRoom('sFM', flatOf), tintCeiling: tintRoom('sCM', flatOf), tintWall: tintRoom('sWM', wallOf) } : { tint: { fn: (cx, o, a, n) => { const i = cx.expr(o); move(cx, i); const glow = typeof i === 'number' && !!scene.objects[i - 1].glow; cx.emit(B.setItem('oMat', i, shades(cx, a, n, c => baker.material(c, glow) + baker.mid))); } } }),
+        ...(rooms ? { tintFloor: tintRoom('sFM', flatOf, 'sFT'), tintCeiling: tintRoom('sCM', flatOf, 'sCT'), tintWall: tintRoom('sWM', wallOf) } : { tint: { fn: (cx, o, a, n) => { const i = cx.expr(o); move(cx, i); const glow = typeof i === 'number' && !!scene.objects[i - 1].glow; cx.emit(B.setItem('oMat', i, shades(cx, a, n, c => baker.material(c, glow) + baker.mid))); } } }),
         ...(!rooms && {
           attach: { fn: (cx, o, a, n) => { if (a.length !== 1) cx.fail('attach() needs the object to attach it to: $Sword.attach($Hand)', n); const i = one(cx, o); move(cx, i); call(cx, 'attachTo', [i, cx.expr(a[0])]); } },
           detach: { fn: (cx, o) => { const i = cx.expr(o); move(cx, i); call(cx, 'detach', [i]); } },

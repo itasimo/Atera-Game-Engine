@@ -22,9 +22,10 @@ const grab = name => { const L = base.split('\n'), i = L.findIndex(l => l.starts
 const hudVars = ['let hudN', 'let folO'].map(k => base.split('\n').find(l => l.startsWith(k))).join('\n');
 
 // a room that is put away is closed like a door: nothing looks or walks into it
-export default [zoneRuntime('if (on) $put(sC, p, $at(zC, p)); else { $put(zC, p, $at(sC, p)); $put(sC, p, $at(sF, p)); }', 'zDirty = 1;'), skyRuntime, uiRuntime, soundRuntime, hueRuntime('if (w == 1) $put(sFM, f, c); else if (w == 2) $put(sCM, f, c); else $put(sWM, f, c);'), particleRuntime(true), physicsRuntime(true), String.raw`
+export default [zoneRuntime('if (on) $put(sC, p, $at(zC, p)); else { $put(zC, p, $at(sC, p)); $put(sC, p, $at(sF, p)); }', 'zDirty = 1;'), skyRuntime, uiRuntime, soundRuntime, hueRuntime('if (w == 1) { $put(sFM, f, c); if (FLOORS) $put(sFT, f, 0); } else if (w == 2) { $put(sCM, f, c); if (FLOORS) $put(sCT, f, 0); } else $put(sWM, f, c);'), particleRuntime(true), physicsRuntime(true), String.raw`
 let eyeX = 0, eyeZ = 0; // the camera of the current view, never exactly on the border of a cell: from there nobody could tell which side is seen
 let F = 0, DIMF = 0, hor = 0, W = 3, wc = 0, ws = 0, cy = 0, sy_ = 0;
+let eyeH = 1;
 let RH = 6, HALF = 3, ROWS = 60; // floors and ceilings: height of a row, in pixels
 let eyeY = 0, nv = 1, view = 1, nt = 0;
 let ns = 0, nvis = 0, pending = 0, drawn = 0, born = 0, tx1 = 0, tz1 = 0;
@@ -51,7 +52,7 @@ function reset() {
   for (let i = 1; i <= NCELL; i++) { $put(cLo, i, 999); $put(cHi, i, -999); }
   for (let i = 1; i <= NPORT; i++) { $put(pOpen, i, $at(iOpen, i)); $put(pTo, i, $at(iTo, i)); }
   for (let i = 1; i <= NBUT; i++) { const o = $at(allBut, i); $put(oOn, o, $at(iOn, o)); $put(oPressed, o, 0); $put(oPress, o, 0); }
-  for (let i = 1; i <= NSEC; i++) { $put(sFM, i, $at(iFM, i)); $put(sCM, i, $at(iCM, i)); $put(sWM, i, $at(iWM, i)); }
+  for (let i = 1; i <= NSEC; i++) { $put(sFM, i, $at(iFM, i)); $put(sCM, i, $at(iCM, i)); $put(sWM, i, $at(iWM, i)); if (FLOORS) { $put(sFT, i, $at(iFT, i)); $put(sCT, i, $at(iCT, i)); } }
   if (ZONES) { zoneReset(); gather(); }
   if (SKY) skyReset();
   if (VOICES) soundReset();
@@ -221,7 +222,7 @@ function jump(x, a, b, r0, r1) {
   if (i >= r0) if (i <= r1) if (180 + HALF - i * RH > Math.min(a, b)) if (b > a) { if ($at(rowL, i) == 999) $put(rowL, i, x); } else if ($at(rowR, i) == -999) $put(rowR, i, x);
 }
 /** side: 1 for the floor, -1 for the ceiling, which is the same thing upside down. h: distance from the eye, up or down. */
-function plane(v, side, h, color, light) {
+function plane(v, side, h, color, light, tex) {
   const H = side * hor, lo = $at(vLo, v), hi = $at(vHi, v), first = $at(vFrom, v), n = $at(vFrom, v + 1) - first, s = $at(cS, $at(vCell, v));
   const top = H - h * $at(vSmall, v);
   let g = first;
@@ -301,6 +302,7 @@ function plane(v, side, h, color, light) {
     if (r1 >= r) $repeat(r1 - r + 1, () => { $put(rowR, r, hi); r += 1; });
 
     $size(RH + 1);
+    if (FLOORS) eyeH = h;
     const deep = DIMF * h;
     const step = -side * RH;
     let y = side * (180 + HALF - r0 * RH), down = H - side * y;
@@ -313,8 +315,8 @@ function plane(v, side, h, color, light) {
       if (b > a) {
         let l = light + deep / down;
         if (l > SHADES) l = SHADES; else if (down < 1) l = SHADES;
-        $color($at(ramp, color + l));
-        $goto(a, y); $down(); $goto(b, y); $up();
+        if (FLOORS && tex > 0) floorRow(tex, a, b, y, h / down, l);
+        else { $color($at(ramp, color + l)); $goto(a, y); $down(); $goto(b, y); $up(); }
       }
       y += step; down += RH; r += 1;
     });
@@ -329,6 +331,32 @@ function plane(v, side, h, color, light) {
       });
     }
   }
+  }
+}
+/** One row of a floor with a texture, from a to b: from the border of a pixel of the picture to the next one, and a new color only where it changes.
+ * pu: units of the world in a pixel of the screen, all along the row. The smaller pictures are for what is far: there a pixel would be thinner than what can be seen. */
+function floorRow(tex_, a, b, y, pu, l) {
+  let tex = tex_;
+  if ($at(fFr, tex) > 1) tex += Math.floor(time * $at(fFps, tex)) % $at(fFr, tex);
+  let p = $at(fAt, tex) + 1, n = 16, t = $at(fSize, tex) / 16;
+  // wide enough along the row, and not lower than the row is
+  const deep = pu * F, need = Math.max(pu * 12 * detail, pu * pu * F / eyeH * RH * 0.55);
+  $until(t >= need || n < 4, () => { p += n * n; n /= 2; t += t; });
+  if (n < 4) { $color($at(ramp, $at(fFlat, tex) + l)); $goto(a, y); $down(); $goto(b, y); $up(); }
+  else {
+    const du = pu * cy / t, dv = -pu * sy_ / t, u = (eyeX + deep * sy_) / t + a * du, v = (eyeZ + deep * cy) / t + a * dv, end = b - a;
+    let i = Math.floor(u), j = Math.floor(v), su = 1e9, sv = 1e9, tu = 1e9, tv = 1e9, iu = 1, iv = n;
+    if (du > 0.00001) { su = 1 / du; tu = (i + 1 - u) * su; } else if (du < -0.00001) { su = -1 / du; tu = (u - i) * su; iu = -1; }
+    if (dv > 0.00001) { sv = 1 / dv; tv = (j + 1 - v) * sv; } else if (dv < -0.00001) { sv = -1 / dv; tv = (v - j) * sv; iv = -n; }
+    i = i % n; j = j % n * n;
+    let row = p + j, c = $at(fCol, row + i), at = 0;
+    const all = n * n;
+    $color($at(ramp, c + l)); $goto(a, y); $down();
+    $until(at >= end, () => {
+      if (tu < tv) { at = tu; tu += su; i = (i + iu) % n; } else { at = tv; tv += sv; j = (j + iv) % all; row = p + j; }
+      if ($at(fCol, row + i) != c) if (at < end) { $goto(a + at, y); c = $at(fCol, row + i); $color($at(ramp, c + l)); }
+    });
+    $goto(b, y); $up();
   }
 }
 /** The color of a floor at a row that is "down" pixels from the horizon. */
@@ -632,8 +660,8 @@ function paint(v) {
   const low = $at(sF, s) - eyeY, top = $at(sC, s) - eyeY;
   yT = $at(vT, v); yB = $at(vB, v);
   $phase('floor', s);
-  if (low < 0) plane(v, 1, -low, $at(sFM, s), light);
-  if (top > 0) if ($at(sSky, s) == 0) plane(v, -1, top, $at(sCM, s), light);
+  if (low < 0) { let t = 0; if (FLOORS) t = $at(sFT, s); plane(v, 1, -low, $at(sFM, s), light, t); }
+  if (top > 0) if ($at(sSky, s) == 0) { let t = 0; if (FLOORS) t = $at(sCT, s); plane(v, -1, top, $at(sCM, s), light, t); }
   $phase('wall', s);
   let g = $at(vFrom, v);
   $repeat($at(vFrom, v + 1) - g, () => {

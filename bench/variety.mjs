@@ -1,10 +1,13 @@
-// How long frames take in many random games: node bench/variety.mjs <first seed> <last seed> [adapt] [turn] [sector] [out=folder for the .sb3]
+// How long frames take in many random games: node bench/variety.mjs <first seed> <last seed> [adapt] [turn] [sector] [floors] [out=folder for the .sb3]
 // Counts the blocks and pen movements of the real Scratch VM instead of taking the time, so the result does not depend on what else the PC is doing.
 // The price of each comes from bench/index.html on one PC (see README). With "adapt" the game sees a clock made of the same numbers, so Keep 30 FPS works as in a real game.
 import { writeFileSync } from 'node:fs'; import { fork } from 'node:child_process';
 import { exportSb3 } from '../src/engine/game.js'; import { loadVM } from '../tests/helpers.js'; import { makeScene, makeMap, plain, random } from './scenes.js';
 export const COST = { block: 0.000145, move: 0.0045, base: 1 };
 const [first, last] = process.argv.slice(2).map(Number), flag = k => process.argv.slice(4).find(a => a === k || a.startsWith(k + '=')), adapt = !!flag('adapt'), out = flag('out')?.slice(4), log = console.log;
+
+/** With "floors" every room of a map has a texture on its floor and on its ceiling. */
+function dressed(scene, seed) { const R = random(seed + 5000), l = ['tiles', 'wood', 'stone', 'checker', 'grass', 'dirt', 'panel', 'brick', 'rock', 'water'], one = () => l[Math.floor(R() * l.length)]; for (const r of scene.map.rooms) { r.floorTexture = one(); r.ceilingTexture = one(); } }
 
 async function run(scene, views, on, save) {
   const g = { ...scene, settings: { ...scene.settings, render: { ...scene.settings.render, adapt: on } } }, { data, stats } = exportSb3(g); if (save) writeFileSync(save, data);
@@ -24,7 +27,7 @@ async function run(scene, views, on, save) {
   return { res, faces: stats.faces };
 }
 if (process.send) process.on('message', async seed => {
-  try { console.log = () => {}; const { scene, views, kind } = (flag('sector') ? makeMap : makeScene)(seed), t = await run(scene, views, adapt, out && `${out}/${seed}.sb3`), p = await run(plain(scene), views, adapt, out && `${out}/${seed}p.sb3`); process.send({ seed, kind, t, p }); } catch (e) { process.send({ seed, error: e.stack }); }
+  try { console.log = () => {}; const { scene, views, kind } = (flag('sector') ? makeMap : makeScene)(seed), _ = flag('floors') && dressed(scene, seed), t = await run(scene, views, adapt, out && `${out}/${seed}.sb3`), p = await run(plain(scene), views, adapt, out && `${out}/${seed}p.sb3`); process.send({ seed, kind, t, p }); } catch (e) { process.send({ seed, error: e.stack }); }
 });
 else {
   const todo = Array.from({ length: last - first + 1 }, (_, i) => first + i), rows = []; let live = 0;
