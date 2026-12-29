@@ -39,9 +39,11 @@ There are two types of project, chosen when you create one:
 npm install --ignore-scripts
 npm run dev            # editor in a browser, http://localhost:5173
 npm run tauri dev      # desktop app (needs Rust)
-npm run tauri build    # builds the .exe
+npm run tauri build    # builds the .exe and its installer
 npm test
 ```
+The installer is in `src-tauri/target/release/bundle/nsis/`. It is for Windows, in English or Italian, and installs only for you, without administrator rights. It is not signed, so Windows may show *Windows protected your PC*: choose *More info > Run anyway*. Removing Atera keeps your projects. The [MCP server](docs/mcp.md) is not in it: it needs this repository and Node.js.
+
 ![The start screen](docs/start.png)
 
 On Windows without Visual Studio, use the GNU toolchain: `RUSTUP_TOOLCHAIN=stable-x86_64-pc-windows-gnu` with a MinGW gcc on PATH.
