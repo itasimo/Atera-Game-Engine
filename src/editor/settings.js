@@ -1,6 +1,7 @@
 // Editor Settings (how the editor behaves, not the game) and the list of the keyboard shortcuts.
 import { h, num, dialog, icon } from './dom.js';
 import { prefs, setPrefs, range, DEFAULTS } from './prefs.js';
+import { LANGUAGES, tr } from './words.js';
 import { desktop } from './files.js';
 import { KEY as MCP, claudeCode, configOf, status } from './mcp.js';
 
@@ -8,6 +9,7 @@ const steps = (l, unit = '') => l.map(v => [v, v + unit]);
 export const STEPS = { snapMove: [0.05, 0.1, 0.25, 0.5, 1, 2], snapTurn: [5, 10, 15, 30, 45, 90], snapSize: [0.05, 0.1, 0.25, 0.5, 1], snapMap: [0.1, 0.25, 0.5, 1, 2] };
 const GROUPS = [
   ['General', [
+    ['language', 'Language', 'Of the editor. AteraScript, its documents and its errors are in English.', [['auto', 'The one of the computer'], ...Object.entries(LANGUAGES).map(([k, [n]]) => [k, n])]],
     desktop && ['zoom', 'Size of the interface', 'Makes text and buttons bigger or smaller.', steps([80, 90, 100, 110, 125, 150], '%')],
     desktop && ['reopen', 'Open the last project at start', 'Skips the start screen, unless there is something not saved to recover.'],
     desktop && ['saveEvery', 'Save the file by itself', 'Only for projects that already have a file.', [[0, 'Never'], [1, 'Every minute'], [5, 'Every 5 minutes'], [10, 'Every 10 minutes']]],
@@ -50,7 +52,7 @@ const shortcuts = sector => h('div.keys', {}, keys(sector).map(([g, l]) => h('di
 /** How to connect an AI assistant to the MCP server. Nothing here changes other programs: it only gives the text to copy. */
 function mcpPage() {
   const box = h('div'), path = h('input.field', { value: localStorage[MCP] || '', placeholder: 'C:/…/Atera-Game-Engine/mcp/server.mjs', spellcheck: false, 'aria-label': 'Where the server is', onchange: () => { const v = path.value.trim().replace(/^"|"$/g, ''); if (v) localStorage[MCP] = v; else delete localStorage[MCP]; fill(); } });
-  const copy = (title, hint, text) => { const b = h('button.btn', { onclick: async () => { try { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; } catch { getSelection().selectAllChildren(pre); b.textContent = 'Press Ctrl+C'; } setTimeout(() => { b.textContent = 'Copy'; }, 1800); } }, 'Copy'), pre = h('pre.paste', {}, text); return h('div.mcp', {}, h('div.row', {}, h('b', {}, title), h('span.grow'), b), h('small', {}, hint), pre); };
+  const copy = (title, hint, text) => { const b = h('button.btn', { onclick: async () => { try { await navigator.clipboard.writeText(text); b.textContent = tr('Copied'); } catch { getSelection().selectAllChildren(pre); b.textContent = tr('Press Ctrl+C'); } setTimeout(() => { b.textContent = 'Copy'; }, 1800); } }, 'Copy'), pre = h('pre.paste', {}, text); return h('div.mcp', {}, h('div.row', {}, h('b', {}, title), h('span.grow'), b), h('small', {}, hint), pre); };
   async function fill() {
     const s = await status(localStorage[MCP]); if (s.path && !localStorage[MCP]) path.value = s.path; const p = s.path || path.value || 'C:/path/to/Atera-Game-Engine/mcp/server.mjs';
     const say = (ok, text) => h('div.row' + (ok === false ? '.warn' : ''), {}, icon(ok === false ? 'x' : ok ? 'check' : 'gear'), text);
@@ -62,7 +64,7 @@ function mcpPage() {
     h('p.hint', {}, 'Save here before you ask for something. When the file changes, the editor shows the new version within a couple of seconds, and Undo goes back.')];
 }
 function control([k, label, , how]) {
-  if (Array.isArray(how)) { const l = how.some(([v]) => v === prefs[k]) ? how : [[prefs[k], String(prefs[k])], ...how], s = h('select', { 'aria-label': label, onchange: () => setPrefs({ [k]: +s.value }) }, l.map(([v, t]) => h('option', { value: v }, t))); s.value = prefs[k]; return s; }
+  if (Array.isArray(how)) { const l = how.some(([v]) => v === prefs[k]) ? how : [[prefs[k], String(prefs[k])], ...how], s = h('select', { 'aria-label': label, onchange: () => setPrefs({ [k]: typeof prefs[k] === 'number' ? +s.value : s.value }) }, l.map(([v, t]) => h('option', { value: v }, t))); s.value = prefs[k]; return s; }
   return how ? num(prefs[k], v => setPrefs({ [k]: v }), { ...how, ...range(k), label }) : h('input', { type: 'checkbox', checked: prefs[k], 'aria-label': label, onchange: e => setPrefs({ [k]: e.target.checked }) });
 }
 export function openSettings(page = 'General', sector = false) {

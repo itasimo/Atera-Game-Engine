@@ -1,4 +1,5 @@
-import { h, icon, menu, dialog, ask, toast, num } from './dom.js';
+import { h, icon, menu, dialog, ask, toast, num, tr, raw } from './dom.js';
+import { setLanguage, setOwn } from './words.js';
 import { S, on, emit, commit, undo, redo, openScene, adopt, select, selected, chosen, chosenRoots, selectAll, links, newId, uniqueName, history, eachAction, renamed, levels, levelAt, openLevel, addLevel, levelData, renameLevel, moveLevel, removeLevel, everywhere, keepMade } from './state.js';
 import { field, check, pickColor, colorInput, choose, sec, note, button, number, pick, remove as dropButton } from './fields.js';
 import { movement, physics, sound, trigger, colors, machine, areaBox, actionList, hueFields } from './parts.js';
@@ -146,7 +147,7 @@ async function play() {
   let f0 = 0, t0 = performance.now(), seen = 0;
   meterTimer = setInterval(() => {
     const t = performance.now(), fps = (p.frames - f0) / (t - t0) * 1000; f0 = p.frames; t0 = t;
-    if (p.paused) { meter.textContent = 'Paused'; return; } meter.replaceChildren(h('b', { class: p.ms < 28 ? 'good' : p.ms < 40 ? 'warn' : 'badc' }, `${Math.min(30, fps).toFixed(0)} FPS`), ` ${p.ms.toFixed(1)} of 33 ms`);
+    if (p.paused) { meter.textContent = tr('Paused'); return; } meter.replaceChildren(h('b', { class: p.ms < 28 ? 'good' : p.ms < 40 ? 'warn' : 'badc' }, `${Math.min(30, fps).toFixed(0)} FPS`), tr(` ${p.ms.toFixed(1)} of 33 ms`));
     readLog();
   }, 500);
   function readLog() {
@@ -169,7 +170,7 @@ function liveRows() {
   if (vals.key !== key || !vals.rows) {
     const l = levels()[at], title = at ? levelNames(S.scene)[at] + '/' : ''; vals.key = key; vals.rows = [];
     const groups = watched([...vars.keys()], { objects: (at === levelAt() ? S.scene : l?.data)?.objects || [], scripts: S.scene.assets.scripts, title });
-    box.replaceChildren(...(groups.length ? groups.map(g => { const el = h('div.livegroup', {}, h('h4', {}, g.group), g.rows.map(r => { const row = { ...r, group: g.group, value: h('button.val', { disabled: !!r.object, title: r.object ? 'Where it is' : 'Change it', onclick: () => change(row) }) }; row.el = h('div.liverow', {}, h('span', {}, r.name), row.value); vals.rows.push(row); return row.el; })); return el; }) : [h('div.note', {}, 'The scripts of this level have no variables that change.')]));
+    box.replaceChildren(...(groups.length ? groups.map(g => { const el = h('div.livegroup', {}, h('h4', {}, g.group), g.rows.map(r => { const row = { ...r, group: g.group, value: h('button.val', { disabled: !!r.object, title: r.object ? 'Where it is' : 'Change it', onclick: () => change(row) }) }; row.el = h('div.liverow', {}, h('span', {}, raw(r.name)), row.value); vals.rows.push(row); return row.el; })); return el; }) : [h('div.note', {}, 'The scripts of this level have no variables that change.')]));
   }
   const read = r => r.object ? ['oX', 'oY', 'oZ'].map(k => vars.get(k)?.value?.[r.object - 1] ?? 0) : r.keys.length > 1 ? r.keys.map(k => vars.get(k)?.value ?? 0) : vars.get(r.keys[0])?.value, words = liveFind.toLowerCase().split(' ').filter(Boolean);
   for (const r of vals.rows) { const t = say(read(r)); if (!r.editing && r.text !== t) { const ms = Date.now(); if (r.text !== undefined && !(ms - r.when < 1000)) { r.value.classList.remove('new'); void r.value.offsetWidth; r.value.classList.add('new'); } r.when = ms; r.value.textContent = r.text = t; } r.el.hidden = !words.every(w => `${r.group}.${r.name}`.toLowerCase().includes(w)); }
@@ -233,9 +234,9 @@ function stop() {
 }
 function log(kind, text, quiet) { logs.push({ kind, text }); if (logs.length > 500) logs.shift(); if (!quiet) drawLog(); }
 function drawLog() {
-  if (!ed) return; const n = problems.length; ed.logTab.textContent = 'Output Log' + (n ? ` (${n})` : ''); ed.logTab.style.color = n ? 'var(--red)' : '';
+  if (!ed) return; const n = problems.length; ed.logTab.textContent = tr('Output Log' + (n ? ` (${n})` : '')); ed.logTab.style.color = n ? 'var(--red)' : '';
   if (ed.bottomTab !== 'log') return;
-  ed.bottom.replaceChildren(h('div.log', {}, problems.map(p => h('div', {}, h('button.error', { onclick: () => { if (S.scene.assets.scripts[p.unit] != null) { openScript(p.unit); ed.code.goto(p.line, p.column); } } }, `${p.unit && p.line ? `${p.unit}:${p.line}: ` : ''}${p.message}`))), logs.map(l => h('div', { class: l.kind }, l.text)), !problems.length && !logs.length ? h('div.dim', {}, 'No errors. Messages from log(...) appear here while playing.') : null));
+  ed.bottom.replaceChildren(h('div.log', {}, problems.map(p => h('div', {}, h('button.error', { onclick: () => { if (S.scene.assets.scripts[p.unit] != null) { openScript(p.unit); ed.code.goto(p.line, p.column); } } }, `${p.unit && p.line ? `${p.unit}:${p.line}: ` : ''}${p.message}`))), logs.map(l => h('div', { class: l.kind }, l.kind === 'game' ? raw(l.text) : l.text)), !problems.length && !logs.length ? h('div.dim', {}, 'No errors. Messages from log(...) appear here while playing.') : null));
   ed.bottom.firstChild.scrollTop = 1e9;
 }
 const openBottom = k => { ed.bottomTab = k; ed.unfold(); if (!prefs.bottom) setPrefs({ bottom: true }); bottom(); };
@@ -286,7 +287,7 @@ function roomDetails(r) {
 }
 function thingDetails(o) {
   const all = chosen(), put = (k, v) => { const was = o[k] || 0; for (const q of all) q[k] = q !== o && 'xyz'.includes(k) ? +(q[k] + v - was).toFixed(4) : v; commit(o.id + k); }, n3 = (label, ks, step, min) => field(label, h('div.v3', {}, ks.map((k, i) => { const f = num(o[k] || 0, v => put(k, v), { step, axis: 'xyz'[i], label: `${label} ${k}`, min }); live.push([f, k]); return f; })));
-  const button = o.picture === 'button', pics = [['none', 'None (only scripts)'], ['button', 'Button (on a wall)'], ...Object.entries(PICTURES).map(([k, p]) => [k, p.label]), ...Object.keys(S.scene.assets.images).map(k => [k, k])]; const dir = num(o.ry || 0, v => put('ry', v), { step: 5, label: 'Direction' }); live.push([dir, 'ry']);
+  const button = o.picture === 'button', pics = [['none', 'None (only scripts)'], ['button', 'Button (on a wall)'], ...Object.entries(PICTURES).map(([k, p]) => [k, tr(p.label, true)]), ...Object.keys(S.scene.assets.images).map(k => [k, k])]; const dir = num(o.ry || 0, v => put('ry', v), { step: 5, label: 'Direction' }); live.push([dir, 'ry']);
   ed.details.replaceChildren(...[
     h('div.dhead', {}, icon(o.camera ? (o.camera.view === 'scene' ? 'film' : 'camera') : o.particles ? 'particles' : 'cube'), h('input', { value: o.name, 'aria-label': 'Name', onchange: e => { const v = e.target.value.trim(); if (!v) return void (e.target.value = o.name); o.name = v === o.name ? v : uniqueName(v); commit(); } })),
     o.camera && o.camera.view !== 'fixed' ? null : sec('Transform', n3('Location', ['x', 'y', 'z'], 0.25), field('Direction', dir), o.camera ? null : o.particles ? field('Scale', num(o.sy, v => { put('sx', v); put('sy', v); }, { step: 0.25, min: 0.05, label: 'Scale' })) : n3('Width, height', ['sx', 'sy'], 0.1, 0.05), h('div.note', {}, h('button.btn', { onclick: () => { put('y', ed.view.floorAt(o.x, o.z) + (button ? 1.1 : 0)); details(); } }, 'Put on the floor'))),
@@ -372,7 +373,7 @@ let clip = null;
 const copy = () => { clip = structuredClone(wholes()); }, paste = () => { if (!clip) return; for (const o of clip) if (o.prefab && !S.scene.assets.prefabs[o.prefab]) delete o.prefab; insert(clip); };
 const objectMenu = e => { e.preventDefault(); menu(e.clientX, e.clientY, objectMenuItems()); };
 const prefabItems = () => Object.keys(S.scene.assets.prefabs).length ? ['-', { title: 'Prefabs' }, ...Object.keys(S.scene.assets.prefabs).map(k => ({ label: k, icon: 'prefab', run: () => addPrefab(k) }))] : [];
-const addItems = () => sector() ? [...thingItems(), '-', ...cameraItems(() => ed.view), '-', ...particleItems().slice(0, -1), ...prefabItems()] : [{ title: 'Shapes' }, ...Object.entries(PRIMITIVES).map(([k, p]) => ({ label: p.label, icon: 'cube', run: () => add(k) })), '-', { title: 'Sprites' }, ...spriteItems().map(([k, l]) => ({ label: l, icon: 'image', run: () => addSprite(k) })), '-', ...particleItems(), { title: 'Lights' }, { label: 'Point light', icon: 'bulb', run: () => addLight('point') }, { label: 'Spotlight', icon: 'spot', run: () => addLight('spot') }, '-', ...cameraItems(() => ed.view), '-', { label: 'Character (with animations)', icon: 'person', run: () => addCharacter() }, { label: 'Empty (for scripts)', icon: 'empty', run: () => add('empty') }, { label: 'Trigger (box)', icon: 'trigger', run: addTrigger }, { label: 'Zone (loaded when needed)', icon: 'zone', run: addZone }, ...(Object.keys(S.scene.assets.meshes).length ? ['-', { title: 'Imported meshes' }, ...Object.keys(S.scene.assets.meshes).map(k => ({ label: k, icon: 'cube', run: () => add(k) }))] : []), ...prefabItems()];
+const addItems = () => sector() ? [...thingItems(), '-', ...cameraItems(() => ed.view), '-', ...particleItems().slice(0, -1), ...prefabItems()] : [{ title: 'Shapes' }, ...Object.entries(PRIMITIVES).map(([k, p]) => ({ label: tr(p.label, true), icon: 'cube', run: () => add(k) })), '-', { title: 'Sprites' }, ...spriteItems().map(([k, l]) => ({ label: l, icon: 'image', run: () => addSprite(k) })), '-', ...particleItems(), { title: 'Lights' }, { label: 'Point light', icon: 'bulb', run: () => addLight('point') }, { label: 'Spotlight', icon: 'spot', run: () => addLight('spot') }, '-', ...cameraItems(() => ed.view), '-', { label: 'Character (with animations)', icon: 'person', run: () => addCharacter() }, { label: 'Empty (for scripts)', icon: 'empty', run: () => add('empty') }, { label: 'Trigger (box)', icon: 'trigger', run: addTrigger }, { label: 'Zone (loaded when needed)', icon: 'zone', run: addZone }, ...(Object.keys(S.scene.assets.meshes).length ? ['-', { title: 'Imported meshes' }, ...Object.keys(S.scene.assets.meshes).map(k => ({ label: k, icon: 'cube', run: () => add(k) }))] : []), ...prefabItems()];
 
 // ---------------------------------------------------------------- assets
 async function importFiles() {
@@ -470,7 +471,7 @@ function addSprite(picture, at, up) {
   const o = { id: newId(), name: uniqueName(P?.label || picture[0].toUpperCase() + picture.slice(1)), tag: '', mesh: 'sprite', picture, x, y: +(y + t / 2).toFixed(3), z, rx: 0, ry: 0, rz: 0, sx: s, sy: t, sz: s, color: '#c8ccd2', mobility: 'static', solid: false, visible: true, layer: 1, scripts: [] };
   if (up) o.parent = up; S.scene.objects.push(o); S.sel = o.id; commit(); emit('select');
 }
-const spriteItems = () => [...Object.entries(PICTURES).map(([k, p]) => [k, p.label]), ...Object.keys(S.scene.assets.images).map(k => [k, k])];
+const spriteItems = () => [...Object.entries(PICTURES).map(([k, p]) => [k, tr(p.label, true)]), ...Object.keys(S.scene.assets.images).map(k => [k, k])];
 land(document.body, d => d.k === 'files' ? { say: ed ? 'Import' : 'Open the project', run: list => takeFiles(list) } : null);
 const attachScript = (list, n) => { for (const o of list) if (!o.scripts?.some(s => s.asset === n)) (o.scripts ||= []).push({ asset: n, props: {} }); commit(); emit('select'); };
 const paintable = o => o && !o.zone && !o.light && o.mesh !== 'empty' && o.mesh !== 'sprite', onRoom = (q, n) => { q.wall = n; S.sel = q.id; commit(); emit('select'); };
@@ -520,7 +521,7 @@ function details() {
   const all = chosen(), others = all.slice(1), put = (k, v, key = k) => { for (const q of all) q[k] = v; commit(o.id + key); };
   const move = (k, v) => { const was = o[k]; o[k] = v; for (const q of chosenRoots()) if (q !== o) q[k] = +(k[0] === 's' ? q[k] * (was ? v / was : 1) : q[k] + v - was).toFixed(4); commit(o.id + k); };
   const n3 = (label, ks, step, min) => field(label, h('div.v3', {}, ks.map((k, i) => { const f = num(o[k], v => move(k, v), { step, axis: 'xyz'[i], label: label + ' ' + 'XYZ'[i], min }); live.push([f, k]); return f; })));
-  const meshes = [...Object.entries(PRIMITIVES).map(([k, p]) => [k, p.label]), ['empty', 'None (empty)'], ...Object.keys(S.scene.assets.meshes).map(k => [k, k])];
+  const meshes = [...Object.entries(PRIMITIVES).map(([k, p]) => [k, tr(p.label, true)]), ['empty', 'None (empty)'], ...Object.keys(S.scene.assets.meshes).map(k => [k, k])];
   const imported = S.scene.assets.meshes[o.mesh]?.faces.some(f => f.color);
   const flat = o.mesh === 'sprite', high = flat && num(o.sy, v => move('sy', v), { step: 0.25, min: 0.05, label: 'Height' }); if (flat) live.push([high, 'sy']);
   const big = o.particles && num(o.sy, v => { for (const k of ['sx', 'sz', 'sy']) move(k, v); }, { step: 0.25, min: 0.05, label: 'Scale' }); if (big) live.push([big, 'sy']);
@@ -595,7 +596,7 @@ function lightSection(o) {
 function touchSection() {
   const t = { ...TOUCH, ...S.scene.touch }, put = (k, v) => { S.scene.touch = { ...t, [k]: v }; commit('touch' + k); details(); }, but = (i, k, v) => put('buttons', t.buttons.map((b, j) => j === i ? { ...b, [k]: v } : b)), text = (v, label, f) => h('input', { value: v || '', 'aria-label': label, placeholder: label, style: 'min-width:0', onchange: e => f(e.target.value.trim()) });
   return sec('Phone and tablet', check('Controls on the screen', t.on, v => put('on', v)), ...(!t.on ? [] : [check('Shown from the start', t.shown, v => put('shown', v)), check('Pad keeps its direction', t.hold, v => put('hold', v)), h('div.note', {}, 'Scratch only follows one finger. With this on, walking goes on when the finger moves to a button; touch the middle of the pad to stop.'),
-    ...t.buttons.map((b, i) => field('Button ' + (i + 1), h('div.row', {}, text(b.key, 'Key', v => but(i, 'key', v)), text(b.label, 'Label', v => but(i, 'label', v)), h('button.btn', { 'aria-label': 'Remove button', onclick: () => put('buttons', t.buttons.filter((_, j) => j !== i)) }, icon('x', 13))))),
+    ...t.buttons.map((b, i) => field('Button ' + (i + 1), h('div.row', {}, text(b.key, 'Keyboard key', v => but(i, 'key', v)), text(b.label, 'Label', v => but(i, 'label', v)), h('button.btn', { 'aria-label': 'Remove button', onclick: () => put('buttons', t.buttons.filter((_, j) => j !== i)) }, icon('x', 13))))),
     t.buttons.length < 4 ? h('div.note', {}, h('button.btn', { onclick: () => put('buttons', [...t.buttons, { key: 'e', label: 'E' }]) }, icon('plus', 13), 'Add button')) : null, h('div.note', {}, 'The pad counts as WASD and as the arrows. The small icon at the bottom of the game shows and hides the controls.')]));
 }
 const levelNote = () => note(`Only for ${levels()[levelAt()].name}. What counts for the whole game is in World Settings.`);
@@ -637,7 +638,7 @@ let filter = '';
 const unfolded = new Set(); let anchor = null;
 function outliner() {
   if (!ed) return; const f = filter.toLowerCase();
-  const rooms = !sector() ? [] : S.scene.map.rooms.filter(r => !f || r.name.toLowerCase().includes(f)).map(r => land(h('div.item' + (r.id === S.sel ? '.on' : ''), { role: 'option', tabIndex: -1, 'aria-selected': r.id === S.sel, onclick: () => { ed.view.wall = -1; select(r.id); }, ondblclick: () => { select(r.id); ed.view.focus(); }, oncontextmenu: e => { select(r.id); objectMenu(e); }, ...lift('room', r.name, { id: r.id }) }, h('span.gap'), h('img.sw', { src: texUrl(r.wall || NEW_ROOM.wall, r.wallColor || NEW_ROOM.wallColor), alt: '' }), h('span.nm', {}, r.name), h('span.ty', {}, S.scene.map.portals.some(p => p.room === r.id) ? 'portal' : 'room')), d => d.k === 'texture' ? { say: `${d.label} on the walls of ${r.name}`, run: () => onRoom(r, d.n) } : null));
+  const rooms = !sector() ? [] : S.scene.map.rooms.filter(r => !f || r.name.toLowerCase().includes(f)).map(r => land(h('div.item' + (r.id === S.sel ? '.on' : ''), { role: 'option', tabIndex: -1, 'aria-selected': r.id === S.sel, onclick: () => { ed.view.wall = -1; select(r.id); }, ondblclick: () => { select(r.id); ed.view.focus(); }, oncontextmenu: e => { select(r.id); objectMenu(e); }, ...lift('room', r.name, { id: r.id }) }, h('span.gap'), h('img.sw', { src: texUrl(r.wall || NEW_ROOM.wall, r.wallColor || NEW_ROOM.wallColor), alt: '' }), h('span.nm', {}, raw(r.name)), h('span.ty', {}, S.scene.map.portals.some(p => p.room === r.id) ? 'portal' : 'room')), d => d.k === 'texture' ? { say: `${d.label} on the walls of ${r.name}`, run: () => onRoom(r, d.n) } : null));
   // what is attached to something is under it
   const all = S.scene.objects, p = parentsOf(all), kids = all.map(() => []), rows = [], on = new Set(chosen().map(o => o.id)); p.forEach((k, i) => { if (k >= 0) kids[k].push(i); }); for (const id of on) for (let k = p[all.findIndex(o => o.id === id)]; k >= 0; k = p[k]) unfolded.add(all[k].id);
   const go = (i, deep) => { rows.push([all[i], deep, kids[i].length]); if (unfolded.has(all[i].id)) kids[i].forEach(k => go(k, deep + 1)); }; if (f) all.forEach(o => { if ((o.name + ' ' + o.tag + ' ' + (o.mesh || o.picture)).toLowerCase().includes(f)) rows.push([o, 0, 0]); }); else p.forEach((k, i) => { if (k < 0) go(i, 0); });
@@ -645,8 +646,8 @@ function outliner() {
   const drag = o => lift('objects', o.name, () => { const ids = on.has(o.id) ? [...on] : [o.id]; return { ids, label: ids.length > 1 ? `${ids.length} objects` : o.name }; });
   ed.outliner.replaceChildren(...rooms, ...rows.map(([o, deep, many]) => land(h('div.item' + (o.id === S.sel ? '.on' : on.has(o.id) ? '.also' : ''), { role: 'option', tabIndex: -1, 'aria-selected': on.has(o.id), onclick: e => pick(o, e), ondblclick: () => { select(o.id); ed.view.focus(); }, oncontextmenu: e => { if (!on.has(o.id)) select(o.id); objectMenu(e); }, ...drag(o) },
     p.some(k => k >= 0) && !f ? h('button.fold', { style: `margin-left:${deep * 14}px;visibility:${many ? 'visible' : 'hidden'}`, 'aria-label': unfolded.has(o.id) ? 'Fold' : 'Unfold', onclick: e => { e.stopPropagation(); if (!unfolded.delete(o.id)) unfolded.add(o.id); outliner(); } }, icon(unfolded.has(o.id) ? 'down' : 'right', 10)) : null,
-    h('button', { title: 'Hide in editor', 'aria-label': 'Hide in editor', onclick: e => { e.stopPropagation(); o.hiddenInEditor = !o.hiddenInEditor; commit(); } }, icon(o.hiddenInEditor ? 'eyeoff' : 'eye', 14)), h('span.sw', { style: `background:${o.light ? o.light.color : o.particles ? o.particles.color : o.mesh === 'empty' ? 'transparent' : o.color || '#6db3ff'}` }), h('span.nm', {}, o.name), h('span.ty', {}, o.prefab ? 'prefab' : o.tag || (o.scripts?.length ? o.scripts[0].asset : ''))), (d, e) => onRow(o, d, e))));
-  ed.count.textContent = sector() ? `${rooms.length} rooms, ${S.scene.objects.length} things` : `${S.scene.objects.length} objects`; ed.outliner.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+    h('button', { title: 'Hide in editor', 'aria-label': 'Hide in editor', onclick: e => { e.stopPropagation(); o.hiddenInEditor = !o.hiddenInEditor; commit(); } }, icon(o.hiddenInEditor ? 'eyeoff' : 'eye', 14)), h('span.sw', { style: `background:${o.light ? o.light.color : o.particles ? o.particles.color : o.mesh === 'empty' ? 'transparent' : o.color || '#6db3ff'}` }), h('span.nm', {}, raw(o.name)), h('span.ty', {}, o.prefab ? 'prefab' : o.tag || (o.scripts?.length ? o.scripts[0].asset : ''))), (d, e) => onRow(o, d, e))));
+  ed.count.textContent = tr(sector() ? `${rooms.length} rooms, ${S.scene.objects.length} things` : `${S.scene.objects.length} objects`); ed.outliner.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
 }
 let cat = 'all', assetFilter = ''; const folded = new Set();
 function bottom() {
@@ -669,7 +670,7 @@ function bottom() {
       show('picture') && Object.keys(A.images).map(n => picture(n)), show('texture') && textures().filter(([n]) => A.textures[n]).map(texture)].flat().filter(Boolean);
   const engine = [
       show('picture') && [...(sector() ? [['button', { label: 'Button' }]] : []), ...Object.entries(PICTURES)].map(([n, p]) => picture(n, p)), show('particles') && Object.entries(PARTICLES).map(([n, p]) => card('particles', n, p.label, 'particles', particleCard(n), { open: () => addParticles(n), tip: p.label + ': drag it onto the scene' })), show('texture') && textures().filter(([n]) => !A.textures[n]).map(texture),
-      !sector() && show('shape') && Object.entries(PRIMITIVES).map(([n, p]) => card('shape', n, p.label, `${p.make().faces.length} faces`, img(n), { open: () => add(n) })),
+      !sector() && show('shape') && Object.entries(PRIMITIVES).map(([n, p]) => card('shape', n, tr(p.label, true), `${p.make().faces.length} faces`, img(n), { open: () => add(n) })),
     ].flat().filter(Boolean);
   const empty = (cat === 'video' && !Object.keys(A.videos).length) ? h('div.note', {}, 'Import an MP4 or WebM video, an animated GIF, or many numbered pictures: Scratch plays it as the costumes of a sprite, 10 a second.') : (cat === 'picture2' && !Object.keys(A.images).length) ? h('div.note', {}, 'Import a PNG or JPG for the screens and the sky.') : (cat === 'material' && !Object.keys(A.materials).length) ? h('div.note', {}, 'A color, a texture and a finish that many objects share. Make one in the Assets tab, or from Material in the details of an object.') : (cat === 'mesh' && !Object.keys(A.meshes).length) ? h('div.note', {}, 'Import an .obj file, together with its .mtl for colors.') : cat === 'prefab' && !Object.keys(A.prefabs).length ? h('div.note', {}, 'Right-click an object and choose Make a prefab. Change one copy, and all the others change.') : cat === 'sound' && !Object.keys(A.sounds).length ? h('div.note', {}, 'Import .wav or .mp3 files, then drag them onto the object that makes them, or use play("name") in a script.') : cat === 'all' && !mine.length ? h('div.note', {}, 'Nothing yet. Import files, make a script, or drop files here.') : null;
   const hint = sector() ? 'Drag things onto the map, textures onto a room, anything onto the field that uses it' : 'Drag onto the scene, onto an object, or onto the field that uses it';
@@ -742,6 +743,7 @@ function firstSteps() {
 function applyPrefs(p, change) {
   document.documentElement.style.setProperty('--code', prefs.font + 'px');
   if (files.desktop && (!change || 'zoom' in change)) import('@tauri-apps/api/webview').then(m => m.getCurrentWebview().setZoom(prefs.zoom / 100)).catch(e => console.warn('Size of the interface', e));
+  if (change && 'language' in change) { setLanguage(prefs.language); if (!ed) home(); else { stop(); const t = S.tab; build(); toolbar(); emit('scene'); emit('assets'); emit('select'); emit('dirty'); title(); setTab(t); } return; }
   if (!ed) return; ed.root.classList.toggle('noside', !prefs.side); ed.root.classList.toggle('nobottom', !prefs.bottom); ed.lay(); ed.reference.hidden = !prefs.reference;
   if (ed.view.grid) ed.view.grid.visible = prefs.grid; ed.code.settings(); player?.volume(); const m = ed.playbox.querySelector('.meter'); if (m) m.hidden = !prefs.meter; emit('tool'); toolbar(); firstSteps();
 }
@@ -777,7 +779,7 @@ const MENUS = {
 };
 /** The list of what the language has, beside the code: a search, and a click writes it in the script. */
 function reference(e) {
-  const groups = API.filter(([g]) => sector() || !g.startsWith('Rooms')).map(([g, list]) => h('div', {}, h('h4', {}, g), list.map(a => h('button', { title: 'Write it in the script', onclick: () => { const v = e.code.view, x = (a[1] || a[0]).replace(/\$\{([^{}]*)\}/g, '$1').replace(/\t/g, '  '); v.dispatch(v.state.replaceSelection(x)); v.focus(); } }, h('code', {}, a[0]), a[2] ? h('small', {}, a[2]) : null))));
+  const groups = API.filter(([g]) => sector() || !g.startsWith('Rooms')).map(([g, list]) => h('div', {}, h('h4', {}, g), list.map(a => h('button', { title: 'Write it in the script', onclick: () => { const v = e.code.view, x = (a[1] || a[0]).replace(/\$\{([^{}]*)\}/g, '$1').replace(/\t/g, '  '); v.dispatch(v.state.replaceSelection(x)); v.focus(); } }, h('code', {}, a[0]), a[2] ? h('small', {}, raw(a[2])) : null))));
   const none = h('div.note', { hidden: true }, 'Nothing found'), list = h('div.alist', {}, groups, none);
   const find = h('input', { type: 'search', placeholder: 'Search the language', 'aria-label': 'Search the language', oninput: () => look(), onkeydown: k => { if (k.key === 'Escape') { k.stopPropagation(); find.value = ''; look(); } } });
   const look = () => {
@@ -787,6 +789,16 @@ function reference(e) {
   };
   return h('div.api', {}, h('div.search', {}, icon('search', 14), find), list);
 }
+// what the person gave a name to is never translated: "Door" stays Door if it is one of their rooms
+let given = new Set(), givenAt = 0;
+setOwn(s => {
+  const now = Date.now(); if (now - givenAt > 400) {
+    givenAt = now; given = new Set(); const v = S.scene, add = l => { for (const x of l || []) if (x) for (const n of typeof x === 'string' ? [x] : [x.name, x.tag, x.prefab, x.zone && x.zone.name]) if (n) given.add(n); };
+    if (v) { add([v.name]); add(v.objects); add(v.map?.rooms); add(v.map?.portals); add(v.screens); add(v.levels); for (const k in v.assets) add(Object.keys(v.assets[k] || {})); for (const o of v.objects) add(Object.keys(o.props || {})); for (const c of Object.values(v.assets.scripts || {})) for (const m of c.matchAll(/\b(?:prop|var)\s+(\w+)/g)) given.add(m[1]); }
+  } return given.has(s);
+});
+for (const e of ['open', 'level', 'scene', 'assets', 'select', 'details']) on(e, () => { givenAt = 0; }); // before the panels are drawn: these come first
+setLanguage(prefs.language);
 function build() {
   const e = ed = { bottomTab: 'content' };
   e.pname = h('span.pname'); e.toolbar = h('div.toolbar', { role: 'toolbar' }); e.tabs = h('div.tabs'); e.viewBox = h('div.view'); e.playbox = h('div.playbox', { hidden: true }); const cm = h('div.cm');

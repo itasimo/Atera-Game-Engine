@@ -1,5 +1,5 @@
 // Drag and drop, the same everywhere: what is lifted, where it can land, and a label that says what would happen.
-import { h, icon } from './dom.js';
+import { h, icon, tr } from './dom.js';
 let held = null, shown = null, badge = null, clear = null;
 const places = new WeakMap();
 /** What the page of the screens needs from the editor: how to import files. */
@@ -48,7 +48,7 @@ function over(e) {
   const r = find(e); if (!r || r.quiet) return unmark(); const cls = r.side || 'drop';
   if (shown !== r.el || !shown.classList.contains(cls)) { unmark(); if (r.run) { shown = r.el; shown.classList.add(cls); } }
   if (r.run) { e.preventDefault(); e.stopPropagation(); if (e.dataTransfer) e.dataTransfer.dropEffect = r.side ? 'move' : 'copy'; } clear = r.clear || clear;
-  const t = r.say || r.no; if (!badge) document.body.append(badge = h('div.dragsay')); badge.textContent = t; badge.classList.toggle('bad', !r.run);
+  const t = r.say || r.no; if (!badge) document.body.append(badge = h('div.dragsay')); badge.textContent = tr(t); badge.classList.toggle('bad', !r.run);
   badge.style.left = Math.min(e.clientX + 16, innerWidth - badge.offsetWidth - 6) + 'px'; badge.style.top = Math.min(e.clientY + 18, innerHeight - badge.offsetHeight - 6) + 'px';
 }
 function drop(e) {

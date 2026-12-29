@@ -1,6 +1,7 @@
 // The guided tutorial: every step can be shown, and what it writes works in the project it starts from.
 import test from 'node:test'; import assert from 'node:assert/strict';
-import { lessonsOf } from '../src/editor/tutorial.js'; import { blankOf } from '../src/editor/home.js'; import { buildGame } from '../src/engine/game.js';
+import { buildGame } from '../src/engine/game.js';
+globalThis.window ??= {}; const { lessonsOf } = await import('../src/editor/tutorial.js'), { blankOf } = await import('../src/editor/home.js');
 test('the scripts of the tutorial work in the blank projects', () => {
   for (const type of ['polygon', 'sector']) {
     const l = lessonsOf(type); assert.ok(l.length > 8); for (const s of l) assert.ok(s.title && s.text && s.done, s.title);

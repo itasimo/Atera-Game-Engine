@@ -1,5 +1,5 @@
 // The States page: which animation (or picture, in Sector 3D) an object shows, and when it goes from one to another.
-import { h, icon, menu } from './dom.js';
+import { h, raw, icon, menu } from './dom.js';
 import { S, commit, emit, selected, select } from './state.js';
 import { check, choose, text, number, note, button, remove, pick, field, typed } from './fields.js';
 import { CONDITIONS, newMachine } from '../engine/components.js';
@@ -59,5 +59,5 @@ function inspector(o, m) {
   }
   if (E.state === '*') return [h('h4', {}, 'Any state'), note('A link from here is followed from every state, after their own links. Good for jumping, falling and being hit.')];
   const acts = (o.scripts || []).filter(q => (flat(o) ? /self\.picture\s*=/ : /self\.animate\s*\(/).test(String(S.scene.assets.scripts[q.asset]))).map(q => q.asset);
-  return [h('h4', {}, o.name), acts.length ? note(h('b', { class: 'warn' }, `${acts.join(', ')} also chooses ${flat(o) ? 'pictures' : 'animations'}: take that out of the script, or the two will fight.`)) : null, note(`${m.states.length} states, ${m.links.length} links. Click one to change it.`), note('Speed is how fast it moves on the ground, in units a second. It is measured from where the object is, so it works whoever moves it: a script, a path, or the player.'), note(button('Ready-made again', e => menu(e.clientX, e.clientY, [{ label: 'Replace all the states', run: () => { o.machine = newMachine(o); save(); } }]))), note(button('Remove the state machine', () => { delete o.machine; E.id = null; save(); emit('details'); }, 'x'))];
+  return [h('h4', {}, raw(o.name)), acts.length ? note(h('b', { class: 'warn' }, `${acts.join(', ')} also chooses ${flat(o) ? 'pictures' : 'animations'}: take that out of the script, or the two will fight.`)) : null, note(`${m.states.length} states, ${m.links.length} links. Click one to change it.`), note('Speed is how fast it moves on the ground, in units a second. It is measured from where the object is, so it works whoever moves it: a script, a path, or the player.'), note(button('Ready-made again', e => menu(e.clientX, e.clientY, [{ label: 'Replace all the states', run: () => { o.machine = newMachine(o); save(); } }]))), note(button('Remove the state machine', () => { delete o.machine; E.id = null; save(); emit('details'); }, 'x'))];
 }

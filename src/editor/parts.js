@@ -68,7 +68,7 @@ export function trigger(o) {
   if (!t) return sec('Trigger', note(button('Make it a trigger', () => { o.trigger = { ...NEW_TRIGGER, actions: [], leave: [] }; save(); }, 'plus'), h('p', {}, 'Something happens when somebody comes inside its box.')));
   const who = [...new Set(S.scene.objects.flatMap(q => q === o || q.zone || q.parent ? [] : [q.tag, q.name]).filter(Boolean))], id = 'who-' + o.id, size = (k, l) => num(o[k] ?? 1, v => { o[k] = v; commit(o.id + k); }, { step: 0.25, min: 0.1, label: 'Box ' + l });
   return sec('Trigger', h('datalist', { id }, who.map(w => h('option', { value: w }))), text('Who', t.who, v => put('who', v || 'Player'), 'name or tag', id), sector() ? field('Box', h('div.v3', {}, size('sx', 'width'), size('sy', 'height'), size('sz', 'depth'))) : note('The box is as big as the object: scale it.'),
-    choose('When', t.key ? 'key' : t.key === '' ? 'in' : 'in', [['in', 'Somebody comes in'], ['key', 'A key is pressed inside']], v => { t.key = v === 'key' ? 'e' : ''; save(); }), t.key ? text('Key', t.key, v => put('key', v || 'e')) : null, check('Only once', t.once, v => put('once', v)),
+    choose('When', t.key ? 'key' : t.key === '' ? 'in' : 'in', [['in', 'Somebody comes in'], ['key', 'A key is pressed inside']], v => { t.key = v === 'key' ? 'e' : ''; save(); }), t.key ? text('Keyboard key', t.key, v => put('key', v || 'e')) : null, check('Only once', t.once, v => put('once', v)),
     note(h('b', {}, 'What happens')), ...actionList(t.actions), note(h('b', {}, 'When they leave')), ...actionList(t.leave, { empty: 'Nothing.' }), note(button('Remove the trigger', () => { delete o.trigger; save(); })));
 }
 

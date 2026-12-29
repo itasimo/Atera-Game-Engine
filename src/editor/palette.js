@@ -1,10 +1,10 @@
 // Ctrl+P: one box that finds commands, objects, scripts and levels.
-import { h, icon } from './dom.js';
+import { h, icon, tr } from './dom.js';
 
 /** Best first: what starts with the words, then a word that starts with them, then anything that has them all. */
 export function search(items, text, most = 50) {
   const words = text.toLowerCase().split(/\s+/).filter(Boolean), t = words.join(' ');
-  const score = i => { const l = i.label.toLowerCase(), all = `${l} ${(i.kind || '').toLowerCase()}`; if (!words.every(w => all.includes(w))) return -1; return l === t ? 4 : l.startsWith(t) ? 3 : l.split(/[\s_.]+/).some(w => w.startsWith(words[0] ?? '')) ? 2 : 1; };
+  const score = i => { const l = tr(i.label).toLowerCase(), all = `${l} ${tr(i.kind || '').toLowerCase()} ${i.label.toLowerCase()}`; if (!words.every(w => all.includes(w))) return -1; return l === t ? 4 : l.startsWith(t) ? 3 : l.split(/[\s_.]+/).some(w => w.startsWith(words[0] ?? '')) ? 2 : 1; };
   return items.map((i, at) => [score(i), at, i]).filter(r => r[0] >= 0).sort((a, b) => b[0] - a[0] || a[1] - b[1]).slice(0, most).map(r => r[2]);
 }
 /** `from(words)`: what to show for what is written, instead of choosing among `items`. */

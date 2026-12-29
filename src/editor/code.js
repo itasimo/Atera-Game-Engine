@@ -11,7 +11,7 @@ import { KEYWORDS as ALL, WORDS, EVENTS, scriptVars } from '../lang/aterascript.
 import { API } from '../lang/api.js';
 import { hoverAt } from '../lang/hover.js';
 import { callAt } from '../lang/names.js';
-import { h } from './dom.js';
+import { h, tr, raw } from './dom.js';
 import { S } from './state.js';
 import { prefs } from './prefs.js';
 
@@ -65,14 +65,14 @@ function tab(view) {
 /** What is under the mouse: what it does, its arguments with their types, an example and how to change it. */
 export function hoverCard(d) {
   const part = (t, s) => s ? h('div', {}, h('div.dt', {}, t), h('pre', {}, s)) : null;
-  return h('div.docs', {}, h('code.sig', {}, d.title), d.unit ? h('div.dt', {}, 'In ' + d.unit) : null, d.text ? h('p', {}, d.text) : null, d.params.some(p => p.text || p.type) ? h('div.args', {}, d.params.map(p => [h('code', {}, p.name), h('span', {}, [p.type, p.optional ? 'can be left out' : '', p.text].filter(Boolean).join(', '))]).flat()) : null, d.returns ? h('p', {}, 'Gives ' + d.returns) : null, part(d.set ? 'Read' : 'Example', d.example), part('Set', d.set));
+  return h('div.docs', {}, h('code.sig', {}, d.title), d.unit ? h('div.dt', {}, 'In ' + d.unit) : null, d.text ? h('p', {}, raw(d.text)) : null, d.params.some(p => p.text || p.type) ? h('div.args', {}, d.params.map(p => [h('code', {}, p.name), h('span', {}, [p.type, p.optional ? tr('can be left out') : '', p.text].filter(Boolean).join(', '))]).flat()) : null, d.returns ? h('p', {}, 'Gives ', raw(d.returns)) : null, part(d.set ? 'Read' : 'Example', d.example), part('Set', d.set));
 }
 const hover = editor => hoverTooltip((view, pos) => { const d = hoverAt(view.state.doc.toString(), pos, editor.name || '', S.scene?.assets?.scripts || {}); return d && { pos: d.from, end: d.to, above: true, create: () => ({ dom: hoverCard(d) }) }; }, { hoverTime: 250 });
 /** While a call is being written: what it takes, with the argument at the cursor marked. */
 function callTip(state, editor) {
   const pos = state.selection.main.head; if (!state.selection.main.empty) return null; const src = state.doc.toString(), c = callAt(src, pos); if (!c) return null;
   const d = hoverAt(src, c.from, editor.name || '', S.scene?.assets?.scripts || {}); if (!d?.params?.length) return null; const last = d.params.at(-1), i = c.index < d.params.length ? c.index : last.rest ? d.params.length - 1 : -1, now = d.params[i];
-  return { pos: c.from, above: true, strictSide: true, create: () => ({ dom: h('div.docs.calltip', {}, h('code.sig', {}, c.name + '(', d.params.map((p, k) => [k ? ', ' : '', h(k === i ? 'b' : 'span', {}, (p.rest ? '…' : '') + p.name + (p.optional ? '?' : '') + (p.type ? ': ' + p.type : ''))]).flat(), ')'), now?.text ? h('p', {}, h('b', {}, now.name), ': ' + now.text) : null) }) };
+  return { pos: c.from, above: true, strictSide: true, create: () => ({ dom: h('div.docs.calltip', {}, h('code.sig', {}, c.name + '(', d.params.map((p, k) => [k ? ', ' : '', h(k === i ? 'b' : 'span', {}, (p.rest ? '…' : '') + p.name + (p.optional ? '?' : '') + (p.type ? ': ' + p.type : ''))]).flat(), ')'), now?.text ? h('p', {}, h('b', {}, raw(now.name)), raw(': ' + now.text)) : null) }) };
 }
 const calls = editor => StateField.define({ create: () => null, update: (v, tr) => { if (!tr.docChanged && !tr.selection) return v; const typed = tr.isUserEvent('input') || tr.isUserEvent('delete'); return v || typed ? callTip(tr.state, editor) : null; }, provide: f => showTooltip.from(f) });
 const wrap = new Compartment(), wrapping = () => prefs.wrap ? EditorView.lineWrapping : [];

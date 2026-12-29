@@ -1,5 +1,5 @@
 // The start screen: recent projects, and new ones from a ready-made scene.
-import { h, icon, menu, toast } from './dom.js';
+import { h, raw, icon, tr, menu, toast } from './dom.js';
 import * as files from './files.js';
 import * as autosave from './autosave.js';
 import { openSettings } from './settings.js';
@@ -60,7 +60,7 @@ export function startScreen(app, acts) {
     const T = TYPES[page], [key, title, text, tags, make] = T.start.find(([k]) => k === chosen[page]);
     const create = () => { const s = make(); s.name = name.trim() || 'My Game'; acts.open(s); };
     head.replaceChildren(h('div', {}, h('h1', {}, T.label), h('p', {}, T.text)));
-    const at = cards.scrollTop; cards.replaceChildren(...T.start.map(([k, t, , g]) => card(k, k === key, picture(`/start/${k}.webp`), t, g.join(', ') || 'Empty', () => { chosen[page] = k; const typing = document.activeElement?.id; fresh(); (typing === 'pn' ? info.querySelector('#pn') : cards.querySelector('.on')).focus(); }, create))); cards.scrollTop = at;
+    const at = cards.scrollTop; cards.replaceChildren(...T.start.map(([k, t, , g]) => card(k, k === key, picture(`/start/${k}.webp`), t, g.map(x => tr(x)).join(', ') || 'Empty', () => { chosen[page] = k; const typing = document.activeElement?.id; fresh(); (typing === 'pn' ? info.querySelector('#pn') : cards.querySelector('.on')).focus(); }, create))); cards.scrollTop = at;
     const field = h('input', { id: 'pn', value: name, spellcheck: false, oninput: () => { name = field.value; }, onkeydown: e => { if (e.key === 'Enter') create(); }, onfocus: () => field.select() });
     info.replaceChildren(h('div.pic', {}, picture(`/start/${key}.webp`)), h('h2', {}, title), h('p', {}, text), tags.length ? h('div.tags', {}, tags.map(t => h('span', {}, t))) : null, h('span.grow'),
       h('div.setup', {}, h('label', { htmlFor: 'pn' }, 'Project name', field), h('button.btn.primary', { onclick: create }, icon('plus'), 'Create project')));
@@ -71,10 +71,10 @@ export function startScreen(app, acts) {
     head.replaceChildren(h('h1', {}, 'Recent projects'), h('div.search', {}, icon('search', 14), find));
     const more = (r, x, y) => menu(x, y, [{ label: 'Open', icon: 'folder', run: () => acts.openPath(r.path) }, { label: 'Remove from this list', icon: 'x', run: () => forget(r) }]);
     const pic = r => r.pic ? picture(r.pic) : none(TYPES[r.type]?.icon || 'cube');
-    cards.replaceChildren(...found.map(r => { const c = card(r.path, r.path === chosen.recent, pic(r), r.name, `${TYPES[r.type] ? TYPES[r.type].label + ', ' : ''}${ago(r.at)}`, () => { chosen.recent = r.path; recent(); cards.querySelector('.on').focus(); }, () => acts.openPath(r.path)); c.title = r.path; c.oncontextmenu = e => { e.preventDefault(); more(r, e.clientX, e.clientY); }; return c; }), found.length ? '' : h('p.dim', {}, 'No project has this name.'));
+    cards.replaceChildren(...found.map(r => { const c = card(r.path, r.path === chosen.recent, pic(r), raw(r.name), `${TYPES[r.type] ? TYPES[r.type].label + ', ' : ''}${ago(r.at)}`, () => { chosen.recent = r.path; recent(); cards.querySelector('.on').focus(); }, () => acts.openPath(r.path)); c.title = r.path; c.oncontextmenu = e => { e.preventDefault(); more(r, e.clientX, e.clientY); }; return c; }), found.length ? '' : h('p.dim', {}, 'No project has this name.'));
     const r = found.find(q => q.path === chosen.recent); info.hidden = !r; if (!r) return;
     const facts = [['Type', TYPES[r.type]?.label], ['Levels', r.levels > 1 ? r.levels : null], [r.type === 'sector' ? 'Rooms' : 'Objects', r.size], ['Saved', r.at ? new Date(r.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : null], ['Folder', folder(r.path)]].filter(([, v]) => v);
-    info.replaceChildren(h('div.pic', {}, pic(r)), h('h2', {}, r.name), h('dl', {}, facts.map(([k, v]) => [h('dt', {}, k), h('dd', {}, String(v))])), h('span.grow'),
+    info.replaceChildren(h('div.pic', {}, pic(r)), h('h2', {}, raw(r.name)), h('dl', {}, facts.map(([k, v]) => [h('dt', {}, k), h('dd', {}, String(v))])), h('span.grow'),
       h('div.go', {}, h('button.btn', { title: 'The file is not deleted', onclick: () => forget(r) }, 'Remove from list'), h('button.btn.primary', { onclick: () => acts.openPath(r.path) }, 'Open project')));
   }
   const forget = r => { files.forget(r.path); startScreen(app, acts); };

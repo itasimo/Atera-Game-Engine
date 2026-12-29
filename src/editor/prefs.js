@@ -2,7 +2,7 @@
 const KEY = 'atera.prefs';
 /** name: [normal value, lowest, highest] for a number, otherwise [normal value, list of what it can be] or [true or false]. */
 const RULES = {
-  zoom: [100, 80, 160], reopen: [false], saveEvery: [0, 0, 60], copyEvery: [20, 5, 300], steps: [true],
+  language: ['auto'], zoom: [100, 80, 160], reopen: [false], saveEvery: [0, 0, 60], copyEvery: [20, 5, 300], steps: [true],
   flySpeed: [11, 1, 100], look: [1, 0.1, 5], invert: [false], wheel: [1, 0.1, 10], grid: [true],
   snapMove: [0.25, 0.01, 10], snapTurn: [15, 1, 90], snapSize: [0.25, 0.01, 10], snapMap: [0.5, 0.05, 10],
   font: [13.5, 9, 30], wrap: [false], reference: [true],

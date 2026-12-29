@@ -1,5 +1,5 @@
 // The map of a game made of rooms, seen from above: draw rooms, move corners and walls, place things, join walls with portals.
-import { h, menu, toast } from './dom.js';
+import { h, menu, toast, tr } from './dom.js';
 import { samples } from '../engine/components.js';
 import { prefs } from './prefs.js';
 import { S, on, emit, commit, select, selected, chosen, newId } from './state.js';
@@ -153,6 +153,6 @@ export class MapView {
     if (this.drag?.kind === 'room' && this.drag.b) { const { a, b } = this.drag, [x0, y0] = this.px(a), [x1, y1] = this.px(b); g.strokeStyle = '#f0a83c'; g.lineWidth = 2; g.strokeRect(x0, y0, x1 - x0, y1 - y0); g.fillStyle = '#ffd08a'; g.font = '12px system-ui,sans-serif'; g.fillText(`${Math.abs(b[0] - a[0]).toFixed(1)} x ${Math.abs(b[1] - a[1]).toFixed(1)}`, (x0 + x1) / 2, (y0 + y1) / 2); }
     if (S.tool === 'poly' && this.mouse) { const q = [this.snap(this.mouse[0]), this.snap(this.mouse[1])], pts = [...(this.draft || []), q]; g.strokeStyle = '#f0a83c'; g.lineWidth = 2; g.beginPath(); pts.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](...this.px(p))); g.stroke(); for (const p of pts) { g.fillStyle = '#f0a83c'; g.beginPath(); g.arc(...this.px(p), 3.5, 0, 7); g.fill(); } }
     if (S.tool === 'portal') { g.lineWidth = 6; const w2 = this.mouse && this.wallAt(this.mouse); for (const [w, col] of [[this.link, '#d98cff'], [w2, 'rgba(217,140,255,.6)']]) if (w) { g.strokeStyle = col; line(w.r.points[w.i], w.r.points[(w.i + 1) % w.r.points.length]); } if (this.link && this.mouse) { const a = this.link.r.points[this.link.i], b = this.link.r.points[(this.link.i + 1) % this.link.r.points.length]; g.lineWidth = 1.5; g.setLineDash([5, 5]); g.strokeStyle = '#d98cff'; line([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], this.mouse); g.setLineDash([]); } }
-    c.style.cursor = S.tool === 'translate' ? 'default' : 'crosshair'; const help = { translate: 'Drag rooms, walls, corners and things. Double-click a wall for a new corner. Right drag to pan, wheel to zoom', room: 'Drag to draw a room. A room drawn over another one takes its place there', poly: 'Click the corners, then the first one again to close', portal: this.link ? 'Now click the wall where it leads (same length)' : 'Click a wall: beyond it there will be another room' }[S.tool]; if (this.hint) this.hint.textContent = help;
+    c.style.cursor = S.tool === 'translate' ? 'default' : 'crosshair'; const help = { translate: 'Drag rooms, walls, corners and things. Double-click a wall for a new corner. Right drag to pan, wheel to zoom', room: 'Drag to draw a room. A room drawn over another one takes its place there', poly: 'Click the corners, then the first one again to close', portal: this.link ? 'Now click the wall where it leads (same length)' : 'Click a wall: beyond it there will be another room' }[S.tool]; if (this.hint) this.hint.textContent = tr(help);
   }
 }

@@ -15,6 +15,8 @@ const start = async g => {
   return { vm, V, n, at: at(g), step: k => { for (let i = 0; i < k; i++) vm.runtime._step(); }, log: () => V.console.value.map(String) };
 };
 const same = (a, b, m) => near(rotation(...a), rotation(...b), 0.002, m); // the same direction can be written with other angles
+/** With a clock that stands still a step is always one whole frame: in a slow one Scratch would leave the rest of the frame for the next. */
+const still = f => async () => { const Real = Date, t = Real.now(); try { globalThis.Date = class extends Real { constructor(...a) { super(...(a.length ? a : [t])); } static now() { return t; } }; await f(); } finally { globalThis.Date = Real; } };
 let seed = 5; const rnd = (a, b) => a + (b - a) * ((seed = seed * 16807 % 2147483647) / 2147483647), turn = () => ({ rx: rnd(-80, 80), ry: rnd(-180, 180), rz: rnd(-170, 170) });
 
 test('attach: from the world to the place in the parent and back', () => {
@@ -23,20 +25,20 @@ test('attach: from the world to the place in the parent and back', () => {
   const [a, b] = copyTree([o('a', [0, 0, 0], { clips: [{ name: 'x', length: 1, keys: [{ t: 0, pose: { b: [1, 2, 3, 0, 0, 0] } }] }] }), o('b', [0, 0, 0], { parent: 'a' })], q => q.id + '2'); assert.equal(b.parent, 'a2'); assert.deepEqual(Object.keys(a.clips[0].keys[0].pose), ['b2']);
   const ring = [o('x', [0, 0, 0], { parent: 'y' }), o('y', [0, 0, 0], { parent: 'x' })]; assert.equal(below(ring, 'x').length, 1); assert.ok(buildGame(scene(ring, {})).stats.blocks > 100);
 });
-test('attach: parts follow in the game, tilted or not, and nested', async () => {
+test('attach: parts follow in the game, tilted or not, and nested', still(async () => {
   const objects = [o('Hand', [1.2, 0.5, 1], { parent: 'Arm', rx: 20, ry: 5, rz: 40 }), o('Body', [0, 0, 0], { ...scr('b.as'), ry: 30 }), o('Arm', [1, 0.5, 0], { parent: 'Body', rx: 10, ry: 60 }), o('Tip', [1, 2, 0], { parent: 'Hand' })];
   const g = scene(objects, { 'b.as': 'var n = 0\non update {\n  n += 1\n  self.pos = vec(n, 1, 2)\n  self.yaw = n * 20\n  if n > 3 { self.pitch = n * 7; self.roll = n * 11 }\n}\n'.replace('vec(n, 1, 2)', '(n, 1, 2)') });
   const r = await start(g), rel = (p, c) => localOf(objects.find(x => x.id === p), objects.find(x => x.id === c)), full = q => ({ x: q.p[0], y: q.p[1], z: q.p[2], rx: q.r[0], ry: q.r[1], rz: q.r[2] });
   for (let k = 0; k < 9; k++) { r.step(1); for (const c of ['Arm', 'Hand', 'Tip']) { const p = objects.find(x => x.id === c).parent, w = worldOf(full(r.at(p)), rel(p, c)), q = r.at(c); near(q.p, [w.x, w.y, w.z], 0.005, `${k} ${c}`); same(q.r, [w.rx, w.ry, w.rz], c); } }
   assert.ok(r.at('Body').p[0] > 5);
-});
-test('attach: scripts move the parts, hide them, take them and let them go', async () => {
+}));
+test('attach: scripts move the parts, hide them, take them and let them go', still(async () => {
   const objects = [o('Man', [0, 0, 0], { ...scr('m.as') }), o('Arm', [1, 0, 0], { parent: 'Man' }), o('Sword', [5, 0, 0]), o('Gem', [5, 1, 0], { parent: 'Sword' }), o('Hat', [0, 1, 0], { parent: 'Man' })];
   const g = scene(objects, { 'm.as': 'var n = 0\non update {\n  n += 1\n  if n == 1 { $Arm.localRot.x = 30; $Arm.localPos.y = 0.5 }\n  if n == 2 { $Hat.hide() }\n  if n == 3 { self.visible = false }\n  if n == 4 { self.visible = true }\n  if n == 5 { $Hat.show(); $Sword.attach($Arm) }\n  if n == 6 { self.x = 3; self.yaw = 90 }\n  if n == 7 { $Sword.detach() }\n  if n == 8 { self.x = 10; log("{self.part("Arm").x}") }\n  if n == 9 { self.scale = 2 }\n}\n' });
   const r = await start(g); r.step(1); near(r.at('Arm').p, [1, 0.5, 0]); near(r.at('Arm').r, [30, 0, 0]); r.step(1); assert.equal(r.at('Hat').v, 0); r.step(1); assert.deepEqual(['Man', 'Arm', 'Hat', 'Sword'].map(k => r.at(k).v), [0, 0, 0, 1]);
   r.step(1); assert.deepEqual(['Man', 'Arm', 'Hat'].map(k => r.at(k).v), [1, 1, 0]); r.step(1); assert.equal(r.at('Hat').v, 1); near(r.at('Sword').p, [5, 0, 0], 0.01, 'taken where it is'); near(r.at('Gem').p, [5, 1, 0], 0.01);
   r.step(1); near(r.at('Sword').p, [3, 0, -5], 0.01, 'turned with the arm'); near(r.at('Gem').p, [3, 1, -5], 0.01, 'and what hangs from it, in the same frame'); r.step(1); r.step(1); near(r.at('Sword').p, [3, 0, -5], 0.01, 'left there'); near(r.at('Arm').p, [10, 0.5, -1], 0.01); r.step(1); near(r.at('Arm').p, [10, 1, -2], 0.01, 'bigger, so farther'); assert.equal(r.at('Arm').s, 2);
-});
+}));
 test('attach: errors that explain', () => {
   const bad = (src, re) => assert.throws(() => buildGame(scene([o('Man', [0, 0, 0], scr('m.as')), o('Arm', [1, 0, 0], { parent: 'Man' }), o('Box', [3, 0, 0])], { 'm.as': `on update { ${src} }` })), re);
   bad('$Arm.x += 1', /attached to "Man".*localPos/); bad('$Arm.forward(1)', /attached to "Man"/); bad('$Box.localPos.x = 1', /not attached/); bad('self.part("Leg").hide()', /Nothing called "Leg"/); bad('self.animate("Walk")', /no animation called "Walk"/);

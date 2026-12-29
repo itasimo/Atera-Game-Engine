@@ -1,12 +1,15 @@
+import { tr } from './words.js';
+export { tr, raw } from './words.js';
+const SHOWN = new Set(['title', 'aria-label', 'placeholder']);
 export function h(tag, attrs = {}, ...kids) {
   const [t, ...cls] = tag.split('.'); const e = document.createElement(t || 'div');
   if (cls.length) e.className = cls.join(' ');
   for (const k in attrs) {
-    const v = attrs[k];
+    const v = SHOWN.has(k) ? tr(attrs[k]) : attrs[k];
     if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (k === 'class') e.className += ' ' + v; else if (k === 'html') e.innerHTML = v;
     else if (k in e && k !== 'list') e[k] = v; else if (v !== false && v != null) e.setAttribute(k, v);
   }
-  e.append(...kids.flat(3).filter(k => k != null && k !== false)); return e;
+  e.append(...kids.flat(3).filter(k => k != null && k !== false).map(k => t === 'code' || t === 'pre' ? k : tr(k))); return e;
 }
 const P = {
   music: 'M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM20 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
