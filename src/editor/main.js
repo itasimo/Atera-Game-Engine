@@ -1,7 +1,7 @@
 import { h, icon, menu, dialog, ask, toast, num } from './dom.js';
 import { S, on, emit, commit, undo, redo, openScene, adopt, select, selected, chosen, chosenRoots, selectAll, links, newId, uniqueName, history, eachAction, renamed, levels, levelAt, openLevel, addLevel, levelData, renameLevel, moveLevel, removeLevel, everywhere, keepMade } from './state.js';
 import { field, check, pickColor, colorInput, choose, sec, note, button, number, pick, remove as dropButton } from './fields.js';
-import { movement, sound, trigger, colors, machine, areaBox, actionList, hueFields } from './parts.js';
+import { movement, physics, sound, trigger, colors, machine, areaBox, actionList, hueFields } from './parts.js';
 import { cameraSection, cameraItems } from './cameras.js';
 import { skySection } from './sky.js';
 import { particleSection, particleCard } from './emitter.js';
@@ -293,7 +293,7 @@ function thingDetails(o) {
     ...(o.camera ? cameraSection(o, ed.view) : o.particles ? particleSection(o, all, put) : [sec('Look', choose('Picture', o.picture || 'none', pics, v => { o.picture = v; if (v === 'button') ed.view.stick(o, [o.x, o.z]); commit(); details(); }), button ? check('On at the start', !!o.on, v => put('on', v)) : check('Glow (not darkened)', !!o.glow, v => put('glow', v)), check('Visible', o.visible !== false, v => put('visible', v)), button ? h('div.note', {}, 'The player presses it with self.use() when it is in front. In the script of the button: on press { ... }, self.on, self.pressed.') : null)]),
     o.camera ? null : sec('Gameplay', S.scene.map.rooms.some(r => r.zone) ? check('Always loaded', o.area === 'always', v => { if (v) o.area = 'always'; else delete o.area; commit(); }) : null, button || o.particles ? null : check('Solid', !!o.solid, v => put('solid', v)), field('Tag', h('input', { value: o.tag || '', placeholder: 'e.g. Enemy', 'aria-label': 'Tag', onchange: e => put('tag', e.target.value.trim()) })),
       ...(!spawned(o.name) ? [] : [field('Copies', num(o.copies ?? COPIES, v => put('copies', Math.round(v)), { step: 1, min: 1, max: MOST, label: 'Copies' })), check('There at the start', !!o.atStart, v => put('atStart', v))])),
-    ...(button || o.camera ? [] : [movement(o, ed.view), machine(o, () => setTab('#states'))]), ...(o.camera ? [] : [sound(o), trigger(o)]), varSection(o, all), scriptSection(o)].filter(Boolean));
+    ...(button || o.camera ? [] : [movement(o, ed.view), physics(o), machine(o, () => setTab('#states'))]), ...(o.camera ? [] : [sound(o), trigger(o)]), varSection(o, all), scriptSection(o)].filter(Boolean));
 }
 function mapSettings() {
   const st = S.scene.settings; for (const k in SECTOR_SETTINGS) if (k !== 'render') st[k] = { ...SECTOR_SETTINGS[k], ...st[k] };
@@ -547,7 +547,7 @@ function details() {
         h('div.note', {}, 'A script makes this object with spawn(). Copies: how many can be in the game together. Each one makes the project bigger, but costs almost nothing while it is not in the game.')]),
       zones().length ? choose('Zone', o.area ?? '', [['', `Automatic (${automatic(o)})`], ['always', 'Always loaded'], ...zones().map(z => [z.name, z.name])], v => { for (const q of all) if (v) q.area = v; else delete q.area; commit(); }) : null,
       choose('Draw order', String(o.layer ?? 1), [['0', 'Background (floors)'], ['1', 'Normal'], ['2', 'Foreground']], v => put('layer', +v))),
-    ...(o.zone ? [] : [...(flat || o.light || o.mesh === 'empty' ? [] : [colors(o)]), still ? movement(o, ed.view) : null, ...(flat || o.clips?.length || o.machine ? [machine(o, () => setTab('#states'))] : []), ...(cam ? [] : [sound(o), trigger(o)]), varSection(o, all), scriptSection(o)])].filter(Boolean));
+    ...(o.zone ? [] : [...(flat || o.light || o.mesh === 'empty' ? [] : [colors(o)]), still ? movement(o, ed.view) : null, ...(still && !o.parent && !o.light && !o.particles && !cam && o.mesh !== 'empty' ? [physics(o)] : []), ...(flat || o.clips?.length || o.machine ? [machine(o, () => setTab('#states'))] : []), ...(cam ? [] : [sound(o), trigger(o)]), varSection(o, all), scriptSection(o)])].filter(Boolean));
 }
 /** The field for a value: a number, a text, yes or no, a color. */
 const valueField = (name, type, v, set, step = 1) => type === 'number' ? num(v, set, { step, label: name }) : type === 'boolean' || type === 'yes' ? h('input', { type: 'checkbox', checked: !!v, 'aria-label': name, onchange: e => set(e.target.checked) }) : type === 'color' ? colorInput(name, v, set) : h('input', { value: v, 'aria-label': name, onchange: e => set(e.target.value) });

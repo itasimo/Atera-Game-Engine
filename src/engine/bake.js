@@ -6,6 +6,7 @@ import { simplify } from './lod.js';
 import { visibility } from './visibility.js';
 import { bury, tree, hull } from './order.js';
 import { impostors, STEP, packs, roundShadows, FLATS, VIEWS, TILTS } from './impostor.js';
+import { turningSides } from './physics.js';
 import { attachLists } from './attach.js';
 import { zonesOf, zoneLists } from './zones.js';
 import { SkySet } from './sky.js';
@@ -210,7 +211,7 @@ export class Baker {
     const L = this.lists = {}; const add = (k, v) => (L[k] ||= []).push(v);
     for (const k of ['vx', 'vy', 'vz', 'fa', 'fb', 'fc', 'fd', 'fnx', 'fny', 'fnz', 'fnd', 'fmat', 'shade', 'solids', 'qX', 'qY', 'qZ', 'qD']) L[k] = [];
     const tx = new Texturer(L), light32 = c => c.map(v => Math.round(v * 32) / 32); L.tex = []; this.textured = false; this.hues = [];
-    const sun = this.sun(), { buckets: NB, maxFace, lod } = this.set.render, chunks = [];
+    const sun = this.sun(), { buckets: NB, maxFace, lod } = this.set.render, chunks = [], turning = [];
     const layers = Math.max(1, ...objs.map(o => 1 + (o.layer ?? 1)));
     // ---- 1. geometry
     const items = objs.map((o, idx) => {
@@ -326,6 +327,7 @@ export class Baker {
       if (o.solid) L.solids.push(idx + 1);
       // ramps and turned boxes collide with their real sides: planes besides those of the box around them
       const sides = !dyn && it.src.faces.length <= 60 ? (hull(verts, it.world, 0.01) || []).filter(({ n }) => Math.max(...n.map(Math.abs)) < 0.9999) : [], few = sides.length <= SIDES ? sides : [];
+      if (dyn && o.solid) { const l = turningSides(verts, it.world, SIDES); if (l) turning.push({ s: idx + 1, l }); }
       add('sP', L.qX.length); if (few.length) for (const r of [this.records.find(r => r.id === idx + 1), chunks.at(-1)?.it === it ? it : null]) if (r) r.sides = few;
       add('sN', few.length); for (const { n, d } of few) { L.qX.push(R6(n[0])); L.qY.push(R6(n[1])); L.qZ.push(R6(n[2])); L.qD.push(R6(d)); }
     });
@@ -346,6 +348,8 @@ export class Baker {
     const NDRAW = geo.oT0.length, T = tree(this.records.filter(r => r.faces), layers); Object.assign(L, T); const TN = T.tA.length;
     L.mov = this.records.filter(r => !r.faces).map(r => r.id); L.allMov = Z.list.length ? L.mov.slice() : []; L.tHas = new Array(TN).fill(0); L.tHead = new Array(TN).fill(0); L.tLong = new Array(TN).fill(0); L.mNext = new Array(NDRAW).fill(0); L.oFront = new Array(NDRAW).fill(0); L.stack = new Array(TN * 2 + 2).fill(0); L.tStart = new Array(TN).fill(0);
     for (const k of ['sP', 'sN']) while (L[k].length < NDRAW) L[k].push(0);
+    for (const k of ['tuX', 'tuY', 'tuZ', 'tuD', 'tuE']) L[k] = []; for (const k of ['tuP', 'tuN', 'tuK', 'tuS', 'tuHX', 'tuHY', 'tuHZ', 'tuCX', 'tuCY', 'tuCZ', 'tuOX', 'tuOY', 'tuOZ', 'tuPX', 'tuPY', 'tuPZ']) L[k] = new Array(turning.length ? NDRAW : 0).fill(0);
+    for (const { s, l } of turning) { L.sP[s - 1] = L.qX.length; L.tuP[s - 1] = L.tuX.length; L.tuN[s - 1] = l.length; for (const { n, d } of l) { L.tuX.push(R6(n[0])); L.tuY.push(R6(n[1])); L.tuZ.push(R6(n[2])); L.tuD.push(R6(d)); L.tuE.push(0); for (const k of ['qX', 'qY', 'qZ', 'qD']) L[k].push(0); } for (const k of 'XYZ') { L['tuO' + k][s - 1] = L['h' + k][s - 1]; L['tuP' + k][s - 1] = L['c' + k][s - 1]; } }
     // the box around each static object; those of movable ones are written by the game
     for (const k of 'XYZ') { L['bL' + k] = new Array(NDRAW).fill(0); L['bH' + k] = new Array(NDRAW).fill(0); } for (const r of this.records) if (r.faces) for (const i of new Set(r.faces.flatMap(f => f.v))) [...'XYZ'].forEach((k, j) => { const v = r.verts[i][j], l = L['bL' + k], h = L['bH' + k], n = r.id - 1; if (!r.boxed || v < l[n]) l[n] = R3(v); if (!r.boxed || v > h[n]) h[n] = R3(v); if (j === 2) r.boxed = true; });
     // far away: single objects, and groups of them that touch
@@ -420,7 +424,7 @@ export class Baker {
       NOBJ: NDRAW, ...this.solidCells(), NV, NF, VMAX: NV + SV, FMAX: NF + SF, NB, NEAR, SAFE_NEAR,
       DEPTH1, DEPTH3: DEPTH1 / 3, DEPTH4: DEPTH1 / 4, GROUPS: L.pQ0.length ? 1 : 0,
       ...zoned, ...A_.consts, LAYERS: layers, GROUPED: L.tR.some(r => r > 0) ? 1 : 0, MOVERS: L.mov.length, FOG: this.fogs > 1 ? 1 : 0, FOGZ, WIDE: L.oHull.includes(2) ? 1 : 0,
-      ...probes, ...pvs, ...moving, ...parts, PAIRS: T.tKind.includes(2) ? 1 : 0, ROUGH: plain.length ? 1 : 0, STAMPS: imp.at.size || round || flats || clouds ? 1 : 0, SPRITES: flats ? 1 : 0, MID: this.mid, BRIGHTS: flats || distant.some(f => f.dyn && imp.at.has(f.id)) ? 1 : 0, ROUND: round ? 1 : 0, ROUND0, FLATS, PACKS: L.kN.length ? 1 : 0, TOGETHER: this.packs.length ? 1 : 0, ROWS: rows.length ? 1 : 0, SLOPES: L.qX.length ? 1 : 0, LIVE_STAMPS: distant.some(f => f.dyn && imp.at.has(f.id)) ? 1 : 0, VIEWS, TILT1: Math.tan((TILTS[0] + TILTS[1]) * Math.PI / 360) ** 2, TILT2: Math.tan((TILTS[1] + TILTS[2]) * Math.PI / 360) ** 2, TOP: LEVELS + 0.98 - this.mid, HALFL: this.half, FOGK: LEVELS * Math.max(1, this.fogs - 1), LODS: extra.length ? 1 : 0,
+      ...probes, ...pvs, ...moving, ...parts, PAIRS: T.tKind.includes(2) ? 1 : 0, ROUGH: plain.length ? 1 : 0, STAMPS: imp.at.size || round || flats || clouds ? 1 : 0, SPRITES: flats ? 1 : 0, MID: this.mid, BRIGHTS: flats || distant.some(f => f.dyn && imp.at.has(f.id)) ? 1 : 0, ROUND: round ? 1 : 0, ROUND0, FLATS, PACKS: L.kN.length ? 1 : 0, TOGETHER: this.packs.length ? 1 : 0, ROWS: rows.length ? 1 : 0, TURNS: turning.length ? 1 : 0, SLOPES: L.qX.length ? 1 : 0, LIVE_STAMPS: distant.some(f => f.dyn && imp.at.has(f.id)) ? 1 : 0, VIEWS, TILT1: Math.tan((TILTS[0] + TILTS[1]) * Math.PI / 360) ** 2, TILT2: Math.tan((TILTS[1] + TILTS[2]) * Math.PI / 360) ** 2, TOP: LEVELS + 0.98 - this.mid, HALFL: this.half, FOGK: LEVELS * Math.max(1, this.fogs - 1), LODS: extra.length ? 1 : 0,
       ...this.skies.consts(this.at, L), ADAPT: this.set.render.adapt ? 1 : 0,
       TEX: tx.faces ? 1 : 0, ANIM: L.xN.some(n => n > 1) ? 1 : 0, LEVELS
     };

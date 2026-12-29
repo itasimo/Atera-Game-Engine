@@ -26,6 +26,7 @@ import { worldOf } from './world.js';
 import { atExport, without, ONLY_HERE } from './atexport.js';
 import { Pictures, isSprite } from './sprites.js';
 import { huesIn, hueLists, hueOf } from './hues.js';
+import { bodyLists } from './physics.js';
 import { walkers, solidGround, roomGround, navOf, navRuntime } from './nav.js';
 import { roomAt } from '../sector/map.js';
 import { musicTo, musicSprite } from './music.js';
@@ -60,6 +61,7 @@ function makeApi(scene, baker, S) {
   // an attached object goes where the other one goes: scripts move it from there, not in the world
   const par = rooms ? [] : parentsOf(scene.objects), loose = !rooms && attaches(scene), tied = loose || par.some(p => p >= 0), nameOf = o => scene.objects[o - 1]?.name;
   const place = (cx, o, n) => { if (typeof o === 'number' && par[o - 1] >= 0 && !loose) cx.fail(`"${nameOf(o)}" is attached to "${nameOf(par[o - 1] + 1)}" and goes with it. Use localPos and localRot to move it from there`, n); move(cx, o); };
+  const hasBody = (cx, o, n) => { if (typeof o === 'number' ? !scene.objects[o - 1]?.body : !scene.objects.some(q => q.body)) cx.fail(typeof o === 'number' ? `"${nameOf(o)}" has no Physics: turn it on in its Details` : 'No object has Physics: turn it on in the Details of one', n); };
   const local = list => ({ list, type: 'num', set(cx, o, v, n) { if (typeof o === 'number' && !(par[o - 1] >= 0) && !loose) cx.fail(`"${nameOf(o)}" is not attached to anything: use pos and rot`, n); move(cx, o); cx.emit(B.setItem(list, o, v)); } });
   const clipOf = (cx, o, a, n) => { // the number of an animation of this object
     const name = str(cx, a, 'The name of the animation'), has = i => scene.objects[i - 1]?.clips?.some(c => c.name === name), number = i => baker.attach.clips.get(i - 1)?.[name] || 0, all = scene.objects.map((q, i) => i + 1).filter(has);
@@ -277,6 +279,7 @@ function makeApi(scene, baker, S) {
         rx: prop('oRX', { moves: 2 }), ry: prop('oRY', { moves: 2 }), rz: prop('oRZ', { moves: 2 }), yaw: prop('oRY', { moves: 2 }), pitch: prop('oRX', { moves: 2 }), roll: prop('oRZ', { moves: 2 }),
         sx: prop('oSX', { moves: 1 }), sy: prop('oSY', { moves: 1 }), sz: prop('oSZ', { moves: 1 }),
         scale: { type: 'num', list: 'oSX', set(cx, o, v) { move(cx, o); if (!B.isLit(v) && v.op !== 'var') v = cx.spill(v); for (const l of ['oSX', 'oSY', 'oSZ']) cx.emit(B.setItem(l, o, v)); } },
+        ...Object.fromEntries(['X', 'Y', 'Z'].map(k => ['speed' + k, { list: 'oV' + k, type: 'num', get: (cx, o, n) => { hasBody(cx, o, n); return at('oV' + k, o); }, set: (cx, o, v, n) => { hasBody(cx, o, n); cx.emit(B.setItem('oV' + k, o, v)); } }])),
         intensity: prop('oPow', { moves: 1 }), moving: prop('oMove', {}), coloring: prop('oTint', {}),
         visible: { list: 'oVis', type: 'bool', set(cx, o, v) { move(cx, o); setVis(cx, o, v); } }, grounded: prop('oGround', { type: 'bool', readonly: true }),
         emitting: { type: 'bool', list: 'oPtB', get: (cx, o, n) => { needPart(cx, o, n); return B.eq(at('oPtB', o), 1e9); }, set(cx, o, v, n) { needPart(cx, o, n); call(cx, 'emitTo', [o, v]); } },
@@ -288,6 +291,8 @@ function makeApi(scene, baker, S) {
       },
       methods: {
         forward: method('moveForward', null, { moves: 1, label: 'forward' }), right: method('moveRight', null, { moves: 1, label: 'right' }),
+        physicsStep: { fn: (cx, o, a, n) => { place(cx, one(cx, o), n); call(cx, 'physicsStep', [cx.expr(o), ...cx.many(a)]); } },
+        push: { fn: (cx, o, a, n) => { const i = one(cx, o), v = cx.many(a); if (v.length !== 3) cx.fail('push() needs the speed to give along x, y and z: $Ball.push(0, 6, 0)', n); hasBody(cx, i, n); call(cx, 'push', [i, ...v]); } },
         slide: method('moveAndSlide', 'bool', { moves: 1, label: 'slide', hint: 'object.slide(dx, dy, dz)' }),
         walkTo: { type: 'bool', fn: (cx, o, a, n, want) => {
           if (a.length < 2 || a.length > 5 || (a.length < 4 && typeof a[0].value === 'number' && a[0].type === 'Literal')) cx.fail('walkTo() needs where to go, the speed and, if you want, how near to stop: self.walkTo($Player, 3, 1.2)', n);
@@ -386,6 +391,8 @@ function findWays(scene, baker, sector) {
     L.pX.forEach((x, i) => { const q = L.pTo[i] - 1; if (q < 0 || !L.pOpen[i] || L.pHalf[i] < w.r) return; const k = w.r + 0.35, s = L.sF; doors.push({ x: x - L.pNX[i] * k, z: L.pZ[i] - L.pNZ[i] * k, y: s[L.pSec[i] - 1], ax: x + L.pNX[i] * 0.4, az: L.pZ[i] + L.pNZ[i] * 0.4, tx: L.pX[q] - L.pNX[q] * k, tz: L.pZ[q] - L.pNZ[q] * k, ty: s[L.pSec[q] - 1] }); });
   } else ground = solidGround(L, C.NFIXED, w);
   if (!ground) ground = { lo: [0, 0], hi: [1, 1], step: 0.3, tall: 1, index() {}, spans: () => [] };
+  // who a walker goes around: solid things that can move, and the other walkers
+  const walks = o => (o.scripts || []).some(s => /\bwalkTo\s*\(/.test(sources[s.asset] || s.code || '')), crowd = scene.objects.flatMap((o, i) => walks(o) || (o.solid && (sector || L.oDyn[i])) ? [i + 1] : []); L.avO = crowd.length > 1 ? crowd : []; L.oAv = scene.objects.map(() => 0); C.CROWD = L.avO.length;
   const nav = navOf(ground, w.r, doors); Object.assign(L, nav.lists); L.oNav = scene.objects.map(() => 0); Object.assign(C, nav.consts); return nav;
 }
 
@@ -403,6 +410,7 @@ function compileOnce(list, hide, { titles, first = 1, controls, ui, skies, voice
     const baker = sector ? new SectorBaker(scene, { skies, at, shared, inPool: new Set(S.pool) }).bake() : new Baker(scene, { skies, at, hide, before, pictures, inPool: new Set([...S.pool, ...[...trees.values()].flat()]) }).bake(promoted); baker.consts.LIVES = mortal.size ? 1 : 0; if ((baker.walks = findWays(scene, baker, sector))) uses.walk = true;
     baker.consts.NSCREEN = ui.list.length; for (const [k, l] of [['motion', 'oMove'], ['colors', 'oTint']]) baker.lists[l] = scene.objects.some(o => o[k] || (k === 'motion' && o.cutscene)) ? scene.objects.map(() => 0) : [];
     const sing = soundLists(scene, voices, (name, o) => { if (!scene.assets?.sounds?.[name]) throw Object.assign(new Error(`"${o.name}" uses the sound "${name}", which does not exist`), { unit: o.name }); return uses.voice(name); }); Object.assign(baker.lists, sing.lists); Object.assign(baker.consts, sing.consts);
+    const body = bodyLists(scene); Object.assign(baker.lists, body.lists); Object.assign(baker.consts, body.consts);
     const hue = hueLists(hues, scene.assets, baker.hues); Object.assign(baker.lists, hue.lists); Object.assign(baker.consts, hue.consts);
     if (sector) shared = baker.shared; else before += baker.costumes.length;
     const cam = baker.set.camera; baker.lists.pool = S.pool;
@@ -428,7 +436,7 @@ function compileOnce(list, hide, { titles, first = 1, controls, ui, skies, voice
   cx.globalList('glyphs', font.glyphs, 'str'); cx.globalList('glyphAt', font.at); cx.globalList('strokeX', font.x); cx.globalList('strokeY', font.y);
   const camera = {}; for (const k of ['camX', 'camY', 'camZ', 'camYaw', 'camPitch', 'camFov', 'camFar']) { camera[k] = 'first ' + k in fixed ? fixed['first ' + k] : B.V('first ' + k); cx.globalVar(k, levels[first - 1].baker.consts['first ' + k]); }
   for (const k of ['dt', 'time', 'fps', 'restart']) cx.globalVar(k, 0); cx.globalVar('detail', 1); cx.globalVar('grain', 1); cx.globalVar('strain', 0); cx.globalVar('rest', 26); cx.globalVar('pace', 1); cx.globalVar('load', 0); cx.globalVar('took', 0); cx.globalVar('before', 0); cx.globalVar('found', 0); cx.globalVar('hurry', 1); cx.globalVar('yawWas', 0); cx.globalVar('onTop', 0);
-  const engine = cx.addUnit({ name: 'engine', prefix: '', src: (sector ? sectorRuntime : runtime) + saveRuntime + (uses.walk ? navRuntime(sector) : ''), runtime: true, api: { values: {}, calls: levels[0].api.runtime.calls, props: {}, methods: {} } });
+  const engine = cx.addUnit({ name: 'engine', prefix: '', src: (sector ? sectorRuntime : runtime) + saveRuntime + (uses.walk ? navRuntime(sector, levels.some(l => l.baker.consts.CROWD)) : ''), runtime: true, api: { values: {}, calls: levels[0].api.runtime.calls, props: {}, methods: {} } });
   if (cx.globals.has('camScene')) cx.globals.get('camScene').assigned = true; // only scripts write it: without this it would count as always 0
 
   // scripts: one specialised copy per object, so `self` is a compile-time constant

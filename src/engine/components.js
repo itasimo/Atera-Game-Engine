@@ -9,6 +9,7 @@ import { cameraCode, follows } from './camera.js';
 export const NEW_MOTION = { type: 'path', start: 'auto', points: [[0, 0, 4]], speed: 2, mode: 'once', smooth: true, face: true, clip: 'auto' };
 export const NEW_TRIGGER = { who: 'Player', once: false, key: '', actions: [], leave: [] };
 export { NEW_SOUND } from './sound.js';
+import { bodyCode } from './physics.js'; export { NEW_BODY } from './physics.js';
 export const NEW_COLORS = { list: ['#ff5050', '#5080ff'], every: 15, smooth: false, start: 'auto', loop: true };
 /** Kinds of actions, for triggers, buttons and the end of a movement: name → [label, what it asks]. */
 export const ACTIONS = {
@@ -176,18 +177,19 @@ function varsCode(o) {
 }
 /** The scene with one more script for each of these things. What moves goes first, and the machine last: it looks at how the object has moved. */
 export function withComponents(scene) {
-  const R = scene.type === 'sector' ? scene.map?.rooms || [] : [], some = scene.objects.some(o => o.motion || o.trigger || o.colors || o.machine || o.camera || o.vars?.length) || R.some(r => r.colors) || scene.scripts?.length; if (!some) return scene;
+  const R = scene.type === 'sector' ? scene.map?.rooms || [] : [], some = scene.objects.some(o => o.motion || o.trigger || o.colors || o.machine || o.camera || o.body || o.vars?.length) || R.some(r => r.colors) || scene.scripts?.length; if (!some) return scene;
   const scripts = { ...scene.assets?.scripts }, sector = scene.type === 'sector', parents = sector ? scene.objects.map(() => -1) : parentsOf(scene.objects), by = new Map(scene.objects.map(o => [o.id, o])), nameOf = id => by.get(id)?.name ?? (String(id).startsWith('room:') ? R.find(r => 'room:' + r.id === id)?.colors && 'Colors of ' + R.find(r => 'room:' + r.id === id).name : null);
   const add = (o, what, src) => { const n = `${what} of ${o.name}`; scripts[n] = tidy(src); return { asset: n, props: {} }; };
   const cam0 = scene.objects.find(o => o.camera && o.camera.view !== 'scene' && o.camera.start !== false), seen = new Set(scene.objects.filter(o => follows(o.camera)).map(o => o.camera.target));
   const objects = scene.objects.map((o, i) => {
     if (seen.has(o.id) && o.area === undefined) o = { ...o, area: 'always' }; // who the camera follows is never put away with its zone
-    if (!(o.motion || o.trigger || o.colors || o.machine || o.camera || o.vars?.length)) return o; const first = [], last = [], film = o.camera?.view === 'scene';
+    if (!(o.motion || o.trigger || o.colors || o.machine || o.camera || o.body || o.vars?.length)) return o; const first = [], last = [], film = o.camera?.view === 'scene';
     if (o.vars?.length) first.push({ ...add(o, 'Properties', varsCode(o)), props: Object.fromEntries(o.vars.map(v => [v.name, v.value])) });
     if (o.motion && !film) first.push(add(o, 'Movement', motionCode(o, { ...NEW_MOTION, ...o.motion }, parents[i] >= 0, nameOf))); if (o.trigger) last.push(add(o, 'Trigger', triggerCode(o, { ...NEW_TRIGGER, ...o.trigger }, scene, nameOf)));
+    if (o.body) { if (parents[i] >= 0) wrong(o, 'it is attached to something, so it cannot have Physics'); last.push(add(o, 'Physics', bodyCode(o.body))); }
     if (o.colors && !sector) last.push(add(o, 'Colors', colorCode(o, o.colors))); if (o.machine) last.push(add(o, 'States', machineCode(o, o.machine, sector)));
     if (o.camera) last.push({ ...add(o, 'Camera', cameraCode(o, scene, nameOf, film ? actionCode(o.camera.then, nameOf) : '', o === cam0)), late: true });
-    return { ...o, ...(o.camera && !sector && { mobility: 'movable' }), ...(film && { cutscene: true, area: 'always', always: o.camera.pause !== false }), scripts: [...first, ...(o.scripts || []), ...last] };
+    return { ...o, ...(o.camera && !sector && { mobility: 'movable' }), ...(o.body && { solid: true, ...(!sector && { mobility: 'movable' }) }), ...(film && { cutscene: true, area: 'always', always: o.camera.pause !== false }), scripts: [...first, ...(o.scripts || []), ...last] };
   });
   // rooms have no scripts: an object without a look does it for them
   const thing = (name, extra) => ({ id: 'made ' + name, name, tag: '', ...(sector ? { picture: 'none' } : { mesh: 'empty' }), x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0, sx: 1, sy: 1, sz: 1, visible: true, scripts: [], ...extra });

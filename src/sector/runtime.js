@@ -15,13 +15,14 @@ import { reachSector } from '../engine/camera.js';
 import { soundRuntime } from '../engine/sound.js';
 import { hueRuntime } from '../engine/hues.js';
 import { particleRuntime } from '../engine/particles.js';
+import { physicsRuntime } from '../engine/physics.js';
 
 /** Functions of the polygon engine that work here as they are. */
 const grab = name => { const L = base.split('\n'), i = L.findIndex(l => l.startsWith(`function ${name}(`)); return L.slice(i, L[i].endsWith('}') ? i + 1 : L.indexOf('}', i) + 1).join('\n'); };
 const hudVars = ['let hudN', 'let folO'].map(k => base.split('\n').find(l => l.startsWith(k))).join('\n');
 
 // a room that is put away is closed like a door: nothing looks or walks into it
-export default [zoneRuntime('if (on) $put(sC, p, $at(zC, p)); else { $put(zC, p, $at(sC, p)); $put(sC, p, $at(sF, p)); }', 'zDirty = 1;'), skyRuntime, uiRuntime, soundRuntime, hueRuntime('if (w == 1) $put(sFM, f, c); else if (w == 2) $put(sCM, f, c); else $put(sWM, f, c);'), particleRuntime(true), String.raw`
+export default [zoneRuntime('if (on) $put(sC, p, $at(zC, p)); else { $put(zC, p, $at(sC, p)); $put(sC, p, $at(sF, p)); }', 'zDirty = 1;'), skyRuntime, uiRuntime, soundRuntime, hueRuntime('if (w == 1) $put(sFM, f, c); else if (w == 2) $put(sCM, f, c); else $put(sWM, f, c);'), particleRuntime(true), physicsRuntime(true), String.raw`
 let eyeX = 0, eyeZ = 0; // the camera of the current view, never exactly on the border of a cell: from there nobody could tell which side is seen
 let F = 0, DIMF = 0, hor = 0, W = 3, wc = 0, ws = 0, cy = 0, sy_ = 0;
 let RH = 6, HALF = 3, ROWS = 60; // floors and ceilings: height of a row, in pixels
@@ -39,6 +40,7 @@ function gather() {
 
 function reset() {
   folO = 0;
+  if (BODIES) physicsReset();
   for (let i = 1; i <= NOBJ; i++) {
     $put(oX, i, $at(iX, i)); $put(oY, i, $at(iY, i)); $put(oZ, i, $at(iZ, i));
     $put(oRX, i, $at(iRX, i)); $put(oRY, i, $at(iRY, i)); $put(oRZ, i, $at(iRZ, i));
@@ -813,7 +815,9 @@ function moveAndSlide(o, dx, dy, dz) {
         const px = $at(oX, o) - $at(oX, s), pz = $at(oZ, o) - $at(oZ, s), k = r + $at(oSX, s) * 0.5;
         if (Math.abs(px) < k) if (Math.abs(pz) < k) if ($at(oY, o) < $at(oY, s) + $at(oSY, s)) if ($at(oY, s) < $at(oY, o) + tall) {
           const d = Math.sqrt(px * px + pz * pz);
-          if (d < k) if (d > 0.0001) { hit_ = 1; $put(oX, o, $at(oX, s) + px * k / d); $put(oZ, o, $at(oZ, s) + pz * k / d); }
+          if (d < k) if (d > 0.0001) { hit_ = 1;
+            if (BODIES) if ($at(oBody, s)) { const w = -(mx * px + mz * pz) / d * n; if (w > 0) { $put(oKX, s, -px * w / d); $put(oKZ, s, -pz * w / d); } }
+            $put(oX, o, $at(oX, s) + px * k / d); $put(oZ, o, $at(oZ, s) + pz * k / d); }
         }
       }
     }

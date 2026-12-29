@@ -110,8 +110,47 @@ function build(G, r, doors, cs) {
   return { lists: L, consts: { NAVW: W, NAVH: H, NAVC: R3(cs), NAVX: R3(X0), NAVZ: R3(Z0) }, regions, find, heightIn, cell: cs };
 }
 
+/** Around who is in the way: the others that walk, and solid things that can move. Only where there is ground to walk on. */
+const around = sector => {
+  const half = i => sector ? `$at(oSX, ${i}) * 0.5` : `$at(hX, ${i}) * $at(oSX, ${i})`;
+  return `
+let stX = 0, stZ = 0;
+/** Is this among the places where a walker can be? */
+function standsAt(x, y, z) {
+  navFind(x, y, z);
+  let ok = 0;
+  if (navAt > 0) if (x > $at(navA, navAt) - NAVC * 0.6) if (x < $at(navB, navAt) + NAVC * 0.6) if (z > $at(navC, navAt) - NAVC * 0.6) if (z < $at(navD, navAt) + NAVC * 0.6) if (Math.abs(y - $at(navH, navAt) - $at(navSX, navAt) * x - $at(navSZ, navAt) * z) < 0.7) ok = 1;
+  return ok;
+}
+/** x, z: where it wants to go in the end. ux, uz: the way it goes now. Leaves in stX, stZ another way, or 0. */
+function goAround(o, x, z, y, ux, uz) {
+  const ox = $at(oX, o), oz = $at(oZ, o), mine = ${half('o')} + 0.12;
+  let best = 2.5, who = 0, side = 0, wide = 0;
+  stX = 0; stZ = 0;
+  for (let i = 1; i <= CROWD; i++) {
+    const s = $at(avO, i), px = $at(oX, s) - ox, pz = $at(oZ, s) - oz, f = px * ux + pz * uz;
+    if (f > 0) if (f - ${half('s')} < best) if (s != o) if ($at(oVis, s)) {
+      const w = px * uz - pz * ux, r = ${sector ? `mine + ${half('s')}` : `(mine + ${half('s')}) * (Math.abs(ux) + Math.abs(uz))`};
+      // not what it is going to
+      if (Math.abs(w) < r) if (Math.abs(y - $at(oY, s)) < 2) if (Math.abs(x - $at(oX, s)) + Math.abs(z - $at(oZ, s)) > 0.3) { best = f - ${half('s')}; who = s; side = w; wide = r; }
+    }
+  }
+  if (who == 0) $put(oAv, o, 0);
+  else {
+    // the same side as before, if it is still about the same one
+    let go = 1;
+    if (Math.abs($at(oAv, o)) == who) { if ($at(oAv, o) < 0) go = -1; } else if (side > 0) go = -1;
+    const cx = $at(oX, who), cz = $at(oZ, who), rx = uz * wide, rz = -ux * wide;
+    if (standsAt(cx + rx * go, y, cz + rz * go) == 0) { go = -go; if (standsAt(cx + rx * go, y, cz + rz * go) == 0) go = 0; }
+    $put(oAv, o, go * who);
+    if (go != 0) { stX = cx + rx * go - ox; stZ = cz + rz * go - oz; }
+  }
+}
+`;
+};
+
 /** The part of the game. feet, tall: how each engine tells them. */
-export const navRuntime = sector => `
+export const navRuntime = (sector, crowd) => `${crowd ? around(sector) : ''}
 let navAt = 0;
 /** The rectangle under a point. */
 function navFind(x, y, z) {
@@ -180,12 +219,18 @@ function walkTo(o, x, y, z, speed, near) {
     const d = Math.sqrt(gx * gx + gz * gz);
     if (d > 0.001) {
       k = speed * dt / d;
-      if (k > 1) k = 1;
+      if (k > 1) k = 1;${crowd ? `
+      if (CROWD) {
+        goAround(o, x, z, oy, gx / d, gz / d);
+        if (stX != 0 || stZ != 0) { gx = stX; gz = stZ; k = speed * dt / Math.sqrt(gx * gx + gz * gz); }
+      }` : ''}
       const turn = ($atan2(gx, gz) - $at(oRY, o) + 540) % 360 - 180, most = 540 * dt;
       if (turn > most) $put(oRY, o, $at(oRY, o) + most); else if (turn < -most) $put(oRY, o, $at(oRY, o) - most); else $put(oRY, o, $at(oRY, o) + turn);
     }
   }
-  moveAndSlide(o, gx * k, -7 * dt, gz * k);
+  moveAndSlide(o, gx * k, -7 * dt, gz * k);${crowd ? `
+  // it does not get on: after a while, the other side
+  if (CROWD) if ($at(oAv, o) != 0) if (Math.abs($at(oX, o) - ox) + Math.abs($at(oZ, o) - oz) < (Math.abs(gx) + Math.abs(gz)) * k * 0.3) if (Math.random() < 0.1) $put(oAv, o, 0 - $at(oAv, o));` : ''}
   return there;
 }
 `;

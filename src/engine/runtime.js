@@ -20,9 +20,10 @@ import { soundRuntime } from './sound.js';
 import { hueRuntime } from './hues.js';
 import { spriteRuntime } from './sprites.js';
 import { particleRuntime } from './particles.js';
+import { physicsRuntime, turnRuntime } from './physics.js';
 
 // movable objects of zones that are away are not even looked at
-export default zoneRuntime('$put(tOff, p, 1 - on);', 'zDirty = 1;').replace(/function setCeiling[^]*$/, '') + attachRuntime + skyRuntime + uiRuntime + reachPolygon + soundRuntime + hueRuntime('if (w == 0) $put(shade, f, c); else if (w == 1) $put(fmat, f, c); else if (w == 2) $put(kImp, f, c); else $put(oImp, f, c);') + spriteRuntime + particleRuntime(false) + String.raw`
+export default zoneRuntime('$put(tOff, p, 1 - on);', 'zDirty = 1;').replace(/function setCeiling[^]*$/, '') + attachRuntime + turnRuntime + physicsRuntime(false) + skyRuntime + uiRuntime + reachPolygon + soundRuntime + hueRuntime('if (w == 0) $put(shade, f, c); else if (w == 1) $put(fmat, f, c); else if (w == 2) $put(kImp, f, c); else $put(oImp, f, c);') + spriteRuntime + particleRuntime(false) + String.raw`
 let F = 0, near = 0;
 let m1 = 0, m3 = 0, m4 = 0, m5 = 0, m6 = 0, m7 = 0, m8 = 0, m9 = 0;
 let a1 = 0, a2 = 0, a3 = 0, a4 = 0, a5 = 0, a6 = 0, a7 = 0, a8 = 0, a9 = 0, b1 = 0, b2 = 0, b3 = 0;
@@ -53,6 +54,8 @@ function reset() {
   for (let i = 1; i <= NB; i++) $put(bucket, i, 0);
   for (let i = 1; i <= tHas.length; i++) $put(tHas, i, 0);
   if (ZONES) { for (let i = 1; i <= tOff.length; i++) $put(tOff, i, 0); zoneReset(); zDirty = 1; }
+  if (BODIES) physicsReset();
+  if (TURNS) for (let i = 1; i <= tuS.length; i++) $put(tuS, i, 0);
   if (SKY) skyReset();
   if (ATT) attachReset();
   if (VOICES) soundReset();
@@ -1337,6 +1340,7 @@ function spawnCopy(first, n, x, y, z, yaw) {
   $put(oRX, o, $at(iRX, o)); $put(oRY, o, yaw); $put(oRZ, o, $at(iRZ, o));
   $put(oSX, o, $at(iSX, o)); $put(oSY, o, $at(iSY, o)); $put(oSZ, o, $at(iSZ, o));
   $put(oMat, o, 0); $put(oGround, o, 0); $put(oVis, o, 1); $put(oLive, o, 2);
+  if (BODIES) { $put(oVX, o, 0); $put(oVY, o, 0); $put(oVZ, o, 0); $put(oKX, o, 0); $put(oKZ, o, 0); }
   if (NCLIP) $put(aClip, o, 0);
   if (SPRITES) $put(oPic, o, $at(iPic, o));
   if (PARTS) if ($at(oPt, o) > 0) { $put(oPtV, o, 1); $put(oPtC, o, -1); partsBegin(o, time * 30); }
@@ -1390,7 +1394,7 @@ function blocked(o) {
   return r;
 }
 /** After moving by d along x or z: climb what is low or not too steep, and stop against the rest. */
-function solveSide(list, half, off, scale, o, d, axis, step) {
+function solveSide(list, half, off, scale, o, d, axis, step, kick) {
   "inline";
   let hit = 0;
   for (let i = 1; i <= near_ids.length; i++) {
@@ -1399,6 +1403,7 @@ function solveSide(list, half, off, scale, o, d, axis, step) {
       let climb = step, slanted = 0;
       in_ = 1;
       if (SLOPES) if ($at(sN, s)) { span(s, o, 2); slanted = 1; if (flat_ > STEEP) climb += Math.abs(d) * CLIMB + 0.001; else climb = 0; }
+      if (BODIES) if ($at(oBody, s)) climb = 0; // it is pushed, not climbed
       if (in_) {
         const y = $at(oY, o);
         let top = to_;
@@ -1410,6 +1415,7 @@ function solveSide(list, half, off, scale, o, d, axis, step) {
           if (blocked(o)) { up = 0; top = high_ - $at(cY, o) * $at(oSY, o); if (top - y < climb) { $put(oY, o, top); if (blocked(o) == 0) up = 1; } if (up == 0) $put(oY, o, y); } }
         if (up == 0) {
           hit = 1;
+          if (BODIES) if ($at(oBody, s)) if (d != 0) $put(kick, s, d);
           if (slanted) { span(s, o, axis); if (d > 0) $put(list, o, from_ - $at(off, o) * $at(scale, o)); else $put(list, o, to_ - $at(off, o) * $at(scale, o)); }
           else {
             const e = $at(half, o) * $at(scale, o) + $at(half, s) * $at(scale, s);
@@ -1479,13 +1485,22 @@ function moveAndSlide(o, dx, dy, dz) {
     }
     $repeat(n, () => { i += 1; const s = $at(solIn, i); meets(s, o, x, y, z, rx, ry, rz); });
   }
-  for (let i = 1; i <= NMOVE; i++) { const s = $at(solMove, i); meets(s, o, x, y, z, rx, ry, rz); }
+  if (TURNS) {
+    $put(tuS, o, 1); // what moves like this is an upright box for the others too
+    for (let i = 1; i <= NMOVE; i++) {
+      const s = $at(solMove, i);
+      if ($at(tuN, s) > 0 && $at(tuS, s) == 0 && Math.abs($at(oRX, s)) + Math.abs($at(oRY, s)) + Math.abs($at(oRZ, s)) > 0) meetsTurned(s, o, x, y, z, rx, ry, rz);
+      else meets(s, o, x, y, z, rx, ry, rz);
+    }
+    if (turned_ids.length > 0) turnedIn();
+  } else for (let i = 1; i <= NMOVE; i++) { const s = $at(solMove, i); meets(s, o, x, y, z, rx, ry, rz); }
   let hits = 0;
-  $put(oX, o, $at(oX, o) + dx); if (near_ids.length > 0) hits += solveSide(oX, hX, cX, oSX, o, dx, 1, step);
-  $put(oZ, o, $at(oZ, o) + dz); if (near_ids.length > 0) hits += solveSide(oZ, hZ, cZ, oSZ, o, dz, 3, step);
+  $put(oX, o, $at(oX, o) + dx); if (near_ids.length > 0) hits += solveSide(oX, hX, cX, oSX, o, dx, 1, step, oKX);
+  $put(oZ, o, $at(oZ, o) + dz); if (near_ids.length > 0) hits += solveSide(oZ, hZ, cZ, oSZ, o, dz, 3, step, oKZ);
   $put(oY, o, $at(oY, o) + dy - stay);
   let floor = 0;
   if (near_ids.length > 0) floor = solveUp(o, dy);
+  if (TURNS) if (turned_ids.length > 0) turnedOut();
   if (floor == 0) if (stay) $put(oY, o, $at(oY, o) + stay);
   hits += floor;
   $put(oGround, o, 0);

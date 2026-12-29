@@ -3,7 +3,7 @@ import { h, icon, menu, num } from './dom.js';
 import { S, commit, emit, levels } from './state.js';
 import { field, check, choose, pick, typed, text, number, note, button, remove, sec, colorInput } from './fields.js';
 import { sortable } from './drag.js';
-import { ACTIONS, NEW_SOUND, NEW_MOTION, NEW_TRIGGER, NEW_COLORS, newMachine } from '../engine/components.js';
+import { ACTIONS, NEW_BODY, NEW_SOUND, NEW_MOTION, NEW_TRIGGER, NEW_COLORS, newMachine } from '../engine/components.js';
 import { SKIES } from '../engine/sky.js';
 import { hueNames } from './textures.js';
 
@@ -44,6 +44,14 @@ export function movement(o, view) {
   return sec('Movement', kind, ...more, choose('Starts', m.start, [['auto', 'With the game'], ['wait', 'When a trigger or a script says so']], v => put('start', v)),
     ['path', 'follow'].includes(m.type) && !sector() && o.clips?.length && !o.machine ? choose('Animation', m.clip ?? 'auto', [['auto', 'Walk or run, by itself'], ['', 'None'], ...clips], v => put('clip', v)) : null, o.machine && ['path', 'follow'].includes(m.type) ? note('Its state machine chooses the animation.') : null,
     ...(m.type === 'path' && m.mode === 'once' ? [note(h('b', {}, 'When it arrives')), ...actionList(m.then ||= [])] : []), note(`In a script: $"${o.name}".startMotion(), .stopMotion()`));
+}
+
+// ---------------------------------------------------------------- physics
+export function physics(o) {
+  const b = o.body && Object.assign(o.body, { ...NEW_BODY, ...o.body }), put = (k, v) => { b[k] = v; commit(o.id + 'body' + k); };
+  const on = check('Falls and can be pushed', !!b, v => { if (v) { o.body = { ...NEW_BODY }; o.solid = true; if (!sector()) o.mobility = 'movable'; } else delete o.body; save(); }); if (!b) return sec('Physics', on);
+  return sec('Physics', on, number('Easy to push', b.push, v => put('push', v), { step: 0.1, min: 0, max: 1 }), number('Bounce', b.bounce, v => put('bounce', v), { step: 0.1, min: 0, max: 1 }), number('Grip', b.grip, v => put('grip', v), { step: 0.1, min: 0, max: 1 }), number('Gravity', b.gravity, v => put('gravity', v), { step: 0.1, min: -1, max: 4 }), sector() ? null : check('Rolls', b.rolls, v => put('rolls', v)),
+    note('Who walks into it pushes it. Easy to push: 0 is a rock, 1 takes all the speed. Grip: how soon it stops on the ground, 0 is ice.'), note(`In a script: $"${o.name}".push(0, 6, 0) throws it, .speedX, .speedY and .speedZ are its speed.`));
 }
 
 // ---------------------------------------------------------------- sound

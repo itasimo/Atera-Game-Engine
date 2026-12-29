@@ -42,7 +42,7 @@ export function find(list, match, what) {
 }
 
 // ---------------------------------------------------------------- objects
-const BOTH = ['id', 'name', 'tag', 'x', 'y', 'z', 'ry', 'sx', 'sy', 'solid', 'visible', 'scripts', 'vars', 'picture', 'glow', 'castShadow', 'atStart', 'copies', 'rx', 'light', 'particles', 'sound', 'motion', 'trigger', 'colors', 'machine', 'area', 'hiddenInEditor', 'camera'];
+const BOTH = ['id', 'name', 'tag', 'x', 'y', 'z', 'ry', 'sx', 'sy', 'solid', 'visible', 'scripts', 'vars', 'picture', 'glow', 'castShadow', 'atStart', 'copies', 'rx', 'light', 'particles', 'sound', 'motion', 'trigger', 'colors', 'machine', 'body', 'area', 'hiddenInEditor', 'camera'];
 const KNOWN = { polygon: new Set([...BOTH, 'mesh', 'rz', 'sz', 'color', 'texture', 'textureSize', 'overrideColor', 'doubleSided', 'mobility', 'layer', 'bake', 'maxFace', 'material', 'parent', 'clips', 'zone', 'prefab', 'part']), sector: new Set([...BOTH, 'sz']) };
 const LOOK = ['color', 'texture', 'textureSize', 'glow', 'doubleSided'];
 const learn = s => { const k = KNOWN[s.type]; for (const d of [s, ...(s.levels || []).map(l => l.data).filter(Boolean)]) for (const o of d.objects) for (const n in o) k.add(n); return k; };

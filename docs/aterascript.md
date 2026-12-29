@@ -385,7 +385,7 @@ on update {
 }
 ```
 
-- All the ways are worked out at export, so in the game it costs little more than walking straight. That also means it only knows what stays where it is: *Solid* static objects in Polygon 3D, rooms in Sector 3D. Movable objects and other walkers stop it, but it does not go around them.
+- All the ways are worked out at export, so in the game it costs little more than walking straight. That also means it only knows what stays where it is: *Solid* static objects in Polygon 3D, rooms in Sector 3D. Other walkers, and *Solid* objects that can move, are not in the ways: when one of them is in front, it steps aside and goes around, if there is ground there.
 - In Sector 3D a room whose ceiling is changed by a script counts as open: who arrives at a closed door waits in front of it. Portals count if they are open when the game starts.
 - If there is no way, it stays where it is. It never jumps, but it goes down from heights of up to 3 units.
 - The ways are as wide as the largest object that uses `walkTo` in the level. If one is very big, it closes narrow passages to all of them.
@@ -393,7 +393,16 @@ on update {
 
 - **Ramps**: use the *Ramp* shape, or tilt a box. Up to 50° it can be walked, up and down, without leaving the ground; steeper ones are walls, and what falls on them slides down.
 - **Steps** up to 0.3 units, and at most a quarter of its height, are climbed while on the ground.
-- Static solid objects with at most 8 slanted sides, such as ramps, pyramids, cylinders, cones, and tilted or turned boxes, collide with their real shape. Balls, hollow meshes and all movable objects collide as the box around them. What moves is always an upright box, whatever its rotation.
+- Static solid objects with at most 8 slanted sides, such as ramps, pyramids, cylinders, cones, and tilted or turned boxes, collide with their real shape. Balls and hollow meshes collide as the box around them. Movable solid objects also collide with their real shape while they are turned, such as a door that opens or a plank that tilts. Only what moves with `slide`, `walkTo` or *Physics* is always an upright box, whatever its rotation.
+
+**Physics**: *Details > Physics > Falls and can be pushed*, without a script. The object falls, bounces, stops with some grip, is pushed by who walks into it, and pushes the others like it. *Easy to push* goes from 0 (a rock) to 1 (it takes all the speed), *Grip* 0 is ice, and *Rolls* turns a ball while it goes.
+
+```
+on update { if self.touches($Ball) { $Ball.push(sin(self.yaw) * 8, 5, cos(self.yaw) * 8) } }  // a kick
+```
+
+- `object.push(x, y, z)` adds a speed, in units a second. `object.speedX`, `.speedY` and `.speedZ` can be read and changed.
+- It is simple on purpose: boxes do not tip over, and what lies on something that goes sideways stays where it is. A thing at rest costs almost nothing.
 
 The full list of functions is next to the code editor, and in [`src/lang/api.js`](../src/lang/api.js).
 

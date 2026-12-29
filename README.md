@@ -28,6 +28,8 @@ A desktop 3D game editor that exports to **vanilla Scratch** (not TurboWarp). Bu
 - **Editing**: groups, selection of many objects, prefabs (change one copy and all the others change, in every level), and an automatic copy of what is not saved.
 - **On Scratch**: save codes, cloud records and a leaderboard, and controls on the screen for phones and tablets.
 
+- **Physics**: things that fall, bounce, roll and are pushed; solid things that turn collide with their real shape; enemies go around each other. Nothing is paid by games that do not use it.
+- **Music editor**: notes on a grid for eight instruments, played in the background of the game.
 - **AI assistants**: an [MCP server](docs/mcp.md) lets Claude and other programs build a project, write its scripts, look at it from any point, play it and export it. It is installed with the app. The editor shows their changes as they arrive.
 
 There are two types of project, chosen when you create one:
