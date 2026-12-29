@@ -79,7 +79,7 @@ export function buildProject(program, assets, meta = {}) {
     extensions: ['pen'],
     meta: { semver: '3.0.0', vm: '0.2.0', agent: 'Atera Game Engine' }
   };
-  return { json, files, blockCount: Object.keys(w.blocks).length + others.reduce((n, s) => n + Object.keys(s.blocks).length, 0) };
+  return { json, files, marks: w.marks, blockCount: Object.keys(w.blocks).length + others.reduce((n, s) => n + Object.keys(s.blocks).length, 0) };
 }
 
 export function packSb3(project) {

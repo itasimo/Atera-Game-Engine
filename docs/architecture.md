@@ -108,4 +108,5 @@ It is one option, in *World Settings > Rendering*. Turning it off removes all of
 - `node bench/variety.mjs 401 408 adapt turn` makes random games and counts blocks and pen movements in the real Scratch VM, so the result does not depend on what else the PC is doing. Add `sector` for the other type. The numbers are the seeds: use some that were never looked at.
 - `node bench/particles.mjs` does the same for each ready-made emitter.
 - `bench/index.html` measures the time in a browser, with the renderer of Scratch.
+- The tab Performance of the editor (`src/editor/profile.js`) says where the time of each frame goes. In the engine, `$phase('walls', s)` names the block that comes after it, and adds no block to the export: the compiler gives the list of the named blocks beside the project. While the tab is open, the player reads the clock when the VM gets to one of them, in one frame of three. The other two say how long a frame takes without measuring, and the numbers are scaled to that.
 - `npm test` compiles small programs and games, runs them in the Scratch VM and compares the results.

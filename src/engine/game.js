@@ -132,6 +132,8 @@ function makeApi(scene, baker, S) {
     $goto: { fn: (cx, a) => { const [x, y] = cx.many(a); cx.emit(B.stack('motion_gotoxy', { X: x, Y: y })); } },
     $sety: { fn: (cx, a) => { cx.emit(B.stack('motion_sety', { Y: cx.expr(a[0]) })); } },
     $down: { fn: cx => { cx.emit(pen('penDown')); } }, $up: { fn: cx => { cx.emit(pen('penUp')); } }, $clear: { fn: cx => { cx.emit(pen('clear')); } },
+    // $phase('walls', s): from here on the time is of the walls, of the thing whose number is in the variable s. No block is made: see src/editor/profile.js
+    $phase: { fn: (cx, a) => { const v = a[1] && cx.expr(a[1]); cx.emit({ op: 'phase', name: a[0].value, v: v?.op === 'var' ? v.name : '' }); } },
     $size: { fn: (cx, a) => { cx.emit(pen('setPenSizeTo', { SIZE: cx.expr(a[0]) })); } },
     // the "set pen color to" block fed with a reporter: takes a decimal RGB number
     $color: { fn: (cx, a) => { cx.emit(pen('setPenColorToColor', { COLOR: cx.expr(a[0]) })); } },
@@ -598,10 +600,11 @@ export function buildGame(project, { quick = false, first = 1 } = {}) {
     { spriteName: 'Game', comment: `${project.name || 'Game'}\n\nMade with Atera Game Engine.\nThe blocks are generated: edit the game in Atera and export it again.\n\nThe engine is in the sprite "Game". It has thousands of blocks: when you select it, Scratch stops answering for up to a minute.` });
   const at = Math.min(project.level ?? 0, bakers.length - 1), baker = bakers[at];
   p.walks = levels.map(l => l.baker.walks); p.stats = { blocks: p.blockCount, faces: sum(b => b.nearFaces), lodFaces: sum(b => b.consts.NF - b.nearFaces), vertices: sum(b => b.consts.NV), objects: list.reduce((n, l) => n + l.real, 0), copies: list.reduce((n, l) => n + l.scene.objects.length - l.real, 0), materials: sum(b => b.mats.size), promoted: list.flatMap(l => [...l.promoted].map(i => l.scene.objects[i - 1].name)), hidden: baker.pvs ? 1 - baker.pvs.drawn : 0, levels: levels.length };
+  if (!quick) p.parts = { marks: p.marks, levels: levels.map((l, i) => ({ title: i ? titles[i] + '/' : '', objects: l.scene.objects.map(o => o.name), rooms: sector ? l.scene.map.rooms.map(r => r.name) : null, faces: l.baker.owners || null })) };
   p.pvs = baker.pvs; p.records = baker.records;
   p.made = { said: early.said, images: early.images, textures: early.textures }; p.stats.placed = early.placed;
   p.baked = baker.view; // of the level that is open in the editor
   p.stats.warnings = bakers.flatMap((b, i) => (b.warnings || []).map(w => levels.length > 1 ? `${titles[i]}: ${w}` : w)); p.stats.stamps = sector ? bakers[0].pictures : sum(b => b.pictures); p.stats.lamps = levels.flatMap(l => l.baker.lamps.map(i => l.scene.objects[i].name));
   return p;
 }
-export const exportSb3 = (scene, opt) => { const p = buildGame(scene, opt); return { data: packSb3(p), stats: p.stats, baked: p.baked, made: p.made }; };
+export const exportSb3 = (scene, opt) => { const p = buildGame(scene, opt); return { data: packSb3(p), stats: p.stats, baked: p.baked, made: p.made, parts: p.parts }; };

@@ -233,7 +233,7 @@ export class Baker {
     const F0 = 240 / Math.tan(this.set.camera.fov * Math.PI / 360), extra = [], solid = [], distant = [];
     L.pQ0 = []; L.pQN = []; L.pV0 = []; L.pVN = [];
     const GEO = ['oT0', 'oTN', 'oQ0', 'oQN', 'oV0', 'oVN', 'oP0', 'oPN'], geo = Object.fromEntries(GEO.map(k => [k, []]));
-    this.faceAt = new Map();
+    this.faceAt = new Map(); this.owners = []; // by face: the number of its object
     const emit = (o, dyn, verts, faces, to, view, map) => {
       const V0 = L.vx.length, used = new Map();
       const at = i => { if (!used.has(i)) { used.set(i, L.vx.length + 1); const v = verts[i]; add('vx', R3(v[0])); add('vy', R3(v[1])); add('vz', R3(v[2])); } return used.get(i); };
@@ -242,7 +242,7 @@ export class Baker {
         const hex = f.color && !o.overrideColor ? f.color : o.color || '#c8c8c8';
         const tex = map && o.tex, uv = tex && map(f.v.map(i => verts[i]), n);
         const w = f.v.slice().reverse().map(at); // counter-clockwise on screen
-        add('fa', w[0]); add('fb', w[1]); add('fc', w[2]); add('fd', w[3] || 0); this.faceAt.set(f, L.fa.length);
+        add('fa', w[0]); add('fb', w[1]); add('fc', w[2]); add('fd', w[3] || 0); this.faceAt.set(f, L.fa.length); this.owners[L.fa.length - 1] = objs.indexOf(o) + 1;
         add('fnx', R3(n[0])); add('fny', R3(n[1])); add('fnz', R3(n[2])); add('fnd', R3(dot(n, c)));
         if (dyn) { if (o.hue) this.hues.push({ name: o.hue.name, at: L.fa.length, what: 1, cols: o.hue.list.map(c => this.material(c, o.glow) + this.mid) }); add('fmat', this.material(hex, o.glow) + this.mid); add('shade', 0); if (tex) L.tex[L.fa.length - 1] = tx.add(L.fa.length, uv.slice().reverse(), tex, o.textureSize || 1, tx.palette(['live', tex.name, o.glow, ...tex.colors].join(), () => tex.colors.map(c => this.material(c, o.glow) + this.mid))); }
         else { const alb = rgb(hex), lum = tex ? light32(f.rgb) : f.rgb, lit = alb.map((v, k) => v * lum[k]); if (tex) L.tex[L.fa.length - 1] = tx.add(L.fa.length, uv.slice().reverse(), tex, o.textureSize || 1, tx.palette([tex.name, ...lum, ...tex.colors].join(), () => tex.colors.map(c => this.lit(rgb(c).map((v, k) => v * lum[k]))))); if (o.hue) this.hues.push({ name: o.hue.name, at: L.fa.length, what: 0, cols: o.hue.list.map(c => this.lit(rgb(c).map((v, k) => v * f.rgb[k]))) }); add('fmat', 0); this.look[L.fa.length] = { lit, alb: o.glow ? [0, 0, 0] : alb }; add('shade', this.lit(lit)); view?.faces.push({ v: f.v, rgb: lit.map(v => Math.min(255, v)), alb: o.glow ? [0, 0, 0] : alb, ...((tex || o.hue) && { uv: uv || f.v.map(() => [0.5, 0.5]), light: f.rgb, glow: !!o.glow }) }); }

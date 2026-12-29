@@ -29,6 +29,7 @@ import { prefs, setPrefs, onPrefs } from './prefs.js';
 import { openSettings, PAGES, STEPS } from './settings.js';
 import { palette } from './palette.js';
 import { watched, say, meant } from './live.js';
+import { Profiler, smooth, advice } from './profile.js';
 import { Names, searchText, rowOf } from '../lang/names.js';
 import { levelNames } from '../engine/levels.js';
 import { thumbnails, meshThumb } from './thumbs.js';
@@ -131,7 +132,7 @@ async function play() {
   const p = new Player(canvas, watches);
   try { await p.load(r.data); } catch (e) { starting = false; p.stop(); stop(); console.error(e); return toast('The Scratch player could not start: ' + (e.message || e), true); }
   if (!starting) return p.stop(); // stopped while loading
-  starting = false; player = p; document.activeElement?.blur?.(); p.start(); logs.splice(0, logs.length, ...logs.filter(l => l.kind !== 'game')); toolbar();
+  starting = false; player = p; p.parts = r.parts; perf.now = null; perfRows(); document.activeElement?.blur?.(); p.start(); logs.splice(0, logs.length, ...logs.filter(l => l.kind !== 'game')); toolbar();
   let f0 = 0, t0 = performance.now(), seen = 0;
   meterTimer = setInterval(() => {
     const t = performance.now(), fps = (p.frames - f0) / (t - t0) * 1000; f0 = p.frames; t0 = t;
@@ -170,6 +171,25 @@ function liveRows() {
   }
 }
 setInterval(() => { if (vals && player && !document.hidden) liveRows(); }, 150);
+
+/** The tab Performance: where the time of a frame goes, and what can be done. It measures only while it is open. */
+const perf = { box: null, now: null, at: 0 };
+function drawPerf() { const box = h('div.perf'); ed.bottom.replaceChildren(box); perf.box = box; perf.now = null; perfRows(); }
+function perfRows() {
+  const box = perf.box; if (!box?.isConnected || ed.bottomTab !== 'perf') { perf.box = null; player?.measure(null); return; }
+  if (!player) { if (!perf.now) box.replaceChildren(h('div.note', {}, 'Press Play: here is where the time of each frame goes, by part of the game and by object. At 30 FPS a frame has 33 ms.')); return; }
+  if (!player.profiler && player.parts) player.measure(new Profiler(player.vm, player.parts)); if (player.paused) return;
+  const got = player.profiler?.take(); if (!got) { if (!perf.now) box.replaceChildren(h('div.note', {}, 'Measuring…')); return; } const r = perf.now = smooth(perf.now, got), vars = player.vars(), v = k => +vars.get(k)?.value || 0;
+  const L = player.parts.levels[Math.max(0, (v('level') || 1) - 1)], at = Math.max(0, (v('level') || 1) - 1), objects = (at === levelAt() ? S.scene : levels()[at]?.data)?.objects || [], count = n => L.faces ? L.faces.filter(o => L.objects[o - 1] === n).length : 0;
+  const top = Math.max(33, r.ms), row = (name, ms, tip, run) => h(run ? 'button.prow' : 'div.prow', { title: tip, onclick: run }, h('span.nm', {}, name), h('span.track', {}, h('span.fill', { style: `width:${Math.max(1, ms / top * 100)}%` })), h('span.v', {}, ms.toFixed(1)));
+  const show = i => { const o = (i.room ? S.scene.map?.rooms : S.scene.objects)?.find(q => q.name === i.name); return at === levelAt() && o ? () => { stop(); setTab('viewport'); select(o.id); ed.view.focus(); } : null; }, WHAT = { script: 'scripts', gui: 'texts', find: 'finding it', face: 'faces', texture: 'texture', floor: 'floor and ceiling', wall: 'walls', thing: 'drawing' };
+  const keep = [...box.querySelectorAll('.pcol')].map(c => c.scrollTop);
+  box.replaceChildren(h('div.pcol', {}, h('h4', {}, 'By part', h('span.dim', {}, `ms of a frame, ${r.ms.toFixed(1)} in all`)), r.parts.map(p => row(p.name, p.ms, p.tip))),
+    h('div.pcol', {}, h('h4', {}, sector() ? 'By room and object' : 'By object', h('span.dim', {}, 'ms, a click shows it in the scene')), r.items.slice(0, 40).map(i => row(i.name, i.ms, Object.entries(i.of).filter(([, x]) => x >= 0.05).map(([k, x]) => `${WHAT[k] || k} ${x.toFixed(1)} ms`).join(', '), show(i)))),
+    h('div.pcol.tips', {}, h('h4', {}, 'What this says'), advice(r, objects, { detail: v('detail'), grain: v('grain'), strain: v('strain') }, count).map(([k, t]) => h('div.tip.' + k, {}, icon({ good: 'check', bad: 'x', warn: 'down', tip: 'right' }[k], 13), h('span', {}, t)))));
+  box.querySelectorAll('.pcol').forEach((c, i) => { c.scrollTop = keep[i] || 0; });
+}
+setInterval(() => { if (perf.box && player && !document.hidden) perfRows(); }, 1000);
 
 // ---------------------------------------------------------------- names in the scripts
 const names = () => new Names(S.scene.assets.scripts, n => { const l = S.scene.objects.filter(o => o.name === n); return l.length ? l.flatMap(o => (o.scripts || []).map(s => s.asset)) : null; });
@@ -610,7 +630,7 @@ function outliner() {
 }
 let cat = 'all', assetFilter = ''; const folded = new Set();
 function bottom() {
-  if (!ed) return; ed.contentTab.classList.toggle('on', ed.bottomTab === 'content'); ed.logTab.classList.toggle('on', ed.bottomTab === 'log'); ed.animTab.classList.toggle('on', ed.bottomTab === 'anim'); ed.liveTab.classList.toggle('on', ed.bottomTab === 'live'); if (ed.bottomTab === 'live') { if (S.tab !== '#assets') closeAnimator(); if (!vals?.box.isConnected) drawLive(); return; } if (ed.bottomTab === 'anim') { const box = h('div.anim'); ed.bottom.replaceChildren(box); return animator(box, ed.view); } if (S.tab !== '#assets') closeAnimator(); if (ed.bottomTab === 'log') return drawLog();
+  if (!ed) return; ed.contentTab.classList.toggle('on', ed.bottomTab === 'content'); ed.logTab.classList.toggle('on', ed.bottomTab === 'log'); ed.animTab.classList.toggle('on', ed.bottomTab === 'anim'); ed.liveTab.classList.toggle('on', ed.bottomTab === 'live'); ed.perfTab.classList.toggle('on', ed.bottomTab === 'perf'); if (ed.bottomTab !== 'perf') { perf.box = null; player?.measure(null); } else { if (S.tab !== '#assets') closeAnimator(); if (!perf.box?.isConnected) drawPerf(); return; } if (ed.bottomTab === 'live') { if (S.tab !== '#assets') closeAnimator(); if (!vals?.box.isConnected) drawLive(); return; } if (ed.bottomTab === 'anim') { const box = h('div.anim'); ed.bottom.replaceChildren(box); return animator(box, ed.view); } if (S.tab !== '#assets') closeAnimator(); if (ed.bottomTab === 'log') return drawLog();
   const A = S.scene.assets, show = k => cat === 'all' || cat === k;
   const card = (k, n, label, ty, th, opts = {}) => h('button.asset', { 'data-k': k, title: opts.tip || label, ...lift(k, n, { label }), ondblclick: opts.open, onkeydown: e => { if (e.key === 'Enter') opts.open?.(); }, oncontextmenu: e => { e.preventDefault(); const see = { texture: 'texture', material: 'material', picture: 'picture', picture2: 'picture', video: 'video' }[k]; if (opts.kind || see && n !== 'button' && n !== 'plain') menu(e.clientX, e.clientY, [...(see ? [{ label: 'Open in Assets', icon: 'pencil', run: () => openAsset(see, n) }] : []), ...(!opts.kind ? [] : [{ label: 'Rename…', run: () => renameAsset(opts.kind, n) }, { label: 'Delete', run: () => deleteAsset(opts.kind, n) }])]); } }, h('span.th', {}, th), h('span.nm', {}, label), h('span.ty', {}, ty));
   const img = (k) => h('img', { src: k in PRIMITIVES ? thumbnails()[k] : meshThumb(S.scene, k), alt: '', draggable: false });
@@ -673,7 +693,7 @@ function undoState() { if (!ed?.undo) return; const [a, b] = history(); ed.undo.
 function findAll() {
   if (!ed) return; const go = f => () => { if (player) stop(); f(); }, l = [];
   for (const [m, f] of Object.entries(MENUS)) for (const i of f()) if (i.run && !i.off) l.push({ ...i, icon: i.icon || (m === 'Add' ? 'plus' : 'right'), kind: m, run: go(i.run) });
-  l.push({ label: player ? 'Stop' : 'Play', kind: 'Game', key: 'Alt+P', icon: player ? 'stop' : 'play', run: play }, { label: 'Search in all the scripts', kind: 'Code', key: 'Ctrl+Shift+F', icon: 'search', run: () => setTimeout(searchScripts) }, { label: 'Variables while playing', kind: 'Game', icon: 'play', run: () => openBottom('live') }, { label: 'Level Settings', kind: 'Settings', icon: 'gear', run: go(() => { S.world = false; select(null); details(); }) }, { label: 'World Settings', kind: 'Settings', icon: 'world', run: go(() => { select(null); S.world = true; details(); }) });
+  l.push({ label: player ? 'Stop' : 'Play', kind: 'Game', key: 'Alt+P', icon: player ? 'stop' : 'play', run: play }, { label: 'Search in all the scripts', kind: 'Code', key: 'Ctrl+Shift+F', icon: 'search', run: () => setTimeout(searchScripts) }, { label: 'Variables while playing', kind: 'Game', icon: 'play', run: () => openBottom('live') }, { label: 'Performance: where the time of a frame goes', kind: 'Game', icon: 'play', run: () => openBottom('perf') }, { label: 'Level Settings', kind: 'Settings', icon: 'gear', run: go(() => { S.world = false; select(null); details(); }) }, { label: 'World Settings', kind: 'Settings', icon: 'world', run: go(() => { select(null); S.world = true; details(); }) });
   for (const p of PAGES) l.push({ label: 'Editor Settings: ' + p, kind: 'Settings', icon: 'tune', run: () => openSettings(p, sector()) });
   for (const [t, n, i] of [['viewport', sector() ? 'Map' : 'Viewport', 'cube'], ['#assets', 'Assets (textures, materials, animations)', 'image'], ['#ui', 'UI', 'ui'], ['#states', 'States', 'states']]) l.push({ label: 'Go to ' + n, kind: 'Page', icon: i, run: go(() => setTab(t)) });
   for (const n of Object.keys(S.scene.assets.scripts)) l.push({ label: n, kind: 'Script', icon: 'code', run: go(() => openScript(n)) });
@@ -744,12 +764,12 @@ function build() {
   e.pname = h('span.pname'); e.toolbar = h('div.toolbar', { role: 'toolbar' }); e.tabs = h('div.tabs'); e.viewBox = h('div.view'); e.playbox = h('div.playbox', { hidden: true }); const cm = h('div.cm');
   e.codeBox = h('div.code', { hidden: true }, cm, e.reference = reference(e));
   e.outliner = h('div.list', { role: 'listbox', 'aria-label': 'Outliner' }); e.count = h('span.dim'); e.details = h('div.details'); e.bottom = h('div.panel.grow', { style: 'min-height:0' }); e.status = h('div.status');
-  e.contentTab = h('button.tab', { onclick: () => openBottom('content') }, 'Content Browser'); e.logTab = h('button.tab', { onclick: showLog }, 'Output Log'); e.liveTab = h('button.tab', { title: 'What the scripts hold while the game plays', onclick: () => openBottom('live') }, 'Variables'); e.animTab = h('button.tab', { hidden: sector(), onclick: () => { if (S.tab === '#assets') setTab('viewport'); openBottom('anim'); } }, 'Animation');
+  e.contentTab = h('button.tab', { onclick: () => openBottom('content') }, 'Content Browser'); e.logTab = h('button.tab', { onclick: showLog }, 'Output Log'); e.liveTab = h('button.tab', { title: 'What the scripts hold while the game plays', onclick: () => openBottom('live') }, 'Variables'); e.perfTab = h('button.tab', { title: 'Where the time of each frame goes', onclick: () => openBottom('perf') }, 'Performance'); e.animTab = h('button.tab', { hidden: sector(), onclick: () => { if (S.tab === '#assets') setTab('viewport'); openBottom('anim'); } }, 'Animation');
   e.page = h('div.page', { hidden: true }); const stage = h('div.stage', {}, e.viewBox, e.playbox, e.codeBox, e.page);
   const root = h('div.ed', {}, h('div.menubar', { role: 'menubar' }, h('img', { src: '/icon.svg', alt: '' }), Object.entries(MENUS).map(([n, f]) => { const show = x => { const r = x.currentTarget.getBoundingClientRect(); menu(r.left, r.bottom + 2, f()).classList.add('frombar'); }; return h('button', { onclick: show, onpointerenter: x => { if (document.querySelector('.menu.frombar')) show(x); } }, n); }), e.pname, h('span.grow'), h('button.findbox', { onclick: findAll }, icon('search', 13), h('span', {}, 'Find a command or an object'), h('kbd', {}, 'Ctrl+P')), h('span.grow'), h('button', { title: 'Editor Settings (Ctrl+,)', 'aria-label': 'Editor Settings', onclick: () => openSettings('General', sector()) }, icon('tune', 16))), e.toolbar,
     h('div.center', {}, e.tabs, stage),
     h('div.side', {}, h('div.panel', {}, h('div.tabs', {}, h('span.tab.on', {}, 'Outliner')), h('div.search', {}, icon('search', 14), h('input', { placeholder: 'Search', 'aria-label': 'Search objects', oninput: x => { filter = x.target.value; outliner(); } }), e.count), e.outliner), h('div.panel', {}, h('div.tabs', {}, h('span.tab.on', {}, 'Details')), e.details)),
-    h('div.panel.bottom', {}, h('div.tabs', {}, e.contentTab, e.logTab, e.liveTab, e.animTab), e.bottom), e.status);
+    h('div.panel.bottom', {}, h('div.tabs', {}, e.contentTab, e.logTab, e.liveTab, e.perfTab, e.animTab), e.bottom), e.status);
   e.root = root; app.replaceChildren(root); splitters(root); let objects = 0; e.count0 = () => objects = S.scene.objects.length; e.grown = () => { if (S.scene.objects.length > objects) did('add'); objects = S.scene.objects.length; };
   if (sector()) { e.view = shared.map ||= new MapView(); e.view.actions = objectMenuItems; e.view.wall = -1; e.view.cancel(); e.viewBox.append(e.view.host, e.view.hint = h('div.overlay')); }
   else { e.view = shared.view ||= new Viewport(h('div', { style: 'position:absolute;inset:0' })); e.viewBox.append(e.view.host); e.view.onPose = posed; e.view.host.oncontextmenu = null; e.viewBox.append(h('div.overlay', {}, 'Right mouse + WASD to fly')); }

@@ -577,6 +577,7 @@ function things(v, light) {
   let i = $at(vFirst, v);
   $until(i == 0, () => {
     const o = $at(tO, i), z = $at(tZ, i), s = F / z;
+    $phase('thing', o);
     let p = $at(oPic, o);
     if (MOVES) if ($at(picN, p) > 1) p += Math.floor(time * $at(picFps, p)) % $at(picN, p);
     let l = light + z * DIM;
@@ -627,8 +628,10 @@ function paint(v) {
   if (light < 1) light = 1;
   const low = $at(sF, s) - eyeY, top = $at(sC, s) - eyeY;
   yT = $at(vT, v); yB = $at(vB, v);
+  $phase('floor', s);
   if (low < 0) plane(v, 1, -low, $at(sFM, s), light);
   if (top > 0) if ($at(sSky, s) == 0) plane(v, -1, top, $at(sCM, s), light);
+  $phase('wall', s);
   let g = $at(vFrom, v);
   $repeat($at(vFrom, v + 1) - g, () => {
     g += 1;
@@ -648,10 +651,12 @@ function paint(v) {
     }
     }
   });
+  $phase('order');
   things(v, light);
 }
 let worked = 1e9;
 function render() {
+  $phase('ready');
   if (ZONES) { zones(); if (zDirty) gather(); }
   if (PARTS) partsTick();
   if (PARTS && ADAPT) crowd();
@@ -659,6 +664,7 @@ function render() {
   // looking up and down moves the picture instead of turning it, so walls stay vertical
   hor = -F * $tan(camPitch);
   for (let i = 1; i <= nbut; i++) { const o = $at(butO, i); $put(oPressed, o, $at(oPress, o)); $put(oPress, o, 0); }
+  $phase('order');
   look();
   // everything in view is known and nothing is painted yet. A frame takes about as long as 56 borders, plus those in view (measured on random
   // maps: this explains four fifths of the differences). So what this frame will take is known now, and it is this frame that gets simpler, not the next one
@@ -670,11 +676,13 @@ function render() {
   W = Math.round(COLW * detail); wc = W * 0.35;
   RH = Math.round(ROWH * detail); HALF = RH / 2; ROWS = Math.ceil(360 / RH);
   nt = 0;
+  $phase('sky');
   $clear();
   // under everything, the floor of this room in the dark: a pixel left out between two far borders is not seen
   if (nvis > 0) { $size(700); $color($at(ramp, $at(sFM, $at(cS, $at(vCell, 1))) + 14)); $goto(0, 0); $down(); $up(); }
   // the sky goes under the rest: rooms without a ceiling just leave it there
   if (SKY) if (OPEN) { let i = 0, open = 0; $until(open > 0 || i >= nvis, () => { i += 1; open = $at(sSky, $at(cS, $at(vCell, i))); }); if (open) drawSky(hor); }
+  $phase('order');
   let sp = 1; $put(stack, 1, 1);
   useView(1); $put(wLo, 1, -240); $put(wHi, 1, 240); $put(wCur, 1, $at(wTo, 1)); sortThings(1);
   $until(sp < 1, () => {
@@ -688,7 +696,9 @@ function render() {
       } else { paint(v); $put(wCur, k, v - 1); }
     }
   });
+  $phase('sky');
   if (SKY && VEIL) drawVeil();
+  $phase('rest');
   drawn = ns;
 }
 

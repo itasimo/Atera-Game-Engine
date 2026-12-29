@@ -10,7 +10,7 @@ const KEY = { ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight', ArrowUp: 'ArrowU
 
 export class Player {
   /** screen: where to show the variables of the game, over the canvas */
-  constructor(canvas, screen) { this.canvas = canvas; this.screen = screen; }
+  constructor(canvas, screen) { this.canvas = canvas; this.screen = screen; this.profiler = null; }
   async load(sb3) {
     await libs();
     const VM = pick(window.VirtualMachine), Render = pick(window.ScratchRender), Storage = window.Scratch?.Storage || pick(window.ScratchStorage);
@@ -44,7 +44,7 @@ export class Player {
     // the game sees a clock that stops with the pause: everything that waits or moves goes on from where it was
     const rt = vm.runtime; this.lost = 0; rt.updateCurrentMSecs = () => { rt.currentMSecs = Date.now() - this.lost; };
     const days = rt._primitives.sensing_dayssince2000; if (days) rt._primitives.sensing_dayssince2000 = (...a) => days(...a) - this.lost / 864e5; // what dt comes from
-    vm.runtime._step = () => { if (this.paused) return; const t = performance.now(); step(); const d = performance.now() - t; this.ms = this.ms ? this.ms * 0.9 + d * 0.1 : d; this.frames++; };
+    vm.runtime._step = () => { if (this.paused) return; const run = () => { const t = performance.now(); step(); return performance.now() - t; }, d = this.profiler ? this.profiler.frame(run) : run(); this.ms = this.ms ? this.ms * 0.9 + d * 0.1 : d; this.frames++; };
     if (this.screen) { this.watches = new Map(); vm.on('MONITORS_UPDATE', s => this.drawWatches(s)); }
     vm.runtime.on('QUESTION', q => this.question(q));
     vm.postIOData('userData', { username: 'Player' }); // on Scratch it is the name of who plays
@@ -81,7 +81,10 @@ export class Player {
   }
   get target() { return this.vm.runtime.targets.findLast(t => !t.isStage && t.isOriginal); }
   read(name) { const t = this.target; if (!t) return; return Object.values(t.variables).find(v => v.name === name)?.value; }
+  /** Measure where the time goes, or stop doing it (null). */
+  measure(p) { this.profiler?.off?.(); this.profiler = p; }
   stop() {
+    this.measure(null);
     this.asking?.remove(); if (this.paused) this.audio?.audioContext?.resume?.();
     for (const [t, n, f] of this.on || []) t.removeEventListener(n, f);
     if (this.vm) { this.vm.stopAll(); this.vm.quit?.(); clearInterval(this.vm.runtime._steppingInterval); this.vm.runtime._steppingInterval = null; }

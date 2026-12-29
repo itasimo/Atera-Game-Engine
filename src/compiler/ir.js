@@ -135,7 +135,7 @@ const fmt = v => {
 };
 
 export class BlockWriter {
-  constructor(varId, listId, { prefix = 'a', label = v => v } = {}) { this.blocks = {}; this.n = 0; this.varId = varId; this.listId = listId; this.y = 0; this.prefix = prefix; this.label = label; }
+  constructor(varId, listId, { prefix = 'a', label = v => v } = {}) { this.blocks = {}; this.n = 0; this.varId = varId; this.listId = listId; this.y = 0; this.prefix = prefix; this.label = label; this.marks = {}; }
   id() { return this.prefix + (this.n++).toString(36); }
 
   field(k, v) {
@@ -178,9 +178,10 @@ export class BlockWriter {
     return id;
   }
   seq(list, parent) {
-    let first = null, prev = null;
+    let first = null, prev = null, mark = null;
     for (const s of list) {
-      const id = this.id();
+      if (s.op === 'phase') { mark = s; continue; } // not a block: it only says what the next one is, for who measures the game
+      const id = this.id(); if (mark) { this.marks[id] = mark.v ? [mark.name, this.label(mark.v)] : [mark.name]; mark = null; }
       const b = this.blocks[id] = { opcode: s.op, next: null, parent: prev || parent, inputs: {}, fields: {}, shadow: false, topLevel: false };
       if (s.op === 'call') {
         b.opcode = 'procedures_call';
@@ -190,7 +191,7 @@ export class BlockWriter {
         for (const k in s.i) b.inputs[k] = this.input(k, s.i[k], id, s.op);
         for (const k in s.f) b.fields[k] = this.field(k, s.f[k]);
         if (s.mut) b.mutation = s.mut;
-        for (const k in s.s || {}) if (s.s[k].length) b.inputs[k] = [2, this.seq(s.s[k], id)];
+        for (const k in s.s || {}) if (s.s[k].some(q => q.op !== 'phase')) b.inputs[k] = [2, this.seq(s.s[k], id)];
       }
       if (prev) this.blocks[prev].next = id; else first = id;
       prev = id;

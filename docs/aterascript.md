@@ -216,6 +216,13 @@ The tab **Variables**, below the viewport, shows the `game.` variables and, for 
 
 **F6** pauses the game and lets it go on, **F7** plays one frame, as if 1/30 of a second had passed. They are also beside Stop, in the toolbar.
 
+### Where the time goes
+The tab **Performance**, beside Variables, says how the time of a frame is spent: by part of the game (scripts, finding what is in view, painting faces, textures, walls…) and by object or room. A click on an object stops the game and shows it in the scene; hold the mouse on it to see what it spends its time on. On the right there is what the numbers say, and what can cost less.
+- The bars are in proportion to the 33 ms that a frame has at 30 FPS, or to the whole frame if it takes longer.
+- The numbers are of this computer, and of what is in view now. Slower computers take longer.
+- It measures only while the tab is open, one frame in three. In a paused game the numbers stay still.
+- Things that are far and drawn as one picture are together in *Far objects, together*.
+
 ## Drag and drop in the editor
 While you drag, a label says what will happen.
 

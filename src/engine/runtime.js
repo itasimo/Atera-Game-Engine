@@ -1039,6 +1039,7 @@ function piece(shape, z3, mid, fine, across, side, flat, Ux, Uy, Uz, Vx, Vy, Vz)
 
 let litBy = 0, litX = 0, litY = 0, litZ = 0, litGlow = 0;
 function render() {
+  $phase('ready');
   if (ZONES) zones();
   if (ATT) attached();
   if (DYN) lamps();
@@ -1064,9 +1065,11 @@ function render() {
   }
   direct = 1; least = NB; most = 0;
   if (ATT) litBy = 0;
+  $phase('order');
   arrange(row, kx, ky);
   for (let k = 1; k <= nt; k++) {
     o = $at(todo, k);
+    $phase('find', o);
     if (o > 0) {
     if (batch == 0) direct = $at(oHull, o);
     if ($at(oVis, o)) {
@@ -1174,10 +1177,13 @@ function render() {
     if (load > 0 && all > 30 && e > found + 1) { grain *= all / 26; if (grain > 8) grain = 8; }
     found = e;
   }
+  $phase('sky');
   $clear();
   if (SKY) drawSky(-F * $tan(camPitch));
+  $phase('paint');
   let i = nq, fog = 0;
   $repeat(nq, () => {
+      $phase('face', i);
       const f = $at(queue, i);
       if (FOG) fog = $at(haze, i);
       if (PARTS && $at(fd, f) == -3) { const o = $at(fa, f); particles(o, m7 * ($at(oX, o) - camX) + m8 * ($at(oY, o) - camY) + m9 * ($at(oZ, o) - camZ), fog / FOGK); }
@@ -1199,11 +1205,14 @@ function render() {
       else $color($at(ramp, $at(shade, f) + fog));
       if ($at(fd, f)) fillQuad($at(sx, $at(fa, f)), $at(sy, $at(fa, f)), $at(sx, $at(fb, f)), $at(sy, $at(fb, f)), $at(sx, $at(fc, f)), $at(sy, $at(fc, f)), $at(sx, $at(fd, f)), $at(sy, $at(fd, f)));
       else fillTri($at(sx, $at(fa, f)), $at(sy, $at(fa, f)), $at(sx, $at(fb, f)), $at(sy, $at(fb, f)), $at(sx, $at(fc, f)), $at(sy, $at(fc, f)));
+      $phase('texture', i);
       if (TEX) if (grain < 8) if ($at(tex, f)) texture($at(tex, f), f, fog);
       }
       i -= 1;
   });
+  $phase('sky');
   if (SKY && VEIL) drawVeil();
+  $phase('rest');
   drawn = nq;
 }
 
