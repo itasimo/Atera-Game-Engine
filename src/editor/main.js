@@ -35,7 +35,7 @@ import { levelNames } from '../engine/levels.js';
 import { thumbnails, meshThumb } from './thumbs.js';
 import { PRIMITIVES, parseObj } from '../engine/meshes.js';
 import { DEFAULT_SETTINGS, DEFAULT_LIGHT, realTime } from '../engine/bake.js';
-import { startScreen, TYPES, blankOf, smallPicture, ago } from './home.js'; import { tooNew } from '../engine/world.js'; import { parseGltf } from '../engine/gltf.js';
+import { startTutorial } from './tutorial.js'; import { startScreen, TYPES, blankOf, smallPicture, ago } from './home.js'; import { tooNew } from '../engine/world.js'; import { parseGltf } from '../engine/gltf.js';
 import { MOVER } from '../engine/story.js';
 import { NEW_ZONE, zonesOf } from '../engine/zones.js';
 import { usesOf, COPIES, MOST } from '../engine/spawn.js';
@@ -58,7 +58,7 @@ const logs = []; let problems = [];
 // ---------------------------------------------------------------- start screen
 function home() {
   stop(); ed = null; document.title = 'Atera';
-  startScreen(app, { open, openFile, openPath, load, recover: k => { open(k.scene, k.path); onDisk(null); S.dirty = true; emit('dirty'); } });
+  startScreen(app, { teach: scene => { open(scene); teach(); }, open, openFile, openPath, load, recover: k => { open(k.scene, k.path); onDisk(null); S.dirty = true; emit('dirty'); } });
 }
 
 // ---------------------------------------------------------------- project files
@@ -723,7 +723,15 @@ function findAll() {
 }
 // ---------------------------------------------------------------- first steps
 const DONE = 'atera.done', doneSteps = new Set((localStorage[DONE] || '').split(',').filter(Boolean));
-function did(k) { if (doneSteps.has(k)) return; doneSteps.add(k); localStorage[DONE] = [...doneSteps].join(); firstSteps(); }
+let exported = 0;
+/** The guided tutorial, on the project that is open. */
+function teach() {
+  exported = 0; setPrefs({ steps: false }); setTab('viewport');
+  startTutorial(ed.root, { view: () => ed.view, player: () => player, exported: () => exported > 0, code: text => {
+    const o = S.scene.objects.find(o => o.id === S.sel && o.scripts?.length) || S.scene.objects.findLast(o => o.scripts?.length), n = o?.scripts.at(-1).asset; if (!n) return; if (player) stop(); openScript(n); ed.code.write(text);
+  } }, S.scene.type);
+}
+function did(k) { if (k === 'export') exported++; if (doneSteps.has(k)) return; doneSteps.add(k); localStorage[DONE] = [...doneSteps].join(); firstSteps(); }
 function firstSteps() {
   if (!ed) return; const box = ed.steps; box.hidden = !prefs.steps; if (box.hidden) return;
   const l = [['add', 'Add something to the scene', () => { const r = ed.toolbar.querySelector('.add').getBoundingClientRect(); menu(r.left, r.bottom + 4, addItems()); }], ['script', 'Open or write a script', () => { const n = Object.keys(S.scene.assets.scripts)[0]; n ? openScript(n) : newScript(); }], ['play', 'Press Play to try the game', play], ['export', 'Export it for scratch.mit.edu', exportGame]], all = l.every(([k]) => doneSteps.has(k));
@@ -765,7 +773,7 @@ const MENUS = {
   Edit: () => [{ label: 'Search in all the scripts…', key: 'Ctrl+Shift+F', run: searchScripts }, '-', { label: 'Undo', key: 'Ctrl+Z', run: undo }, { label: 'Redo', key: 'Ctrl+Y', run: redo }, '-', { label: 'Copy', key: 'Ctrl+C', off: !selected(), run: copy }, { label: 'Paste', key: 'Ctrl+V', off: !clip, run: paste }, { label: 'Duplicate', key: 'Ctrl+D', off: !selected(), run: duplicate }, { label: 'Delete', key: 'Del', off: !selected(), run: remove }, { label: 'Select all', key: 'Ctrl+A', run: () => selectAll(S.scene.objects.filter(o => !o.parent).map(o => o.id)) }, ...(sector() ? [] : ['-', { label: 'Group', key: 'Ctrl+G', off: chosen().length < 2, run: group }, { label: 'Ungroup', key: 'Ctrl+Shift+G', off: !canUngroup(), run: ungroup }]), '-', { label: 'Editor Settings…', key: 'Ctrl+,', icon: 'tune', run: () => openSettings('General', sector()) }],
   View: () => [['bottom', 'Panel below', 'Ctrl+B'], ['side', 'Panel on the right', 'Ctrl+Shift+B'], ['reference', 'Language beside the code'], ['grid', 'Grid']].map(([k, label, key]) => ({ label, key, icon: prefs[k] ? 'check' : null, run: () => setPrefs({ [k]: !prefs[k] }) })).concat('-', { label: 'Find a command or an object…', key: 'Ctrl+P', icon: 'search', run: findAll }, { label: 'Panels back to normal', run: () => { ed.lay(330, 220, true); setPrefs({ side: true, bottom: true, reference: true }); } }),
   Add: addItems,
-  Help: () => [{ label: 'Keyboard shortcuts', key: 'F1', run: () => openSettings('Shortcuts', sector()) }, { label: 'First steps', run: () => { setPrefs({ steps: true }); setTab('viewport'); } }, '-', ...(sector() ? [{ label: 'Map controls', run: () => dialog('Map controls', h('div', {}, ['Drag a room to move it, with the things in it. Drag its orange corners, or a wall of the selected room.', 'Double-click a wall of the selected room to add a corner; right-click a corner to remove it.', 'R: draw a room. C: draw it corner by corner. P: portal, click two walls. W: back to select. F: show the selection, or everything.', 'Right or middle mouse button pans, the wheel zooms.', 'A room drawn over another takes its place there: use it for platforms, pits and pillars.'].map(x => h('p', {}, x))), ['Close']) }] : [{ label: 'Viewport controls', run: () => dialog('Viewport controls', h('div', {}, ['Hold right mouse and use W A S D, Q and E to fly. Shift is faster.', 'Middle mouse pans, the wheel moves forward, Alt + left mouse orbits the selection.', 'W, E, R: move, rotate, scale. F: focus the selection.', 'Drag sideways on any number to change it.'].map(x => h('p', {}, x))), ['Close']) }])]
+  Help: () => [{ label: 'Keyboard shortcuts', key: 'F1', run: () => openSettings('Shortcuts', sector()) }, { label: 'Guided tutorial', icon: 'play', run: async () => { const l = S.scene.type; if (S.scene.objects.length > 3) { if (!await leave()) return; const s = blankOf(l); s.name = 'Tutorial'; open(s); } teach(); } }, { label: 'First steps', run: () => { setPrefs({ steps: true }); setTab('viewport'); } }, '-', ...(sector() ? [{ label: 'Map controls', run: () => dialog('Map controls', h('div', {}, ['Drag a room to move it, with the things in it. Drag its orange corners, or a wall of the selected room.', 'Double-click a wall of the selected room to add a corner; right-click a corner to remove it.', 'R: draw a room. C: draw it corner by corner. P: portal, click two walls. W: back to select. F: show the selection, or everything.', 'Right or middle mouse button pans, the wheel zooms.', 'A room drawn over another takes its place there: use it for platforms, pits and pillars.'].map(x => h('p', {}, x))), ['Close']) }] : [{ label: 'Viewport controls', run: () => dialog('Viewport controls', h('div', {}, ['Hold right mouse and use W A S D, Q and E to fly. Shift is faster.', 'Middle mouse pans, the wheel moves forward, Alt + left mouse orbits the selection.', 'W, E, R: move, rotate, scale. F: focus the selection.', 'Drag sideways on any number to change it.'].map(x => h('p', {}, x))), ['Close']) }])]
 };
 /** The list of what the language has, beside the code: a search, and a click writes it in the script. */
 function reference(e) {

@@ -1,6 +1,6 @@
 // The rows of the panels on the right.
 import { h, icon, num } from './dom.js';
-export const field = (label, ...c) => h('div.f', {}, h('label', { title: label }, label), ...c);
+export const field = (label, ...c) => h('div.f', { 'data-f': label }, h('label', { title: label }, label), ...c);
 export const check = (label, v, set, disabled = false) => field(label, h('input', { type: 'checkbox', checked: !!v, disabled, 'aria-label': label, onchange: e => set(e.target.checked) }));
 /** A color, and its code to type or paste. */
 export function colorInput(label, v, set) {
@@ -17,4 +17,4 @@ export const note = (...c) => h('div.note', {}, ...c);
 export const button = (label, run, i, off) => h('button.btn', { onclick: run, disabled: !!off }, i ? icon(i, 14) : null, label);
 export const remove = (label, run) => h('button.mini', { title: label, 'aria-label': label, onclick: run }, icon('x', 13));
 const closed = new Set();
-export const sec = (title, ...kids) => { const d = h('details.sec', { open: !closed.has(title) }, h('summary', {}, title), ...kids); d.addEventListener('toggle', () => d.open ? closed.delete(title) : closed.add(title)); return d; };
+export const sec = (title, ...kids) => { const d = h('details.sec', { 'data-f': title, open: !closed.has(title) }, h('summary', {}, title), ...kids); d.addEventListener('toggle', () => d.open ? closed.delete(title) : closed.add(title)); return d; };

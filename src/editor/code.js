@@ -92,6 +92,8 @@ export class CodeEditor {
     this.name = name; if (!this.view) this.view = new EditorView({ state: st, parent: this.host }); else { this.view.setState(st); this.settings(); }
   }
   /** After a change in Editor Settings. */
+  /** Another text in the place of this one: it can be undone. */
+  write(text) { const d = this.view.state.doc; this.view.dispatch({ changes: { from: 0, to: d.length, insert: text }, selection: { anchor: text.length } }); this.view.focus(); }
   settings() { this.view?.dispatch({ effects: wrap.reconfigure(wrapping()) }); this.view?.requestMeasure(); }
   reset() { this.states.clear(); this.name = null; }
   /** The mistakes of all the scripts: the ones of this are underlined. */
