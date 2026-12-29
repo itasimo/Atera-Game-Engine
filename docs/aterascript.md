@@ -203,6 +203,19 @@ Put one Bullet in the scene, with its own script: `spawn` makes copies of it.
 - *Copies* (Details > Gameplay, shown for objects that a script spawns) is how many can be in the game together, 10 if not changed and 100 at most. When all are in use `spawn` does nothing and gives 0.
 - An object that is spawned is not in the game at the beginning, unless *There at the start* is on. `$Bullet` is always the first copy. Lamps cannot be spawned.
 
+## Working with scripts in the editor
+- While a call is being written, a box shows what it takes, with the argument at the cursor marked. Esc closes it.
+- **F12** or **Ctrl+click** on a name goes to where it is declared. **Shift+F12** lists every place that uses it, in all the scripts.
+- **F2** renames a variable or a function everywhere: in the script, in the others that use it (`other.hp`), in the Details of the objects that set it, and, for `game.` and `cloud.` variables, in the texts and bars of the screens. A variable inside a block is renamed only there. When several scripts have a variable with that name and it is not known which object `other` is, that place is left as it is and the editor says how many there are.
+- **Ctrl+Shift+F** searches in all the scripts.
+
+## Looking inside a game that plays
+The tab **Variables**, below the viewport, shows the `game.` variables and, for each object with a script, where it is and its variables, with the values they have now. A click on a value changes it in the game that is playing: the project does not change. Some things to know:
+- A variable that no script changes is not there: at export it becomes a fixed number.
+- Of the copies made by `spawn()`, only the first is shown. Lists and variables inside functions are not shown.
+
+**F6** pauses the game and lets it go on, **F7** plays one frame, as if 1/30 of a second had passed. They are also beside Stop, in the toolbar.
+
 ## Drag and drop in the editor
 While you drag, a label says what will happen.
 

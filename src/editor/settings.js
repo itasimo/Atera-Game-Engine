@@ -39,6 +39,8 @@ export const PAGES = [...GROUPS.map(g => g[0]), 'MCP', 'Shortcuts'];
 
 const keys = sector => [
   ['Everywhere', [['Ctrl+P', 'Find a command, an object or a script'], ['Ctrl+,', 'Editor Settings'], ['F1', 'This list'], ['Alt+P', 'Play, and stop'], ['Esc', 'Stop playing'], ['Ctrl+S', 'Save'], ['Ctrl+Shift+S', 'Save as'], ['Ctrl+O', 'Open a project'], ['Ctrl+E', 'Export to Scratch'], ['Ctrl+Z', 'Undo'], ['Ctrl+Y', 'Redo'], ['Ctrl+B', 'Show or hide the panel below'], ['Ctrl+Shift+B', 'Show or hide the panel on the right']]],
+  ['While playing', [['F6', 'Pause, and go on'], ['F7', 'One frame, when paused']]],
+  ['Code', [['Tab', 'Take the completion'], ['F12 or Ctrl+click', 'Go to where it is declared'], ['Shift+F12', 'Everywhere it is used'], ['F2', 'Rename it in all the scripts'], ['Ctrl+Shift+F', 'Search in all the scripts'], ['Ctrl+F', 'Search in this script'], ['Ctrl+/', 'Turn lines into comments, and back']]],
   ['Objects', [['Ctrl+C, Ctrl+V', 'Copy, paste'], ['Ctrl+D', 'Duplicate'], ['Del', 'Delete'], ['Ctrl+A', 'Select all'], ['Ctrl+click', 'Add to the selection'], ...(sector ? [] : [['Ctrl+G', 'Group'], ['Ctrl+Shift+G', 'Ungroup']])]],
   sector ? ['Map', [['W', 'Select and move'], ['R', 'Draw a room'], ['C', 'Draw a room corner by corner'], ['P', 'Join two walls with a portal'], ['F', 'Show the selection, or everything'], ['Right mouse', 'Move the map'], ['Wheel', 'Zoom']]]
     : ['Viewport', [['Right mouse + W A S D', 'Fly; Q and E go down and up, Shift is faster'], ['Middle mouse', 'Move sideways'], ['Wheel', 'Forward and back'], ['Alt + left mouse', 'Turn around the selection'], ['W, E, R', 'Move, rotate, scale'], ['F', 'Go to the selection']]]

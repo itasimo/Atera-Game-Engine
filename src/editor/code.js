@@ -1,7 +1,7 @@
 // AteraScript editor: highlighting, completion that knows the scene, and live compile errors.
 import { basicSetup, EditorView } from 'codemirror';
-import { EditorState, Compartment, Prec } from '@codemirror/state';
-import { keymap, hoverTooltip } from '@codemirror/view';
+import { EditorState, StateField, Compartment, Prec } from '@codemirror/state';
+import { keymap, hoverTooltip, showTooltip } from '@codemirror/view';
 import { indentWithTab } from '@codemirror/commands';
 import { StreamLanguage, HighlightStyle, syntaxHighlighting, indentUnit, indentService } from '@codemirror/language';
 import { autocompletion, acceptCompletion, completionStatus, snippetCompletion as snip } from '@codemirror/autocomplete';
@@ -10,6 +10,7 @@ import { tags as T } from '@lezer/highlight';
 import { KEYWORDS as ALL, WORDS, EVENTS, scriptVars } from '../lang/aterascript.js';
 import { API } from '../lang/api.js';
 import { hoverAt } from '../lang/hover.js';
+import { callAt } from '../lang/names.js';
 import { h } from './dom.js';
 import { S } from './state.js';
 import { prefs } from './prefs.js';
@@ -67,12 +68,24 @@ export function hoverCard(d) {
   return h('div.docs', {}, h('code.sig', {}, d.title), d.unit ? h('div.dt', {}, 'In ' + d.unit) : null, d.text ? h('p', {}, d.text) : null, d.params.some(p => p.text || p.type) ? h('div.args', {}, d.params.map(p => [h('code', {}, p.name), h('span', {}, [p.type, p.optional ? 'can be left out' : '', p.text].filter(Boolean).join(', '))]).flat()) : null, d.returns ? h('p', {}, 'Gives ' + d.returns) : null, part(d.set ? 'Read' : 'Example', d.example), part('Set', d.set));
 }
 const hover = editor => hoverTooltip((view, pos) => { const d = hoverAt(view.state.doc.toString(), pos, editor.name || '', S.scene?.assets?.scripts || {}); return d && { pos: d.from, end: d.to, above: true, create: () => ({ dom: hoverCard(d) }) }; }, { hoverTime: 250 });
+/** While a call is being written: what it takes, with the argument at the cursor marked. */
+function callTip(state, editor) {
+  const pos = state.selection.main.head; if (!state.selection.main.empty) return null; const src = state.doc.toString(), c = callAt(src, pos); if (!c) return null;
+  const d = hoverAt(src, c.from, editor.name || '', S.scene?.assets?.scripts || {}); if (!d?.params?.length) return null; const last = d.params.at(-1), i = c.index < d.params.length ? c.index : last.rest ? d.params.length - 1 : -1, now = d.params[i];
+  return { pos: c.from, above: true, strictSide: true, create: () => ({ dom: h('div.docs.calltip', {}, h('code.sig', {}, c.name + '(', d.params.map((p, k) => [k ? ', ' : '', h(k === i ? 'b' : 'span', {}, (p.rest ? '…' : '') + p.name + (p.optional ? '?' : '') + (p.type ? ': ' + p.type : ''))]).flat(), ')'), now?.text ? h('p', {}, h('b', {}, now.name), ': ' + now.text) : null) }) };
+}
+const calls = editor => StateField.define({ create: () => null, update: (v, tr) => { if (!tr.docChanged && !tr.selection) return v; const typed = tr.isUserEvent('input') || tr.isUserEvent('delete'); return v || typed ? callTip(tr.state, editor) : null; }, provide: f => showTooltip.from(f) });
 const wrap = new Compartment(), wrapping = () => prefs.wrap ? EditorView.lineWrapping : [];
 export class CodeEditor {
-  constructor(host, onChange) { this.host = host; this.onChange = onChange; this.states = new Map(); this.view = null; this.name = null; }
+  constructor(host, onChange, keys = {}) { this.host = host; this.keys = keys; this.onChange = onChange; this.states = new Map(); this.view = null; this.name = null; }
   make(doc) {
-    return EditorState.create({ doc, extensions: [Prec.highest(keymap.of([{ key: 'Tab', run: tab }])), hover(this), basicSetup, wrap.of(wrapping()), keymap.of([indentWithTab]), indentUnit.of('  '), lang, indentService.of((cx, pos) => { const l = cx.state.doc.lineAt(pos); let p = l.number > 1 ? cx.state.doc.line(l.number - 1) : null; if (!p) return 0; const ind = /^ */.exec(p.text)[0].length; return Math.max(0, ind + (/\{\s*(\/\/.*)?$/.test(p.text) ? 2 : 0) - (/^\s*\}/.test(l.text) ? 2 : 0)); }), syntaxHighlighting(style), theme, autocompletion({ override: [complete], interactionDelay: 0, activateOnTypingDelay: 0 }), EditorView.updateListener.of(u => { if (u.docChanged && !this.quiet) this.onChange(this.name, u.state.doc.toString()); })] });
+    return EditorState.create({ doc, extensions: [Prec.highest(keymap.of([{ key: 'Tab', run: tab }])), hover(this), calls(this), Prec.high(keymap.of([{ key: 'F12', run: v => this.ask('go', v) }, { key: 'F2', run: v => this.ask('rename', v) }, { key: 'Shift-F12', run: v => this.ask('uses', v) }, { key: 'Escape', run: v => this.hush(v) }])), EditorView.domEventHandlers({ mousedown: (e, v) => { if (!(e.ctrlKey || e.metaKey) || e.button) return false; const at = v.posAtCoords({ x: e.clientX, y: e.clientY }); if (at == null || !this.keys.go?.(this.name, at)) return false; e.preventDefault(); return true; } }), basicSetup, wrap.of(wrapping()), keymap.of([indentWithTab]), indentUnit.of('  '), lang, indentService.of((cx, pos) => { const l = cx.state.doc.lineAt(pos); let p = l.number > 1 ? cx.state.doc.line(l.number - 1) : null; if (!p) return 0; const ind = /^ */.exec(p.text)[0].length; return Math.max(0, ind + (/\{\s*(\/\/.*)?$/.test(p.text) ? 2 : 0) - (/^\s*\}/.test(l.text) ? 2 : 0)); }), syntaxHighlighting(style), theme, autocompletion({ override: [complete], interactionDelay: 0, activateOnTypingDelay: 0 }), EditorView.updateListener.of(u => { if (u.docChanged && !this.quiet) this.onChange(this.name, u.state.doc.toString()); })] });
   }
+  ask(what, view) { this.keys[what]?.(this.name, view.state.selection.main.head); return true; }
+  /** Esc takes the arguments away, if the list of completions is closed. */
+  hush(view) { if (completionStatus(view.state) || !view.dom.querySelector('.calltip')) return false; view.dispatch({ selection: view.state.selection }); return true; }
+  /** Select a piece of the script and show it. */
+  mark(from, to) { this.view.dispatch({ selection: { anchor: from, head: to }, effects: EditorView.scrollIntoView(from, { y: 'center' }) }); this.view.focus(); }
   open(name, src) {
     if (this.view && this.name) this.states.set(this.name, this.view.state);
     let st = this.states.get(name); if (!st || st.doc.toString() !== src) st = this.make(src);

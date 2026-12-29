@@ -28,6 +28,9 @@ import * as files from './files.js';
 import { prefs, setPrefs, onPrefs } from './prefs.js';
 import { openSettings, PAGES, STEPS } from './settings.js';
 import { palette } from './palette.js';
+import { watched, say, meant } from './live.js';
+import { Names, searchText, rowOf } from '../lang/names.js';
+import { levelNames } from '../engine/levels.js';
 import { thumbnails, meshThumb } from './thumbs.js';
 import { PRIMITIVES, parseObj } from '../engine/meshes.js';
 import { DEFAULT_SETTINGS, DEFAULT_LIGHT, realTime } from '../engine/bake.js';
@@ -132,13 +135,71 @@ async function play() {
   let f0 = 0, t0 = performance.now(), seen = 0;
   meterTimer = setInterval(() => {
     const t = performance.now(), fps = (p.frames - f0) / (t - t0) * 1000; f0 = p.frames; t0 = t;
-    meter.replaceChildren(h('b', { class: p.ms < 28 ? 'good' : p.ms < 40 ? 'warn' : 'badc' }, `${Math.min(30, fps).toFixed(0)} FPS`), ` ${p.ms.toFixed(1)} of 33 ms`);
-    const c = p.read('console'); if (c && c.length !== seen) { if (c.length < seen) seen = 0; c.slice(seen).slice(-200).forEach(x => log('game', String(x), true)); seen = c.length; drawLog(); }
+    if (p.paused) { meter.textContent = 'Paused'; return; } meter.replaceChildren(h('b', { class: p.ms < 28 ? 'good' : p.ms < 40 ? 'warn' : 'badc' }, `${Math.min(30, fps).toFixed(0)} FPS`), ` ${p.ms.toFixed(1)} of 33 ms`);
+    readLog();
   }, 500);
+  function readLog() {
+    const c = p.read('console'); if (c && c.length !== seen) { if (c.length < seen) seen = 0; c.slice(seen).slice(-200).forEach(x => log('game', String(x), true)); seen = c.length; drawLog(); }
+  }
+}
+// ---------------------------------------------------------------- the game while it plays
+function pause(on = !player?.paused) { if (!player) return; player.pause(on); toolbar(); ed.playbox.classList.toggle('paused', on); liveRows(); }
+function nextFrame() { if (!player) return; if (!player.paused) pause(true); player.next(); liveRows(); }
+let vals = null, liveFind = '';
+/** The tab Variables: what the scripts hold, now. A click on a value changes it. */
+function drawLive() {
+  vals = null; const find = h('input', { type: 'search', value: liveFind, placeholder: 'Search', 'aria-label': 'Search the variables', oninput: () => { liveFind = find.value; liveRows(); } }), box = h('div.livebox');
+  ed.bottom.replaceChildren(h('div.varpane', {}, h('div.search', {}, icon('search', 14), find, h('span.dim', {}, 'Click a value to change it in this game. The project stays as it is.')), box)); vals = { box, rows: null, key: '' }; liveRows();
+}
+function liveRows() {
+  if (!vals?.box.isConnected) { vals = null; return; } const { box } = vals;
+  if (!player) { vals.key = ''; vals.rows = null; if (!box.querySelector('.note')) box.replaceChildren(h('div.note', {}, 'Press Play: the variables of the scripts and of the game appear here, with their values.')); return; }
+  const vars = player.vars(), at = Math.max(0, (vars.get('level')?.value || 1) - 1), key = at + '/' + vars.size;
+  if (vals.key !== key || !vals.rows) {
+    const l = levels()[at], title = at ? levelNames(S.scene)[at] + '/' : ''; vals.key = key; vals.rows = [];
+    const groups = watched([...vars.keys()], { objects: (at === levelAt() ? S.scene : l?.data)?.objects || [], scripts: S.scene.assets.scripts, title });
+    box.replaceChildren(...(groups.length ? groups.map(g => { const el = h('div.livegroup', {}, h('h4', {}, g.group), g.rows.map(r => { const row = { ...r, group: g.group, value: h('button.val', { disabled: !!r.object, title: r.object ? 'Where it is' : 'Change it', onclick: () => change(row) }) }; row.el = h('div.liverow', {}, h('span', {}, r.name), row.value); vals.rows.push(row); return row.el; })); return el; }) : [h('div.note', {}, 'The scripts of this level have no variables that change.')]));
+  }
+  const read = r => r.object ? ['oX', 'oY', 'oZ'].map(k => vars.get(k)?.value?.[r.object - 1] ?? 0) : r.keys.length > 1 ? r.keys.map(k => vars.get(k)?.value ?? 0) : vars.get(r.keys[0])?.value, words = liveFind.toLowerCase().split(' ').filter(Boolean);
+  for (const r of vals.rows) { const t = say(read(r)); if (!r.editing && r.text !== t) { const ms = Date.now(); if (r.text !== undefined && !(ms - r.when < 1000)) { r.value.classList.remove('new'); void r.value.offsetWidth; r.value.classList.add('new'); } r.when = ms; r.value.textContent = r.text = t; } r.el.hidden = !words.every(w => `${r.group}.${r.name}`.toLowerCase().includes(w)); }
+  for (const g of box.querySelectorAll('.livegroup')) g.hidden = ![...g.querySelectorAll('.liverow')].some(r => !r.hidden);
+  function change(r) {
+    if (r.editing) return; r.editing = true; const was = read(r), i = h('input.field', { value: say(was).replace(/^\(|\)$/g, ''), 'aria-label': r.name }); r.value.replaceWith(i); i.focus(); i.select();
+    const end = ok => { if (!r.editing) return; r.editing = false; if (ok && player) { const now = player.vars(), v = r.keys.length > 1 ? i.value.split(',') : [i.value]; if (v.length === r.keys.length) r.keys.forEach((k, n) => { const q = now.get(k); if (q) q.value = meant(v[n], q.value); }); else toast('Write three numbers: 1, 2, 3', true); } i.replaceWith(r.value); liveRows(); };
+    i.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') end(true); else if (e.key === 'Escape') end(false); }); i.addEventListener('blur', () => end(true));
+  }
+}
+setInterval(() => { if (vals && player && !document.hidden) liveRows(); }, 150);
+
+// ---------------------------------------------------------------- names in the scripts
+const names = () => new Names(S.scene.assets.scripts, n => { const l = S.scene.objects.filter(o => o.name === n); return l.length ? l.flatMap(o => (o.scripts || []).map(s => s.asset)) : null; });
+const jump = (unit, from, to) => { if (S.tab !== unit) openScript(unit); ed.code.mark(from, to); };
+function goTo(unit, pos, quiet) {
+  const N = names(), m = N.find(unit, pos); if (!m) { if (!quiet) toast('Put the cursor on a variable or a function of yours'); return false; }
+  if (m.at) jump(m.unit, m.at.from, m.at.to); else { const u = N.uses(m).find(u => /^\s*(=(?!=)|:)/.test(S.scene.assets.scripts[u.unit].slice(u.to))) || N.uses(m)[0]; jump(u.unit, u.from, u.to); } return true;
+}
+const places = l => l.map(u => { const { line, row } = u.row === undefined ? rowOf(S.scene.assets.scripts[u.unit], u.from) : u; return { label: row, kind: `${u.unit}:${line}`, icon: 'code', run: () => jump(u.unit, u.from, u.to) }; });
+function showUses(unit, pos) {
+  const N = names(), m = N.find(unit, pos); if (!m) return toast('Put the cursor on a variable or a function of yours'); const l = places(N.uses(m));
+  palette([], { hint: `${m.name} is in ${l.length} place${l.length === 1 ? '' : 's'}: write to narrow the list`, from: t => l.filter(i => `${i.label} ${i.kind}`.toLowerCase().includes(t.toLowerCase())) });
+}
+function searchScripts() {
+  if (!ed) return; const v = ed.code.view, s = S.scene.assets.scripts[S.tab] != null && v ? v.state.sliceDoc(v.state.selection.main.from, v.state.selection.main.to) : '';
+  palette([], { hint: 'Search in all the scripts', none: 'Write what to look for', start: /\n/.test(s) ? '' : s, from: t => places(searchText(S.scene.assets.scripts, t)) });
+}
+async function renameName(unit, pos) {
+  const N = names(), m = N.find(unit, pos); if (!m) return toast('Put the cursor on a variable or a function of yours');
+  const shared = m.kind === 'game' || m.kind === 'cloud', to = (await ask(`Rename ${shared ? m.kind + '.' : ''}${m.name}`, m.name))?.trim(); if (!to || to === m.name) return; const no = N.refuse(m, to); if (no) return toast(no, true);
+  const all = N.uses(m), sure = all.filter(u => u.sure), left = all.length - sure.length, A = S.scene.assets.scripts, units = [...new Set(sure.map(u => u.unit))], open = S.tab;
+  for (const u of units) { let s = A[u]; for (const x of sure.filter(x => x.unit === u).reverse()) s = s.slice(0, x.from) + to + s.slice(x.to); A[u] = s; }
+  let more = 0; if (m.kind === 'script') for (const o of everywhere().objects) for (const s of o.scripts || []) if (s.asset === m.unit && s.props && Object.hasOwn(s.props, m.name)) { s.props[to] = s.props[m.name]; delete s.props[m.name]; }
+  if (shared) { everywhere(); const re = new RegExp(`\\b${m.kind}\\.${m.name}\\b`, 'g'), walk = o => { for (const k in o) if (typeof o[k] === 'string') { const s = o[k].replace(re, `${m.kind}.${to}`); if (s !== o[k]) { o[k] = s; more++; } } else if (o[k] && typeof o[k] === 'object') walk(o[k]); }; walk([S.scene.screens, S.scene.objects, S.scene.settings, S.scene.world, (S.scene.levels || []).map(l => l.data)]); }
+  commit(); if (A[open] != null) { const at = ed.code.view.state.selection.main.head; ed.code.open(open, A[open]); ed.code.mark(Math.min(at, A[open].length), Math.min(at, A[open].length)); }
+  toast(`${sure.length} place${sure.length === 1 ? '' : 's'} in ${units.length} script${units.length === 1 ? '' : 's'}${more ? `, and ${more} on the screens and in the levels` : ''}` + (left ? `. ${left} left as they were: other scripts have the same name, and the object is not known` : ''), left > 0);
 }
 function stop() {
   starting = false; clearInterval(meterTimer); player?.stop(); player = null;
-  if (ed) { ed.playbox.hidden = true; ed.playbox.replaceChildren(); ed.view.paused = false; toolbar(); }
+  if (ed) { ed.playbox.hidden = true; ed.playbox.replaceChildren(); ed.playbox.classList.remove('paused'); ed.view.paused = false; toolbar(); liveRows(); }
 }
 function log(kind, text, quiet) { logs.push({ kind, text }); if (logs.length > 500) logs.shift(); if (!quiet) drawLog(); }
 function drawLog() {
@@ -549,7 +610,7 @@ function outliner() {
 }
 let cat = 'all', assetFilter = ''; const folded = new Set();
 function bottom() {
-  if (!ed) return; ed.contentTab.classList.toggle('on', ed.bottomTab === 'content'); ed.logTab.classList.toggle('on', ed.bottomTab === 'log'); ed.animTab.classList.toggle('on', ed.bottomTab === 'anim'); if (ed.bottomTab === 'anim') { const box = h('div.anim'); ed.bottom.replaceChildren(box); return animator(box, ed.view); } if (S.tab !== '#assets') closeAnimator(); if (ed.bottomTab === 'log') return drawLog();
+  if (!ed) return; ed.contentTab.classList.toggle('on', ed.bottomTab === 'content'); ed.logTab.classList.toggle('on', ed.bottomTab === 'log'); ed.animTab.classList.toggle('on', ed.bottomTab === 'anim'); ed.liveTab.classList.toggle('on', ed.bottomTab === 'live'); if (ed.bottomTab === 'live') { if (S.tab !== '#assets') closeAnimator(); if (!vals?.box.isConnected) drawLive(); return; } if (ed.bottomTab === 'anim') { const box = h('div.anim'); ed.bottom.replaceChildren(box); return animator(box, ed.view); } if (S.tab !== '#assets') closeAnimator(); if (ed.bottomTab === 'log') return drawLog();
   const A = S.scene.assets, show = k => cat === 'all' || cat === k;
   const card = (k, n, label, ty, th, opts = {}) => h('button.asset', { 'data-k': k, title: opts.tip || label, ...lift(k, n, { label }), ondblclick: opts.open, onkeydown: e => { if (e.key === 'Enter') opts.open?.(); }, oncontextmenu: e => { e.preventDefault(); const see = { texture: 'texture', material: 'material', picture: 'picture', picture2: 'picture', video: 'video' }[k]; if (opts.kind || see && n !== 'button' && n !== 'plain') menu(e.clientX, e.clientY, [...(see ? [{ label: 'Open in Assets', icon: 'pencil', run: () => openAsset(see, n) }] : []), ...(!opts.kind ? [] : [{ label: 'Rename…', run: () => renameAsset(opts.kind, n) }, { label: 'Delete', run: () => deleteAsset(opts.kind, n) }])]); } }, h('span.th', {}, th), h('span.nm', {}, label), h('span.ty', {}, ty));
   const img = (k) => h('img', { src: k in PRIMITIVES ? thumbnails()[k] : meshThumb(S.scene, k), alt: '', draggable: false });
@@ -598,7 +659,7 @@ function toolbar() {
     h('button.tb.add', { title: 'Add an object', onclick: e => { const r = e.currentTarget.getBoundingClientRect(); menu(r.left, r.bottom + 4, addItems()); } }, icon('plus'), 'Add'), h('button.tb', { title: 'Levels of the game', onclick: e => { const r = e.currentTarget.getBoundingClientRect(); menu(r.left, r.bottom + 4, levelItems()); } }, icon('levels'), h('span.lvl', {}, levels()[levelAt()].name), icon('down', 12)), h('span.sep'),
     sector() ? h('div.seg', {}, tool('translate', 'move', 'Select and move', 'W'), tool('room', 'rect', 'Draw a room', 'R'), tool('poly', 'poly', 'Draw a room corner by corner', 'C'), tool('portal', 'portal', 'Join two walls with a portal', 'P')) : h('div.seg', {}, tool('translate', 'move', 'Move', 'W'), tool('rotate', 'rotate', 'Rotate', 'E'), tool('scale', 'scale', 'Scale', 'R')),
     h('button.tb' + (S.snap ? '.on' : ''), { title: 'Snap to grid', 'aria-label': 'Snap to grid', 'aria-pressed': S.snap, onclick: () => { S.snap = !S.snap; emit('tool'); toolbar(); } }, icon('magnet')), snapStep(), h('span.sep'),
-    h('button.tb.play' + (busy ? '.on' : ''), { title: busy ? 'Stop (Esc)' : 'Play (Alt+P)', onclick: play }, icon(busy ? 'stop' : 'play'), busy ? 'Stop' : 'Play'), h('span.grow'),
+    h('button.tb.play' + (busy ? '.on' : ''), { title: busy ? 'Stop (Esc)' : 'Play (Alt+P)', onclick: play }, icon(busy ? 'stop' : 'play'), busy ? 'Stop' : 'Play'), ...(player ? [h('button.tb' + (player.paused ? '.on' : ''), { title: player.paused ? 'Go on (F6)' : 'Pause (F6)', 'aria-label': player.paused ? 'Go on' : 'Pause', 'aria-pressed': !!player.paused, onclick: () => pause() }, icon(player.paused ? 'play' : 'pause')), h('button.tb', { title: 'One frame (F7)', 'aria-label': 'One frame', onclick: nextFrame }, icon('next'))] : []), h('span.grow'),
     h('button.tb', { title: 'Sky, light and camera of this level', onclick: () => { S.world = false; select(null); details(); } }, icon('gear'), h('span.wide', {}, 'Level Settings')), h('button.tb', { title: 'What counts for the whole game', onclick: () => { select(null); S.world = true; details(); } }, icon('world'), h('span.wide', {}, 'World Settings')), h('button.btn.primary', { title: 'Export to Scratch (Ctrl+E)', onclick: exportGame }, icon('export'), 'Export to Scratch')); undoState();
 }
 /** The step of the magnet, for the tool in use. */
@@ -612,7 +673,7 @@ function undoState() { if (!ed?.undo) return; const [a, b] = history(); ed.undo.
 function findAll() {
   if (!ed) return; const go = f => () => { if (player) stop(); f(); }, l = [];
   for (const [m, f] of Object.entries(MENUS)) for (const i of f()) if (i.run && !i.off) l.push({ ...i, icon: i.icon || (m === 'Add' ? 'plus' : 'right'), kind: m, run: go(i.run) });
-  l.push({ label: player ? 'Stop' : 'Play', kind: 'Game', key: 'Alt+P', icon: player ? 'stop' : 'play', run: play }, { label: 'Level Settings', kind: 'Settings', icon: 'gear', run: go(() => { S.world = false; select(null); details(); }) }, { label: 'World Settings', kind: 'Settings', icon: 'world', run: go(() => { select(null); S.world = true; details(); }) });
+  l.push({ label: player ? 'Stop' : 'Play', kind: 'Game', key: 'Alt+P', icon: player ? 'stop' : 'play', run: play }, { label: 'Search in all the scripts', kind: 'Code', key: 'Ctrl+Shift+F', icon: 'search', run: () => setTimeout(searchScripts) }, { label: 'Variables while playing', kind: 'Game', icon: 'play', run: () => openBottom('live') }, { label: 'Level Settings', kind: 'Settings', icon: 'gear', run: go(() => { S.world = false; select(null); details(); }) }, { label: 'World Settings', kind: 'Settings', icon: 'world', run: go(() => { select(null); S.world = true; details(); }) });
   for (const p of PAGES) l.push({ label: 'Editor Settings: ' + p, kind: 'Settings', icon: 'tune', run: () => openSettings(p, sector()) });
   for (const [t, n, i] of [['viewport', sector() ? 'Map' : 'Viewport', 'cube'], ['#assets', 'Assets (textures, materials, animations)', 'image'], ['#ui', 'UI', 'ui'], ['#states', 'States', 'states']]) l.push({ label: 'Go to ' + n, kind: 'Page', icon: i, run: go(() => setTab(t)) });
   for (const n of Object.keys(S.scene.assets.scripts)) l.push({ label: n, kind: 'Script', icon: 'code', run: go(() => openScript(n)) });
@@ -661,7 +722,7 @@ function title() { if (!ed) return; ed.pname.textContent = S.scene.name + (S.dir
 
 const MENUS = {
   File: () => [{ label: 'New project…', run: goHome }, { label: 'Open project…', key: 'Ctrl+O', run: openFile }, '-', { label: 'Save', key: 'Ctrl+S', run: () => saveProject() }, { label: 'Save as…', run: () => saveProject(true) }, { label: 'Rename project…', run: async () => { const n = await ask('Project name', S.scene.name); if (n) { S.scene.name = n; commit(); } } }, '-', { label: 'Import…', run: importFiles }, { label: 'Export to Scratch…', key: 'Ctrl+E', run: exportGame }],
-  Edit: () => [{ label: 'Undo', key: 'Ctrl+Z', run: undo }, { label: 'Redo', key: 'Ctrl+Y', run: redo }, '-', { label: 'Copy', key: 'Ctrl+C', off: !selected(), run: copy }, { label: 'Paste', key: 'Ctrl+V', off: !clip, run: paste }, { label: 'Duplicate', key: 'Ctrl+D', off: !selected(), run: duplicate }, { label: 'Delete', key: 'Del', off: !selected(), run: remove }, { label: 'Select all', key: 'Ctrl+A', run: () => selectAll(S.scene.objects.filter(o => !o.parent).map(o => o.id)) }, ...(sector() ? [] : ['-', { label: 'Group', key: 'Ctrl+G', off: chosen().length < 2, run: group }, { label: 'Ungroup', key: 'Ctrl+Shift+G', off: !canUngroup(), run: ungroup }]), '-', { label: 'Editor Settings…', key: 'Ctrl+,', icon: 'tune', run: () => openSettings('General', sector()) }],
+  Edit: () => [{ label: 'Search in all the scripts…', key: 'Ctrl+Shift+F', run: searchScripts }, '-', { label: 'Undo', key: 'Ctrl+Z', run: undo }, { label: 'Redo', key: 'Ctrl+Y', run: redo }, '-', { label: 'Copy', key: 'Ctrl+C', off: !selected(), run: copy }, { label: 'Paste', key: 'Ctrl+V', off: !clip, run: paste }, { label: 'Duplicate', key: 'Ctrl+D', off: !selected(), run: duplicate }, { label: 'Delete', key: 'Del', off: !selected(), run: remove }, { label: 'Select all', key: 'Ctrl+A', run: () => selectAll(S.scene.objects.filter(o => !o.parent).map(o => o.id)) }, ...(sector() ? [] : ['-', { label: 'Group', key: 'Ctrl+G', off: chosen().length < 2, run: group }, { label: 'Ungroup', key: 'Ctrl+Shift+G', off: !canUngroup(), run: ungroup }]), '-', { label: 'Editor Settings…', key: 'Ctrl+,', icon: 'tune', run: () => openSettings('General', sector()) }],
   View: () => [['bottom', 'Panel below', 'Ctrl+B'], ['side', 'Panel on the right', 'Ctrl+Shift+B'], ['reference', 'Language beside the code'], ['grid', 'Grid']].map(([k, label, key]) => ({ label, key, icon: prefs[k] ? 'check' : null, run: () => setPrefs({ [k]: !prefs[k] }) })).concat('-', { label: 'Find a command or an object…', key: 'Ctrl+P', icon: 'search', run: findAll }, { label: 'Panels back to normal', run: () => { ed.lay(330, 220, true); setPrefs({ side: true, bottom: true, reference: true }); } }),
   Add: addItems,
   Help: () => [{ label: 'Keyboard shortcuts', key: 'F1', run: () => openSettings('Shortcuts', sector()) }, { label: 'First steps', run: () => { setPrefs({ steps: true }); setTab('viewport'); } }, '-', ...(sector() ? [{ label: 'Map controls', run: () => dialog('Map controls', h('div', {}, ['Drag a room to move it, with the things in it. Drag its orange corners, or a wall of the selected room.', 'Double-click a wall of the selected room to add a corner; right-click a corner to remove it.', 'R: draw a room. C: draw it corner by corner. P: portal, click two walls. W: back to select. F: show the selection, or everything.', 'Right or middle mouse button pans, the wheel zooms.', 'A room drawn over another takes its place there: use it for platforms, pits and pillars.'].map(x => h('p', {}, x))), ['Close']) }] : [{ label: 'Viewport controls', run: () => dialog('Viewport controls', h('div', {}, ['Hold right mouse and use W A S D, Q and E to fly. Shift is faster.', 'Middle mouse pans, the wheel moves forward, Alt + left mouse orbits the selection.', 'W, E, R: move, rotate, scale. F: focus the selection.', 'Drag sideways on any number to change it.'].map(x => h('p', {}, x))), ['Close']) }])]
@@ -683,16 +744,16 @@ function build() {
   e.pname = h('span.pname'); e.toolbar = h('div.toolbar', { role: 'toolbar' }); e.tabs = h('div.tabs'); e.viewBox = h('div.view'); e.playbox = h('div.playbox', { hidden: true }); const cm = h('div.cm');
   e.codeBox = h('div.code', { hidden: true }, cm, e.reference = reference(e));
   e.outliner = h('div.list', { role: 'listbox', 'aria-label': 'Outliner' }); e.count = h('span.dim'); e.details = h('div.details'); e.bottom = h('div.panel.grow', { style: 'min-height:0' }); e.status = h('div.status');
-  e.contentTab = h('button.tab', { onclick: () => openBottom('content') }, 'Content Browser'); e.logTab = h('button.tab', { onclick: showLog }, 'Output Log'); e.animTab = h('button.tab', { hidden: sector(), onclick: () => { if (S.tab === '#assets') setTab('viewport'); openBottom('anim'); } }, 'Animation');
+  e.contentTab = h('button.tab', { onclick: () => openBottom('content') }, 'Content Browser'); e.logTab = h('button.tab', { onclick: showLog }, 'Output Log'); e.liveTab = h('button.tab', { title: 'What the scripts hold while the game plays', onclick: () => openBottom('live') }, 'Variables'); e.animTab = h('button.tab', { hidden: sector(), onclick: () => { if (S.tab === '#assets') setTab('viewport'); openBottom('anim'); } }, 'Animation');
   e.page = h('div.page', { hidden: true }); const stage = h('div.stage', {}, e.viewBox, e.playbox, e.codeBox, e.page);
   const root = h('div.ed', {}, h('div.menubar', { role: 'menubar' }, h('img', { src: '/icon.svg', alt: '' }), Object.entries(MENUS).map(([n, f]) => { const show = x => { const r = x.currentTarget.getBoundingClientRect(); menu(r.left, r.bottom + 2, f()).classList.add('frombar'); }; return h('button', { onclick: show, onpointerenter: x => { if (document.querySelector('.menu.frombar')) show(x); } }, n); }), e.pname, h('span.grow'), h('button.findbox', { onclick: findAll }, icon('search', 13), h('span', {}, 'Find a command or an object'), h('kbd', {}, 'Ctrl+P')), h('span.grow'), h('button', { title: 'Editor Settings (Ctrl+,)', 'aria-label': 'Editor Settings', onclick: () => openSettings('General', sector()) }, icon('tune', 16))), e.toolbar,
     h('div.center', {}, e.tabs, stage),
     h('div.side', {}, h('div.panel', {}, h('div.tabs', {}, h('span.tab.on', {}, 'Outliner')), h('div.search', {}, icon('search', 14), h('input', { placeholder: 'Search', 'aria-label': 'Search objects', oninput: x => { filter = x.target.value; outliner(); } }), e.count), e.outliner), h('div.panel', {}, h('div.tabs', {}, h('span.tab.on', {}, 'Details')), e.details)),
-    h('div.panel.bottom', {}, h('div.tabs', {}, e.contentTab, e.logTab, e.animTab), e.bottom), e.status);
+    h('div.panel.bottom', {}, h('div.tabs', {}, e.contentTab, e.logTab, e.liveTab, e.animTab), e.bottom), e.status);
   e.root = root; app.replaceChildren(root); splitters(root); let objects = 0; e.count0 = () => objects = S.scene.objects.length; e.grown = () => { if (S.scene.objects.length > objects) did('add'); objects = S.scene.objects.length; };
   if (sector()) { e.view = shared.map ||= new MapView(); e.view.actions = objectMenuItems; e.view.wall = -1; e.view.cancel(); e.viewBox.append(e.view.host, e.view.hint = h('div.overlay')); }
   else { e.view = shared.view ||= new Viewport(h('div', { style: 'position:absolute;inset:0' })); e.viewBox.append(e.view.host); e.view.onPose = posed; e.view.host.oncontextmenu = null; e.viewBox.append(h('div.overlay', {}, 'Right mouse + WASD to fly')); }
-  e.code = new CodeEditor(cm, (n, src) => { S.scene.assets.scripts[n] = src; commit('code' + n, 'code'); });
+  e.code = new CodeEditor(cm, (n, src) => { S.scene.assets.scripts[n] = src; commit('code' + n, 'code'); }, { go: (n, at) => goTo(n, at), rename: renameName, uses: showUses });
   land(e.viewBox, onStage); land(e.details, onDetails); land(e.outliner, onOutliner); land(e.bottom, onContent); land(e.codeBox, onCode); give.import = async (list, as) => importList(await bytesOf(list), as); give.pick = async (label, as) => { const l = await files.pick(['png', 'jpg', 'jpeg', 'gif'], label); return l.length ? importList(l, as) : []; };
   e.viewBox.append(e.steps = h('div.steps')); applyPrefs();
 }
@@ -720,7 +781,8 @@ addEventListener('keydown', e => {
   const go = f => { e.preventDefault(); f(); };
   if (c && k === 'p') return go(findAll); if (c && k === ',') return go(() => openSettings('General', sector())); if (k === 'f1') return go(() => openSettings('Shortcuts', sector())); if (c && k === 'b') return go(() => { const p = e.shiftKey ? 'side' : 'bottom'; setPrefs({ [p]: !prefs[p] }); });
   if (c && k === 's') return go(() => saveProject(e.shiftKey)); if (c && k === 'e') return go(exportGame); if (c && k === 'o') return go(openFile); if (e.altKey && k === 'p') return go(play);
-  if (player) { if (k === 'escape') go(stop); return; }
+  if (c && e.shiftKey && k === 'f') return go(searchScripts);
+  if (player) { if (k === 'escape') go(stop); else if (k === 'f6') go(() => pause()); else if (k === 'f7') go(nextFrame); return; }
   if (typing) return; if (S.tab === '#ui' && uiKey(e)) return e.preventDefault();
   if (c) { if (k === 'z') return go(e.shiftKey ? redo : undo); if (k === 'y') return go(redo); if (k === 'd') return go(duplicate); if (k === 'c' && selected()) return go(copy); if (k === 'g' && !sector()) return go(e.shiftKey ? () => { if (canUngroup()) ungroup(); } : group); if (k === 'a') return go(() => selectAll(S.scene.objects.filter(o => !o.parent).map(o => o.id))); if (k === 'v') return go(paste); return; }
   const posing = S.tab === '#assets' && ed.view.host.parentElement !== ed.viewBox; if ((S.tab !== 'viewport' && !posing) || ed.view.mode === 'fly' || (posing && !'werf'.includes(k))) return;

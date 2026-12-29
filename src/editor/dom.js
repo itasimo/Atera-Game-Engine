@@ -10,6 +10,7 @@ export function h(tag, attrs = {}, ...kids) {
 }
 const P = {
   grip: 'M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01',
+  pause: 'M7 4h3v16H7zM14 4h3v16h-3z', next: 'M5 4l10 8-10 8zM18 4v16',
   save: 'M4 3h11l4 4v13H4zM8 3v5h7V3M8 20v-7h8v7', play: 'M7 4l13 8-13 8z', stop: 'M6 6h12v12H6z', export: 'M12 3v12M7 8l5-5 5 5M4 15v5h16v-5', plus: 'M12 5v14M5 12h14',
   move: 'M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3', rotate: 'M20 12a8 8 0 1 1-3-6.2M20 3v5h-5', scale: 'M4 20h7M4 20v-7M4 20L20 4M20 4h-7M20 4v7',
   magnet: 'M5 4v8a7 7 0 0 0 14 0V4h-4v8a3 3 0 0 1-6 0V4zM5 8h4M15 8h4', cube: 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9', eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z', eyeoff: 'M3 12s4-6 9-6 9 6 9 6M4 20L20 4',
