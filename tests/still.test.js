@@ -38,3 +38,13 @@ test('corners are where the whole matrix of the camera puts them, also straight 
     if (pitch < 0) assert.ok(n > 20, `${n} corners at ${pitch}`);
   }
 });
+
+test('camera.follow goes along with who is put somewhere else, and does not fly over it', async () => {
+  const run = async far => { const g = arenaGame(); g.objects = g.objects.filter(o => o.solid || o.name === 'Player'); const p = g.objects.find(o => o.name === 'Player'); p.scripts = [{ asset: 'T.as', props: {} }]; g.assets.scripts = { 'T.as': `var n = 0\non update {\n  n += 1\n  if n == 40 { self.z += ${far} }\n  camera.follow(self, 6, 3, 6)\n}\n` }; g.screens = [];
+    const vm = await loadVM(exportSb3(g).data), rt = vm.runtime; vm.greenFlag(); const V = n => +Object.values(rt.targets.findLast(t => !t.isStage && t.isOriginal).variables).find(v => v.name === n).value, low = []; for (let i = 0; i < 60; i++) { rt._step(); low.push(V('camPitch')); } return Math.min(...low.slice(30)); };
+  assert.ok(await run(-12) > -35, 'it never looks straight down'); assert.ok(await run(2) > -60);
+});
+test('with fog a floor wider than the view keeps its color, wherever the camera looks', async () => {
+  const g = houseGame(); g.objects = [{ ...g.objects[0], id: 'sea', name: 'Sea', mesh: 'cube', x: 0, y: -1, z: 0, rx: 0, ry: 0, rz: 0, sx: 200, sy: 1, sz: 200, color: '#1060a0', texture: null, layer: 0, mobility: 'static', solid: false, visible: true, scripts: [] }, { ...g.objects[0], id: 'isle', name: 'Isle', mesh: 'cube', x: 0, y: -1, z: 0, rx: 0, ry: 0, rz: 0, sx: 6, sy: 1.4, sz: 6, color: '#60a040', texture: null, layer: 0, mobility: 'static', visible: true, scripts: [] }]; g.screens = []; g.settings = { ...g.settings, fog: { enabled: true, start: 0.2 } };
+  const s = await stage(g), colors = [0, 50, 120, 200, 290].map(yaw => { const l = s.draw([1, 3, 1, yaw, -12]), seen = new Set(l.filter((v, i) => l[i - 1] === 'pen_setPenColorToColor').map(String)); return seen; }), all = colors.reduce((a, b) => new Set([...a].filter(x => b.has(x)))); assert.ok(all.size > 0, 'one color is there in all the views: ' + colors.map(c => [...c].join()).join(' | '));
+});

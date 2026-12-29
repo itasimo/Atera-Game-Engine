@@ -25,21 +25,24 @@ claude mcp add --scope user atera -- node "C:/path/to/Atera-Game-Engine/mcp/serv
 
 Then ask for something, for example: *make a Polygon 3D game in D:/games/island.atera, where I collect 5 gems on an island with a lighthouse, then play it and show me how it looks.*
 
+An assistant that has never seen Atera starts from the guide [first-game](first-game.md): the ideas, the language in one page, and two small games written as calls of these tools. A test runs all of them, so they always work.
+
 ## Tools
 | Tool | What it does |
 |---|---|
-| `read_guide` | These pages, plus `catalogue` (meshes, textures, pictures, particles, actions, settings) and `api` (all of AteraScript) |
+| `read_guide` | These pages, whole or one `section`, plus `catalogue` (meshes, textures, pictures, particles, actions, settings) and `api` (all of AteraScript) |
 | `create_project` | A new file, empty or from an example |
 | `read_project` | A summary, or everything about some things |
-| `add_items` | Objects, rooms, portals, screens, levels, textures, materials, skies |
+| `add_items` | Objects, rooms, portals, screens, levels, textures, sounds made of notes, materials, skies |
 | `update_items` | Changes some values. Attached objects follow, and copies of a prefab stay the same |
 | `remove_items` | Removes things, with what is attached to them |
 | `write_script` | A script, put on some objects. Mistakes come back with line and column |
+| `edit_script` | Changes a few lines of a script |
 | `change_settings` | Sky, fog, sun, camera, rendering, controls on the screen |
 | `import_file` | `.obj` with its `.mtl`, `.png`, `.wav`, `.as` |
 | `check_project` | Compiles, and says what is wrong or how big the game is |
-| `look_at_scene` | A picture from any point |
-| `play_game` | Plays up to 60 seconds with keys and mouse. Pictures, what `log()` wrote, and how long the frames take |
+| `look_at_scene` | A picture from any point or, with `map`, the level from above with the names on it |
+| `play_game` | Plays up to 60 seconds. Steps hold keys, walk to a point or an object (`go`), turn towards one (`face`), click a button by name (`click`) or put values in the game (`set`). Gives pictures, what `log()` wrote, the values of `game.`, how long the frames take and, with `cost`, which objects take the time |
 | `export_game` | The `.sb3` for scratch.mit.edu |
 | `undo_change` | Undoes the last change made by the server, up to 30 for each project |
 

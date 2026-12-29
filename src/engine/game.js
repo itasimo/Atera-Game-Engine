@@ -540,7 +540,7 @@ function compileOnce(list, hide, { titles, first = 1, controls, ui, skies, voice
       B.until(B.eq(B.V('restart'), 1), [
         ...(loads ? [B.set('load new', 0)] : []), ...(many || loads ? [B.ifElse(B.not(B.eq(B.V('loaded'), level)), [B.set('loaded', level), ...(loads ? [B.set('load new', 1), ...loadSeen] : loadNow)])] : []),
         B.set('go', 0), ...Object.entries(camera).map(([k, v]) => B.set(k, v)), B.set('clock', days), ...[...keys].map(k => B.set('key ' + k, 1)),
-        ...engineInit, ...hudReset, ...reset, ...(uses.camera ? ['camBy', 'camLeft', 'camScene'].map(k => B.set(cx.slot(cx.globals.get(k)), 0)) : []), ...(stops ? [B.ifElse(B.eq(B.V('begins'), 1), [B.set('begins', 0), ...first_]), ...begins] : []), ...each(l => [...l.inits, ...l.starts]), ...loadLast,
+        ...engineInit, ...hudReset, ...reset, ...(uses.camera ? ['camBy', 'camLeft', 'camScene'].map(k => B.set(cx.slot(cx.globals.get(k)), 0)) : []), ...(stops ? [B.ifElse(B.eq(B.V('begins'), 1), [B.set('begins', 0), ...first_], begins)] : []), ...each(l => [...l.inits, ...l.starts]), ...loadLast,
         B.until(B.not(B.eq(B.add(B.V('restart'), B.V('go')), 0)), frame),
         B.ifElse(B.not(B.eq(B.V('go'), 0)), [B.set('level', B.V('go'))])
       ])
@@ -580,7 +580,7 @@ function settle(scene, at, opt) {
  * Compile a project, with all its levels. Returns { json, files, blockCount, stats }. `quick` skips the search for hidden objects,
  * `first` is the number of the level where the game begins.
  */
-export function buildGame(project, { quick = false, first = 1 } = {}) {
+export function buildGame(project, { quick = false, first = 1, parts = !quick } = {}) {
   const early = atExport(project, levelsOf(project)); project = early.project; preset = early.game;
   const titles = levelNames(project), raw = early.levels, ui = new Screens(project, worldOf(project), raw.map(s => s.settings)), scenes = raw.map(s => withComponents(ui.with(s))), sector = project.type === 'sector';
   const controls = project.touch, skies = new SkySet(scenes, sector ? 260 : 360), opt = { titles, controls, ui, skies, voices: voicesOf(scenes, project.assets?.sounds) }, list = scenes.map((s, i) => { try { return settle(s, i, opt); } catch (e) { if (scenes.length > 1) e.level = i; throw e; } });
@@ -600,7 +600,7 @@ export function buildGame(project, { quick = false, first = 1 } = {}) {
     { spriteName: 'Game', comment: `${project.name || 'Game'}\n\nMade with Atera Game Engine.\nThe blocks are generated: edit the game in Atera and export it again.\n\nThe engine is in the sprite "Game". It has thousands of blocks: when you select it, Scratch stops answering for up to a minute.` });
   const at = Math.min(project.level ?? 0, bakers.length - 1), baker = bakers[at];
   p.walks = levels.map(l => l.baker.walks); p.stats = { blocks: p.blockCount, faces: sum(b => b.nearFaces), lodFaces: sum(b => b.consts.NF - b.nearFaces), vertices: sum(b => b.consts.NV), objects: list.reduce((n, l) => n + l.real, 0), copies: list.reduce((n, l) => n + l.scene.objects.length - l.real, 0), materials: sum(b => b.mats.size), promoted: list.flatMap(l => [...l.promoted].map(i => l.scene.objects[i - 1].name)), hidden: baker.pvs ? 1 - baker.pvs.drawn : 0, levels: levels.length };
-  if (!quick) p.parts = { marks: p.marks, levels: levels.map((l, i) => ({ title: i ? titles[i] + '/' : '', objects: l.scene.objects.map(o => o.name), rooms: sector ? l.scene.map.rooms.map(r => r.name) : null, faces: l.baker.owners || null })) };
+  if (parts) p.parts = { marks: p.marks, levels: levels.map((l, i) => ({ title: i ? titles[i] + '/' : '', objects: l.scene.objects.map(o => o.name), rooms: sector ? l.scene.map.rooms.map(r => r.name) : null, faces: l.baker.owners || null })) };
   p.pvs = baker.pvs; p.records = baker.records;
   p.made = { said: early.said, images: early.images, textures: early.textures }; p.stats.placed = early.placed;
   p.baked = baker.view; // of the level that is open in the editor

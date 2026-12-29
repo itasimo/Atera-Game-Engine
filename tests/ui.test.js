@@ -87,3 +87,10 @@ test('zones: by area, asked only when the camera can have come to one, and nothi
 test('camera from an object, and back', async () => {
   const g = scene([o('Eye', [5, 6, 7], { mesh: 'empty', ry: 30 }), o('G', [0, 0, 0], scr('g.as'))], { 'g.as': 'var n = 0\non update {\n  n += 1\n  camera.x = 1\n  if n == 3 { camera.from($Eye) }\n  if n == 6 { camera.back() }\n}\n' }), r = await start(g); r.step(5); assert.equal(r.n('camX'), 5); assert.equal(r.n('camYaw'), 30); r.step(6); assert.equal(r.n('camX'), 1);
 });
+const R = { screens: [{ name: 'Tip', show: 'level', items: [{ id: 'k', type: 'box', name: 'B', x: 150, y: 150, w: 20, h: 20, fill: '#ff0000' }] }, { name: 'Lose', pause: true, items: [{ id: 'l', type: 'button', name: 'Again', x: 0, y: 0, w: 120, h: 40, text: 'Again', actions: [{ do: 'restart' }] }] }] };
+test('a level that begins again closes the screens that paused the game', async () => {
+  for (const make of [s => scene([o('G', [0, 0, 0], scr('g.as'))], s, R), s => rooms([thing('G', 2, scr('g.as'))], s, R)]) {
+    const r = await start(make({ 'g.as': 'on start { game.n = 0 }\non update {\n  game.n += 1\n  if game.n == 5 { showScreen("Lose") }\n}\n' })); r.step(20); const n = r.n('game.n'); assert.equal(n, 5, 'it waits'); assert.equal(r.clones('Screens').length, 2);
+    r.mouse(0, 0, false); r.step(2); r.mouse(0, 0, true); r.step(3); r.mouse(0, 0, false); r.step(3); assert.equal(r.clones('Screens').length, 1, 'only the one of the level is left'); assert.ok(r.n('game.n') >= 1 && r.n('game.n') < 5);
+  }
+});

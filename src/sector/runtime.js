@@ -18,7 +18,7 @@ import { particleRuntime } from '../engine/particles.js';
 
 /** Functions of the polygon engine that work here as they are. */
 const grab = name => { const L = base.split('\n'), i = L.findIndex(l => l.startsWith(`function ${name}(`)); return L.slice(i, L[i].endsWith('}') ? i + 1 : L.indexOf('}', i) + 1).join('\n'); };
-const hudVars = base.split('\n').find(l => l.startsWith('let hudN'));
+const hudVars = ['let hudN', 'let folO'].map(k => base.split('\n').find(l => l.startsWith(k))).join('\n');
 
 // a room that is put away is closed like a door: nothing looks or walks into it
 export default [zoneRuntime('if (on) $put(sC, p, $at(zC, p)); else { $put(zC, p, $at(sC, p)); $put(sC, p, $at(sF, p)); }', 'zDirty = 1;'), skyRuntime, uiRuntime, soundRuntime, hueRuntime('if (w == 1) $put(sFM, f, c); else if (w == 2) $put(sCM, f, c); else $put(sWM, f, c);'), particleRuntime(true), String.raw`
@@ -38,6 +38,7 @@ function gather() {
 }
 
 function reset() {
+  folO = 0;
   for (let i = 1; i <= NOBJ; i++) {
     $put(oX, i, $at(iX, i)); $put(oY, i, $at(iY, i)); $put(oZ, i, $at(iZ, i));
     $put(oRX, i, $at(iRX, i)); $put(oRY, i, $at(iRY, i)); $put(oRZ, i, $at(iRZ, i));

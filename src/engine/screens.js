@@ -162,10 +162,14 @@ function screenSet(k, on) {
   if (!($at(scOn, k) == on)) { $put(scOn, k, on); uiCount(); $screens(); }
 }
 function screenTop(k) { onTop = k; uiCount(); $screens(); }
-/** 1: the game begins, 2: a level begins. */
+/** 1: the game begins, 2: a level begins. Nothing stays paused from before, or there would be no way out of a "Try again". */
 function screensAt(when) {
-  if (when == 1) { halt = 0; for (let i = 1; i <= NSCREEN; i++) $put(scOn, i, 0); }
-  for (let i = 1; i <= NSCREEN; i++) if ($at(scA, i) == when) $put(scOn, i, 1);
+  halt = 0;
+  if (when == 1) { for (let i = 1; i <= NSCREEN; i++) $put(scOn, i, 0); }
+  for (let i = 1; i <= NSCREEN; i++) {
+    if ($at(scP, i)) if (when == 2) $put(scOn, i, 0);
+    if ($at(scA, i) == 2 || $at(scA, i) == when) $put(scOn, i, 1);
+  }
   uiCount(); $screens();
 }
 function setHalt(v) { halt = v; uiCount(); }

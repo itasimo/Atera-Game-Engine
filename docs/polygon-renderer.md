@@ -50,7 +50,7 @@ light = ambient × (indoor + (1 − indoor) × sky)          how open the place 
 ### Colors and fog
 All colors of the game are in one list, `ramp`. A place in it is `material + shade + fog step × 20`:
 - 20 shades: 4 darker than the ambient light, for closed rooms, and 16 from ambient to full sun. Colors that are already lit share one block of 20.
-- 8 steps of fog.
+- 8 steps of fog. A face has one step, for its distance. A floor with a face wider than the view, such as a sea, has none: one color would be wrong nearly everywhere, and change when the camera turns.
 
 So the color of a face, with its fog, is one sum and one item of a list.
 

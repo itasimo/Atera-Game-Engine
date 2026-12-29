@@ -51,6 +51,8 @@ On Windows without Visual Studio, use the GNU toolchain: `RUSTUP_TOOLCHAIN=stabl
 - [Renderer of Polygon 3D](docs/polygon-renderer.md) and [renderer of Sector 3D](docs/sector-renderer.md), step by step
 - [Kinds of objects](docs/objects.md): what each one becomes in the game, and what it costs
 - [AteraScript](docs/aterascript.md): the language
+- [Making a game, from nothing](docs/first-game.md): the ideas, the language in one page, and two small games step by step
+- [Two games made by an AI](examples/README.md) that had never seen Atera, with its MCP server only
 - [MCP server](docs/mcp.md): how to connect an AI assistant, and what it can do
 
 The rest of this page has the measures, and the reasons for the main choices.

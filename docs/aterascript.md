@@ -235,7 +235,7 @@ While you drag, a label says what will happen.
 ## Levels
 A project can have several levels: the menu with the name of the level, in the toolbar, adds and opens them. Each one has its own objects, map and Level Settings (sky, light, fog, camera). World Settings are the same for all: loading screen, first video, scripts that run in every level, controls for phones, rendering. Scripts, textures, meshes and sounds belong to the project, so all levels can use them.
 
-- `loadLevel("Cave")`, or `loadLevel(2)`, goes there at the end of the frame. `nextLevel()` goes to the next one (after the last, to the first) and `restartLevel()` begins this one again. `level` is the number of this level and `levels` how many there are.
+- `loadLevel("Cave")`, or `loadLevel(2)`, goes there at the end of the frame. `nextLevel()` goes to the next one (after the last, to the first) and `restartLevel()` begins this one again. A screen that had paused the game closes when a level begins. `level` is the number of this level and `levels` how many there are.
 - `game.*` is kept from one level to the other: points, lives, keys. Everything else begins again. `restart()` begins the whole game again, from the first level.
 - Only the current level is in the lists that the engine works with, so a game with many levels is as fast as one with that level alone. They all count for the 5 MB that Scratch accepts.
 - Scripts are checked in every level: `$Door` has to exist wherever the script is used.

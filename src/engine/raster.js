@@ -17,7 +17,7 @@ export class Canvas {
   /** polys: closed outlines in big pixels. paint: [r, g, b], or a function (x, y) → [r, g, b, alpha]. */
   fill(polys, paint, alpha = 1, evenodd = false) {
     if (!paint || alpha <= 0) return; let top = Infinity, low = -Infinity; for (const p of polys) for (const [, y] of p) { if (y < top) top = y; if (y > low) low = y; }
-    const { W, H, px, n: C } = this, rows = [], y0 = Math.max(0, Math.ceil(top - 0.5)), y1 = Math.min(H - 1, Math.floor(low - 0.5));
+    const { W, H, px, n: C } = this, [cx0, cy0, cx1, cy1] = this.clip || [0, 0, W, H], rows = [], y0 = Math.max(0, cy0, Math.ceil(top - 0.5)), y1 = Math.min(H - 1, cy1 - 1, Math.floor(low - 0.5));
     for (const p of polys) for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
       let [ax, ay] = p[j], [bx, by] = p[i], d = 1; if (ay === by) continue; if (ay > by) { [ax, ay, bx, by] = [bx, by, ax, ay]; d = -1; }
       for (let y = Math.max(y0, Math.ceil(ay - 0.5)); y <= y1 && y + 0.5 < by; y++) (rows[y - y0] ||= []).push([ax + (y + 0.5 - ay) / (by - ay) * (bx - ax), d]);
@@ -26,7 +26,7 @@ export class Canvas {
       row.sort((a, b) => a[0] - b[0]); let n = 0; const y = y0 + k;
       for (let i = 0; i < row.length - 1; i++) {
         n += evenodd ? 1 : row[i][1]; if (evenodd ? n % 2 === 0 : n === 0) continue;
-        for (let x = Math.max(0, Math.ceil(row[i][0] - 0.5)), e = Math.min(W, Math.ceil(row[i + 1][0] - 0.5)), o = (y * W + x) * C; x < e; x++, o += C) {
+        for (let x = Math.max(0, cx0, Math.ceil(row[i][0] - 0.5)), e = Math.min(W, cx1, Math.ceil(row[i + 1][0] - 0.5)), o = (y * W + x) * C; x < e; x++, o += C) {
           const c = typeof paint === 'function' ? paint(x + 0.5, y + 0.5) : paint, a = c.length > 3 ? alpha * c[3] : alpha; if (a >= 0.999) { px[o] = c[0]; px[o + 1] = c[1]; px[o + 2] = c[2]; if (C === 4) px[o + 3] = 255; } else if (C === 4) { const was = px[o + 3] / 255, sum = a + was * (1 - a); if (sum > 0) { for (let q = 0; q < 3; q++) px[o + q] = (c[q] * a + px[o + q] * was * (1 - a)) / sum; px[o + 3] = sum * 255; } } else for (let q = 0; q < 3; q++) px[o + q] += (c[q] - px[o + q]) * a;
         }
       }
@@ -45,6 +45,11 @@ export class Canvas {
     this.fill([corner], (x, y) => { const [u, v] = at(q, [x, y]), i = (Math.max(0, Math.min(p.h - 1, Math.floor(v))) * p.w + Math.max(0, Math.min(p.w - 1, Math.floor(u)))) * 4; return [p.px[i] + bright, p.px[i + 1] + bright, p.px[i + 2] + bright, p.px[i + 3] / 255]; }, alpha);
   }
   svg(list, base, { alpha, bright }) {
+    // a part of a bigger picture, such as a strip of a thing: nothing is seen outside its box
+    if (list.box) { const [w, h] = list.box, [a, b] = [at(base, [0, 0]), at(base, [w, h])]; if (Math.abs(base[1]) < 1e-9) this.clip = [Math.round(Math.min(a[0], b[0])), Math.round(Math.min(a[1], b[1])), Math.round(Math.max(a[0], b[0])), Math.round(Math.max(a[1], b[1]))]; }
+    try { this.shapes(list, base, { alpha, bright }); } finally { this.clip = null; }
+  }
+  shapes(list, base, { alpha, bright }) {
     for (const e of list) {
       const m = mul(base, e.m), k = Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2])), lit = c => c && c.map((v, i) => i < 3 ? Math.max(0, Math.min(255, v + bright)) : v), polys = e.polys.map(p => p.pts.map(v => at(m, v)));
       if (e.fill?.stops) this.fill(polys, gradient(e, m, lit), alpha * e.fillOpacity, e.evenodd); else this.fill(polys, lit(e.fill), alpha * e.fillOpacity, e.evenodd);
@@ -99,7 +104,8 @@ function textOf(s, a) {
 }
 const plainText = s => s.replace(/&#(\d+);/g, (_, n) => String.fromCharCode(n)).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
 export function parseSvg(src) {
-  const out = [], defs = {}, stack = [{ m: [1, 0, 0, 1, 0, 0] }]; let g = null, text = null;
+  const out = [], defs = {}, stack = [{ m: [1, 0, 0, 1, 0, 0] }], box = /^\s*<svg[^>]*\sviewBox="([-\d.e]+) ([-\d.e]+) [-\d.e]+ [-\d.e]+"/.exec(src); let g = null, text = null;
+  if (box && (+box[1] || +box[2])) { const size = k => N(new RegExp(`^\\s*<svg[^>]*\\s${k}="([-\\d.e]+)`).exec(src)?.[1]); stack[0].m = [1, 0, 0, 1, -box[1], -box[2]]; out.box = [size('width'), size('height')]; }
   for (const [, close, tag, attrs, own, after] of src.matchAll(/<(\/?)([a-zA-Z]+)((?:\s+[\w:\-]+="[^"]*")*)\s*(\/?)>([^<]*)/g)) {
     if (close) { if (tag === 'g' || tag === 'svg') stack.pop(); else if (/Gradient$/.test(tag)) g = null; continue; } const a = Object.fromEntries([...attrs.matchAll(/([\w:\-]+)="([^"]*)"/g)].map(m => [m[1], m[2]]));
     if (/Gradient$/.test(tag)) { g = defs[a.id] = { radial: tag === 'radialGradient', user: a.gradientUnits === 'userSpaceOnUse', x1: unit(a.x1 || '0'), y1: unit(a.y1 || '0'), x2: unit(a.x2 || '1'), y2: unit(a.y2 || '0'), cx: unit(a.cx || '.5'), cy: unit(a.cy || '.5'), r: unit(a.r || '.5'), stops: [] }; continue; }

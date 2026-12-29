@@ -237,6 +237,8 @@ export class Baker {
     const F0 = 240 / Math.tan(this.set.camera.fov * Math.PI / 360), extra = [], solid = [], distant = [];
     L.pQ0 = []; L.pQN = []; L.pV0 = []; L.pVN = [];
     const GEO = ['oT0', 'oTN', 'oQ0', 'oQN', 'oV0', 'oVN', 'oP0', 'oPN'], geo = Object.fromEntries(GEO.map(k => [k, []]));
+    // 2: a floor with a face wider than the view, such as a sea. One color for its distance would be wrong nearly everywhere, and another one at each turn of the camera: it has no fog
+    const hullKind = (o, verts, faces) => { if ((o.layer ?? 1) > 0 || !this.set.fog.enabled || !faces.some(f => [0, 1, 2].some(k => { const v = f.v.map(i => verts[i][k]); return Math.max(...v) - Math.min(...v) > this.set.camera.far; }))) return 1; return 2; };
     this.faceAt = new Map(); this.owners = []; // by face: the number of its object
     const emit = (o, dyn, verts, faces, to, view, map) => {
       const V0 = L.vx.length, used = new Map();
@@ -314,7 +316,7 @@ export class Baker {
       add('iVis', o.visible === false ? 0 : 1); add('iLive', o.unborn ? 0 : o.waits ? -1 : 1);
       add('oDyn', dyn ? 1 : 0);
       add('oRound', this.set.render.round && (flat2 || (dyn && (o.mobility === 'movable' || promoted.has(idx + 1)) && near.length)) && !o.light && !o.glow && o.castShadow !== false && (o.layer ?? 1) > 0 ? 1 : 0);
-      add('oLayer', (o.layer ?? 1) + 1); add('oHull', !o.doubleSided && hull(verts, near, 0.01) ? 1 : 0);
+      add('oLayer', (o.layer ?? 1) + 1); add('oHull', !o.doubleSided && hull(verts, near, 0.01) ? hullKind(o, verts, near) : 0);
       // axis-aligned bounds relative to the position, in units of the object's scale
       const bv = verts.length ? verts : [[-0.5, -0.5, -0.5], [0.5, 0.5, 0.5]].map(v => dyn ? v : v.map((c, k) => c * scale[k] + pos[k]));
       [0, 1, 2].forEach(k => {
@@ -335,7 +337,7 @@ export class Baker {
       solid.push({ id: idx + 1, o: it.o, verts: it.verts, near, map: it.map }); this.records.push({ id: idx + 1, layer: it.o.layer ?? 1, verts: it.verts, faces: near, twoSided: it.o.doubleSided, sides: it.sides });
       drawAs.set(idx + 1, emit(it.o, false, it.verts, near, (k, v) => geo[k].push(v), view, it.map));
       ['iX', 'iY', 'iZ'].forEach((k, i) => add(k, R3(c[i]))); for (const k of ['iRX', 'iRY', 'iRZ']) add(k, 0); for (const k of ['iSX', 'iSY', 'iSZ']) add(k, 1);
-      add('iVis', it.o.visible === false ? 0 : 1); add('iLive', 1); add('oDyn', 0); add('oRound', 0); add('oLayer', (it.o.layer ?? 1) + 1); add('oHull', !it.o.doubleSided && hull(it.verts, near, 0.01) ? 1 : 0); add('oR', R3(R));
+      add('iVis', it.o.visible === false ? 0 : 1); add('iLive', 1); add('oDyn', 0); add('oRound', 0); add('oLayer', (it.o.layer ?? 1) + 1); add('oHull', !it.o.doubleSided && hull(it.verts, near, 0.01) ? hullKind(it.o, it.verts, near) : 0); add('oR', R3(R));
       const chain = []; let count = near.length;
       if (lod > 0) for (const px of [10, 22]) { const d = R + F0 / 11 * (px / 10) * lod, ff = flat(trees, px * (d - R) / F0); if (ff.length > count * 0.75) continue; count = ff.length; chain.push({ d, fv: it.verts, ff }); }
       add('oFar1', chain[0] ? R3(chain[0].d) : 1e9); add('oFar2', chain[1] ? R3(chain[1].d) : 1e9); add('oLod', 0); rough(idx, it.o, trees, near, it.verts, it.map);
@@ -392,7 +394,7 @@ export class Baker {
     L.sx = zeros(NV + SV); L.sy = zeros(NV + SV); L.cz = zeros(NV + SV);
     for (const k of ['fa', 'fb', 'fc', 'fd', 'shade']) L[k].push(...zeros(SF));
     L.tex = tx.faces ? Array.from({ length: NF + SF }, (_, i) => L.tex[i] || 0) : []; if (tx.full) this.warnings.push('Too many textured faces: the ones that did not fit have a simpler texture');
-    L.next = zeros(NF + SF); L.dyn = zeros(DN ? NF + SF : 0); L.room = new Array(DN).fill(1);
+    L.next = zeros(NF + SF); L.crisp = zeros(L.oHull.includes(2) ? NF + SF : 0); L.dyn = zeros(DN ? NF + SF : 0); L.room = new Array(DN).fill(1);
     L.bucket = zeros(NB); L.queue = zeros(NF + SF); L.haze = zeros(this.fogs > 1 ? NF + SF : 0);
     for (const [a, b] of [['oX', 'iX'], ['oY', 'iY'], ['oZ', 'iZ'], ['oRX', 'iRX'], ['oRY', 'iRY'], ['oRZ', 'iRZ'], ['oSX', 'iSX'], ['oSY', 'iSY'], ['oSZ', 'iSZ'], ['oVis', 'iVis'], ['oLive', 'iLive']]) L[a] = (L[b] ||= []).slice();
     L.oMat = zeros(NDRAW); L.oGround = zeros(NDRAW);
@@ -417,7 +419,7 @@ export class Baker {
     this.consts = {
       NOBJ: NDRAW, ...this.solidCells(), NV, NF, VMAX: NV + SV, FMAX: NF + SF, NB, NEAR, SAFE_NEAR,
       DEPTH1, DEPTH3: DEPTH1 / 3, DEPTH4: DEPTH1 / 4, GROUPS: L.pQ0.length ? 1 : 0,
-      ...zoned, ...A_.consts, LAYERS: layers, GROUPED: L.tR.some(r => r > 0) ? 1 : 0, MOVERS: L.mov.length, FOG: this.fogs > 1 ? 1 : 0, FOGZ,
+      ...zoned, ...A_.consts, LAYERS: layers, GROUPED: L.tR.some(r => r > 0) ? 1 : 0, MOVERS: L.mov.length, FOG: this.fogs > 1 ? 1 : 0, FOGZ, WIDE: L.oHull.includes(2) ? 1 : 0,
       ...probes, ...pvs, ...moving, ...parts, PAIRS: T.tKind.includes(2) ? 1 : 0, ROUGH: plain.length ? 1 : 0, STAMPS: imp.at.size || round || flats || clouds ? 1 : 0, SPRITES: flats ? 1 : 0, MID: this.mid, BRIGHTS: flats || distant.some(f => f.dyn && imp.at.has(f.id)) ? 1 : 0, ROUND: round ? 1 : 0, ROUND0, FLATS, PACKS: L.kN.length ? 1 : 0, TOGETHER: this.packs.length ? 1 : 0, ROWS: rows.length ? 1 : 0, SLOPES: L.qX.length ? 1 : 0, LIVE_STAMPS: distant.some(f => f.dyn && imp.at.has(f.id)) ? 1 : 0, VIEWS, TILT1: Math.tan((TILTS[0] + TILTS[1]) * Math.PI / 360) ** 2, TILT2: Math.tan((TILTS[1] + TILTS[2]) * Math.PI / 360) ** 2, TOP: LEVELS + 0.98 - this.mid, HALFL: this.half, FOGK: LEVELS * Math.max(1, this.fogs - 1), LODS: extra.length ? 1 : 0,
       ...this.skies.consts(this.at, L), ADAPT: this.set.render.adapt ? 1 : 0,
       TEX: tx.faces ? 1 : 0, ANIM: L.xN.some(n => n > 1) ? 1 : 0, LEVELS

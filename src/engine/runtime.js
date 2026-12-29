@@ -34,7 +34,7 @@ let hor = 0, tall = 0;
 let none = 1, zDirty = 0, nmov = 0;
 let at_ = 0, rowIds = 0;
 let nv = 0, nf = 0, b = 0, drawn = 0;
-let nq = 0, haze_ = 0, foggy = 0, direct = 0, least = 0, most = 0, nt = 0, tick = 0;
+let nq = 0, haze_ = 0, foggy = 0, clear = 0, direct = 0, least = 0, most = 0, nt = 0, tick = 0;
 let lampKey = '', born = 0;
 let polyX = [], polyY = [], polyZ = [];
 let near_ids = [];
@@ -59,7 +59,7 @@ function reset() {
   if (HUES) hueReset();
   if (PARTS) partsReset();
   for (let i = 1; i <= oAt.length; i++) $put(oAt, i, 0);
-  view = 1; sameF = 0; held = 0;
+  view = 1; sameF = 0; held = 0; folO = 0;
   tick = 0; born = 0;
   lampKey = 'new';
 }
@@ -207,7 +207,7 @@ function where(z) {
 function enqueue(f) {
   "inline";
   if (direct) { nq += 1; $put(queue, nq, f); if (FOG) $put(haze, nq, haze_); }
-  else { $put(next, f, $at(bucket, b)); $put(bucket, b, f); }
+  else { $put(next, f, $at(bucket, b)); $put(bucket, b, f); if (WIDE) $put(crisp, f, clear); }
 }
 function loadCorner(v) {
   "inline";
@@ -371,6 +371,7 @@ function transform(first, count, r1, r2, r3, r4, r5, r6, r7, r8, r9, tx, ty, tz)
   });
 }
 // view: a number for each place of the camera. held: for how many frames it has been still. kept: the corners of this object are already where they have to be
+let folO = 0, folX = 0, folY = 0, folZ = 0; // who camera.follow follows, and where it was
 let view = 0, held = 0, kept = 0, sameX = 0, sameY = 0, sameZ = 0, sameYaw = 0, samePitch = 0, sameF = 0;
 /** Project a list of corners of a static object, unless the camera and the object are where they were when it was done. */
 function corners() {
@@ -883,7 +884,7 @@ function flush() {
     if ($at(bucket, i)) {
       let f = $at(bucket, i);
       $put(bucket, i, 0);
-      $until(f < 1, () => { nq += 1; $put(queue, nq, f); if (FOG) $put(haze, nq, $at(fogOf, i)); f = $at(next, f); });
+      $until(f < 1, () => { nq += 1; $put(queue, nq, f); if (FOG) { if (WIDE && $at(crisp, f)) $put(haze, nq, 0); else $put(haze, nq, $at(fogOf, i)); } f = $at(next, f); });
     }
     i -= 1;
   });
@@ -1140,6 +1141,7 @@ function render() {
     $phase('find', o);
     if (o > 0) {
     if (batch == 0) direct = $at(oHull, o);
+    if (WIDE) clear = $at(oHull, o) == 2; // a sea keeps its color
     if ($at(oVis, o)) {
       const px = $at(oX, o) - camX, py = $at(oY, o) - camY, pz = $at(oZ, o) - camZ;
       const zc = m7 * px + m8 * py + m9 * pz;
@@ -1158,7 +1160,7 @@ function render() {
           const yc = Math.abs(hor * zc + tall * py) - 180 * zc;
           if (yc < R * ky) {
             const border = xc + R * kx > 0 || yc + R * ky > 0;
-            if (FOG) if (direct) { foggy = zc + R > FOGZ; haze_ = 0; }
+            if (FOG) if (direct) { foggy = zc + R > FOGZ && (WIDE == 0 || clear == 0); haze_ = 0; }
             let g = o;
             const zq = ADAPT ? zc * detail : zc; // on a slow computer things count as farther than they are
             if (LODS) if (zq > $at(oFar1, o)) { g = $at(oLod, o); if (zq > $at(oFar2, o)) g += 1; }
@@ -1236,6 +1238,7 @@ function render() {
     }
     else if (PACKS && o < -9) {
       const f = -9 - o;
+      if (WIDE) clear = 0;
       foggy = 1; haze_ = 0;
       where($at(cz, $at(fa, f)) * DEPTH1 + 1);
       enqueue(f);
@@ -1313,7 +1316,12 @@ function cameraLookAt(x, y, z) {
 }
 function cameraFollow(o, dist, height, smooth) {
   let k = 1;
-  if (smooth > 0) k = 1 - Math.exp(-dt * smooth);
+  if (smooth > 0) {
+    k = 1 - Math.exp(-dt * smooth);
+    // put somewhere else, and not walking there: the camera goes along, or it would fly over it and look straight down
+    if (folO == o) if (Math.abs($at(oX, o) - folX) + Math.abs($at(oY, o) - folY) + Math.abs($at(oZ, o) - folZ) > 5) k = 1;
+    folO = o; folX = $at(oX, o); folY = $at(oY, o); folZ = $at(oZ, o);
+  }
   camX += ($at(oX, o) - dist * $sin($at(oRY, o)) - camX) * k;
   camZ += ($at(oZ, o) - dist * $cos($at(oRY, o)) - camZ) * k;
   camY += ($at(oY, o) + height - camY) * k;
