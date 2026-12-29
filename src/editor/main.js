@@ -35,7 +35,7 @@ import { levelNames } from '../engine/levels.js';
 import { thumbnails, meshThumb } from './thumbs.js';
 import { PRIMITIVES, parseObj } from '../engine/meshes.js';
 import { DEFAULT_SETTINGS, DEFAULT_LIGHT, realTime } from '../engine/bake.js';
-import { startScreen, TYPES, blankOf, smallPicture } from './home.js';
+import { startScreen, TYPES, blankOf, smallPicture, ago } from './home.js'; import { tooNew } from '../engine/world.js';
 import { MOVER } from '../engine/story.js';
 import { NEW_ZONE, zonesOf } from '../engine/zones.js';
 import { usesOf, COPIES, MOST } from '../engine/spawn.js';
@@ -64,6 +64,7 @@ function home() {
 // ---------------------------------------------------------------- project files
 function open(scene, path) {
   if (!TYPES[scene?.type] || !Array.isArray(scene.objects) || (scene.type === 'sector' && !Array.isArray(scene.map?.rooms))) { toast('This is not an Atera project', true); return; }
+  const why = tooNew(scene); if (why) { toast(why, true); return; }
   stop(); logs.length = 0; S.scene = scene; S.tool = 'translate'; build(); openScene(scene, path); if (sector()) requestAnimationFrame(() => ed?.view.focus());
 }
 async function openFile() { if (!await leave()) return; const [f] = await files.pick(['atera'], 'Atera project'); if (f) load(new TextDecoder().decode(f.bytes), f.path); }
@@ -81,6 +82,7 @@ async function lookAtDisk(sure) {
   try {
     const at = await files.writtenAt(path); if (!at || (at === diskAt && !sure)) return true; let text, scene; try { text = await files.readProject(path); scene = JSON.parse(text); } catch { return true; } // gone, or half written: next time
     if (S.path !== path || !ed) return true; diskAt = at; if (disk === null || text === disk) { disk = text; return true; } if (scene.type !== S.scene.type || !Array.isArray(scene.objects)) return true;
+    if (tooNew(scene)) { toast(tooNew(scene), true); return false; }
     const r = S.dirty ? await dialog('The project changed on the disk', h('p', {}, `Another program, such as an AI assistant, has changed the file of "${S.scene.name}", and there are changes here that are not saved. Undo brings back the ones that you leave.`), ['Keep mine', 'Load the file']) : 'Load the file';
     if (r === null) { diskAt = 0; return false; } disk = text; if (r === 'Keep mine') return true;
     adopt(scene); toast('The project changed on the disk: this is the new one'); return false;
@@ -91,6 +93,14 @@ async function saveProject(as, quiet) {
     if (as !== true && S.path && !await lookAtDisk(true)) return false; const text = JSON.stringify(S.scene), p = await files.save(text, S.scene.name, 'atera', 'Atera project', as === true ? null : S.path); if (!p) return false;
     if (files.desktop) { S.path = p; onDisk(text); recall(p); } S.dirty = false; forgetCopy(); emit('dirty'); if (!quiet) toast('Project saved'); return true;
   } catch (e) { toast('Could not save: ' + (e.message || e), true); return false; }
+}
+/** Go back to one of the versions kept at each save. It is one more step to undo, and the file changes only when it is saved. */
+async function earlier() {
+  if (!files.desktop || !S.path) return toast(files.desktop ? 'Save the project first: a copy is kept each time' : 'Earlier versions are kept by the desktop app');
+  let all; try { all = await files.versions(S.path); } catch (e) { return toast('Cannot read the earlier versions: ' + (e.message || e), true); } if (!all.length) return toast('There are no earlier versions yet: one is kept when the project is saved again');
+  const list = h('select.field', { size: Math.min(10, Math.max(3, all.length)), 'aria-label': 'Earlier versions' }, ...all.map((at, i) => h('option', { value: at, selected: i === 0 }, `${new Date(at).toLocaleString()}  (${ago(at)})`)));
+  if (await dialog('Earlier versions', h('div', {}, h('p', {}, 'Atera keeps the last 10, at least 2 minutes apart. Undo brings back what is here now, and the file changes only when you save.'), list), ['Cancel', 'Open this one']) !== 'Open this one') return;
+  try { const scene = JSON.parse(await files.readVersion(S.path, +list.value)); if (scene.type !== S.scene.type || tooNew(scene)) throw new Error(tooNew(scene) || 'it is another type of project'); adopt(scene); S.dirty = true; emit('dirty'); toast('This is the earlier version. Save to keep it'); } catch (e) { toast('Cannot open it: ' + (e.message || e), true); }
 }
 async function leave() {
   if (!S.dirty || !ed) return true;
@@ -741,7 +751,7 @@ function status() {
 function title() { if (!ed) return; ed.pname.textContent = S.scene.name + (S.dirty ? ' •' : ''); document.title = `${S.scene.name}${S.dirty ? ' •' : ''} - Atera`; }
 
 const MENUS = {
-  File: () => [{ label: 'New project…', run: goHome }, { label: 'Open project…', key: 'Ctrl+O', run: openFile }, '-', { label: 'Save', key: 'Ctrl+S', run: () => saveProject() }, { label: 'Save as…', run: () => saveProject(true) }, { label: 'Rename project…', run: async () => { const n = await ask('Project name', S.scene.name); if (n) { S.scene.name = n; commit(); } } }, '-', { label: 'Import…', run: importFiles }, { label: 'Export to Scratch…', key: 'Ctrl+E', run: exportGame }],
+  File: () => [{ label: 'New project…', run: goHome }, { label: 'Open project…', key: 'Ctrl+O', run: openFile }, '-', { label: 'Save', key: 'Ctrl+S', run: () => saveProject() }, { label: 'Save as…', run: () => saveProject(true) }, { label: 'Earlier versions…', run: earlier }, { label: 'Rename project…', run: async () => { const n = await ask('Project name', S.scene.name); if (n) { S.scene.name = n; commit(); } } }, '-', { label: 'Import…', run: importFiles }, { label: 'Export to Scratch…', key: 'Ctrl+E', run: exportGame }],
   Edit: () => [{ label: 'Search in all the scripts…', key: 'Ctrl+Shift+F', run: searchScripts }, '-', { label: 'Undo', key: 'Ctrl+Z', run: undo }, { label: 'Redo', key: 'Ctrl+Y', run: redo }, '-', { label: 'Copy', key: 'Ctrl+C', off: !selected(), run: copy }, { label: 'Paste', key: 'Ctrl+V', off: !clip, run: paste }, { label: 'Duplicate', key: 'Ctrl+D', off: !selected(), run: duplicate }, { label: 'Delete', key: 'Del', off: !selected(), run: remove }, { label: 'Select all', key: 'Ctrl+A', run: () => selectAll(S.scene.objects.filter(o => !o.parent).map(o => o.id)) }, ...(sector() ? [] : ['-', { label: 'Group', key: 'Ctrl+G', off: chosen().length < 2, run: group }, { label: 'Ungroup', key: 'Ctrl+Shift+G', off: !canUngroup(), run: ungroup }]), '-', { label: 'Editor Settings…', key: 'Ctrl+,', icon: 'tune', run: () => openSettings('General', sector()) }],
   View: () => [['bottom', 'Panel below', 'Ctrl+B'], ['side', 'Panel on the right', 'Ctrl+Shift+B'], ['reference', 'Language beside the code'], ['grid', 'Grid']].map(([k, label, key]) => ({ label, key, icon: prefs[k] ? 'check' : null, run: () => setPrefs({ [k]: !prefs[k] }) })).concat('-', { label: 'Find a command or an object…', key: 'Ctrl+P', icon: 'search', run: findAll }, { label: 'Panels back to normal', run: () => { ed.lay(330, 220, true); setPrefs({ side: true, bottom: true, reference: true }); } }),
   Add: addItems,

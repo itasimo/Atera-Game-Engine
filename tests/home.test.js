@@ -1,5 +1,6 @@
 // The start screen, the list of recent projects, a project changed by somebody else, and the pages of docs/.
 import test from 'node:test'; import assert from 'node:assert/strict'; import { readFileSync, readdirSync, existsSync } from 'node:fs';
+import { FORMAT, migrate, tooNew } from '../src/engine/world.js';
 globalThis.window ??= globalThis; const store = {}; globalThis.localStorage = store;
 const { ago, TYPES, blankOf } = await import('../src/editor/home.js'), { remember, recents, forget } = await import('../src/editor/files.js'), { S, openScene, adopt, undo, commit } = await import('../src/editor/state.js'); const { exportSb3 } = await import('../src/engine/game.js');
 
@@ -15,6 +16,10 @@ test('a project changed on the disk takes the place of the open one, and undo go
   openScene(blankOf('polygon'), 'a.atera'); S.scene.objects[0].name = 'Mine'; commit(); const mine = JSON.stringify(S.scene.objects), other = blankOf('polygon'); other.name = 'Theirs'; other.objects.push({ mesh: 'cube', name: 'New', x: 1, y: 2, z: 3, sx: 1, sy: 1, sz: 1, scripts: [] });
   adopt(structuredClone(other)); assert.equal(S.dirty, false); assert.equal(S.path, 'a.atera'); assert.equal(S.scene.name, 'Theirs'); assert.ok(S.scene.objects.at(-1).id); undo(); assert.equal(JSON.stringify(S.scene.objects), mine); assert.equal(S.dirty, true);
   const two = { ...structuredClone(other), levels: [{ id: 'l1', name: 'A', data: null }, { id: 'l2', name: 'B', data: { objects: [], settings: {} } }], level: 0 }; adopt(two); assert.equal(S.scene.levels.length, 2); undo(); assert.equal(S.scene.levels, undefined);
+});
+test('a project says its format, and one from a newer Atera is not spoiled', () => {
+  const old = blankOf('polygon'); delete old.format; delete old.world; old.settings.render = { far: 50 }; openScene(old); assert.equal(S.scene.format, FORMAT); assert.equal(S.scene.world.render.far, 50); assert.equal(JSON.parse(JSON.stringify(S.scene)).format, FORMAT);
+  const next = { ...blankOf('polygon'), format: FORMAT + 1 }; assert.match(tooNew(next), /newer Atera/); assert.throws(() => migrate(next), /newer Atera/); assert.equal(tooNew(old), '');
 });
 test('links between the pages of docs/ lead somewhere', () => {
   const slug = h => h.toLowerCase().replace(/`/g, '').replace(/[^\p{L}\p{N}\s_-]/gu, '').trim().replace(/\s/g, '-'), heads = f => [...readFileSync(f, 'utf8').matchAll(/^#+\s+(.*)$/gm)].map(m => slug(m[1]));

@@ -20,7 +20,7 @@ export function open(p) {
   const f = pathOf(p); if (!existsSync(f)) oops(`${f} does not exist. Use create_project to make it`); let s; try { s = JSON.parse(readFileSync(f, 'utf8')); } catch { oops(`${f} is not a readable project`); }
   if (!['polygon', 'sector'].includes(s?.type) || !Array.isArray(s.objects) || s.type === 'sector' && !Array.isArray(s.map?.rooms)) oops(`${f} is not an Atera project`); return ready(s);
 }
-function ready(s) { s.assets = { scripts: {}, meshes: {}, sounds: {}, textures: {}, images: {}, prefabs: {}, materials: {}, videos: {}, skies: {}, ...s.assets }; s.screens ||= []; if (s.type === 'sector') { s.map.portals ||= []; for (const r of s.map.rooms) r.id ||= 'r' + newId(); } for (const o of s.objects) o.id ||= newId(); return migrate(s); }
+function ready(s) { s.assets = { scripts: {}, meshes: {}, sounds: {}, textures: {}, images: {}, prefabs: {}, materials: {}, videos: {}, skies: {}, ...s.assets }; s.screens ||= []; if (s.type === 'sector') { s.map.portals ||= []; for (const r of s.map.rooms) r.id ||= 'r' + newId(); } for (const o of s.objects) o.id ||= newId(); try { return migrate(s); } catch (e) { return oops(e.message); } }
 /** Written in a second file first: a project is never left half written. */
 export function writeSafe(f, data) { mkdirSync(dirname(f), { recursive: true }); const t = f + '.new'; try { writeFileSync(t, data); renameSync(t, f); } catch (e) { rmSync(t, { force: true }); throw e; } }
 export function save(p, project) { const f = pathOf(p), was = existsSync(f) ? readFileSync(f) : null, l = past.get(f) || []; l.push(was); if (l.length > 30) l.shift(); past.set(f, l); writeSafe(f, JSON.stringify(project)); }
