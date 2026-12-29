@@ -15,6 +15,18 @@ export function flood(px, w, h, x, y, color) {
   const from = px[y * w + x]; if (from === color) return px; const out = px.slice(), todo = [y * w + x]; out[todo[0]] = color;
   while (todo.length) { const k = todo.pop(), X = k % w; for (const n of [X > 0 && k - 1, X < w - 1 && k + 1, k - w, k + w]) if (n !== false && n >= 0 && n < w * h && out[n] === from) { out[n] = color; todo.push(n); } } return out;
 }
+/** Takes the pixels of a rectangle out: `cut` is them, `rest` what stays, with `hole` where they were. */
+export function takeOut(px, w, r, hole = null) {
+  const cut = [], rest = px.slice(); for (let y = 0; y < r.h; y++) for (let x = 0; x < r.w; x++) { const k = (r.y + y) * w + r.x + x; cut.push(px[k]); rest[k] = hole; } return { cut, rest };
+}
+/** Puts them down at x, y, also partly outside. Where they are empty, what is below stays. */
+export function putDown(rest, w, h, cut, cw, x, y) {
+  const out = rest.slice(); cut.forEach((c, i) => { const X = x + i % cw, Y = y + Math.floor(i / cw); if (c && X >= 0 && Y >= 0 && X < w && Y < h) out[Y * w + X] = c; }); return out;
+}
+/** The rectangle between two points, inside the picture; null if there is nothing of it. */
+export function rectOf([x0, y0], [x1, y1], w, h) {
+  const a = Math.max(0, Math.min(x0, x1)), b = Math.max(0, Math.min(y0, y1)), c = Math.min(w - 1, Math.max(x0, x1)), d = Math.min(h - 1, Math.max(y0, y1)); return c < a || d < b ? null : { x: a, y: b, w: c - a + 1, h: d - b + 1 };
+}
 export const swap = (px, a, b) => px.map(c => c === a ? b : c);
 export const colorsOf = frames => { const n = new Map(); for (const f of frames) for (const c of f) if (c) n.set(c, (n.get(c) || 0) + 1); return [...n].sort((a, b) => b[1] - a[1]).map(q => q[0]); };
 /** The same picture with few colors: fewer lines for the pen. */

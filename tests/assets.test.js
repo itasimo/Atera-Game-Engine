@@ -35,3 +35,15 @@ test('an animation of a character goes on another one, by the names of the parts
   const walk = a[0].clips.find(c => c.name === 'Walk'), c = clipOnto(walk, a.slice(1), b.slice(1)); assert.equal(c.keys.length, walk.keys.length); assert.deepEqual(Object.values(c.keys[1].pose), Object.values(walk.keys[1].pose)); assert.ok(Object.keys(c.keys[0].pose).every(k => b.some(q => q.id === k)));
   assert.equal(clipOnto(walk, a.slice(1), [cube('Rock')]), null); const g = blankGame(); b[0].clips = [c]; for (const q of [...a, ...b]) q.scripts = []; g.objects.push(...a, ...b); buildGame(g);
 });
+test('some pixels are selected, moved over others, and nothing is lost where the selection is empty', async () => {
+  const { rectOf, takeOut, putDown } = await import('../src/editor/pixels.js'), w = 4, h = 3, px = ['a', null, 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l'];
+  assert.deepEqual(rectOf([1, 1], [-3, 0], w, h), { x: 0, y: 0, w: 2, h: 2 }); assert.equal(rectOf([5, 0], [7, 2], w, h), null);
+  const { cut, rest } = takeOut(px, w, { x: 0, y: 0, w: 2, h: 2 }); assert.deepEqual(cut, ['a', null, 'e', 'f']); assert.deepEqual(rest, [null, null, 'c', 'd', null, null, 'g', 'h', 'i', 'j', 'k', 'l']);
+  assert.deepEqual(putDown(rest, w, h, cut, 2, 2, 1), [null, null, 'c', 'd', null, null, 'a', 'h', 'i', 'j', 'e', 'f']); assert.deepEqual(putDown(rest, w, h, cut, 2, 0, 0), px); assert.deepEqual(putDown(rest, w, h, cut, 2, 9, 9), rest);
+});
+test('a picture loaded as the sky keeps its detail, and goes around as often as its shape asks', async () => {
+  const { shrink, mean } = await import('../src/editor/images.js'), { turnsFor } = await import('../src/engine/sky.js');
+  assert.deepEqual([[1920, 1080], [6000, 1000], [1000, 1000], [100, 3000]].map(q => turnsFor(...q)), [3, 1, 6, 12]);
+  assert.equal(mean([255, 0, 0, 255, 0, 0, 255, 255]), '#800080'); assert.equal(mean([255, 0, 0, 0]), null);
+  for (const [w, h] of [[4000, 3000], [8000, 1000], [6000, 1000]]) { const f = shrink('sky', w, h, false); assert.ok(w * f <= 1920 && w * h * f * f <= 600001); } assert.equal(shrink('sky', 800, 400, false), 1); assert.equal(shrink('screen', 960, 100), 0.5); assert.equal(shrink('sky', 960, 100, true), 0.5);
+});

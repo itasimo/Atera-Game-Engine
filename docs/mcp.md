@@ -5,6 +5,8 @@ An AI assistant that speaks the [Model Context Protocol](https://modelcontextpro
 ## Connect it
 You need [Node.js](https://nodejs.org) (tried with version 24), and `npm install` run once in the folder of this repository.
 
+The same steps, with the right path already written and a button to copy them, are in Atera: *Editor Settings > MCP*. It also says if the server and Node.js were found.
+
 **Claude Code**, in this folder: nothing to do. `.mcp.json` is already here, and Claude Code asks if you want to use it. From any other folder:
 
 ```

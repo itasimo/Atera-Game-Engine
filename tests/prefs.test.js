@@ -16,3 +16,8 @@ test('the search puts first what starts with the words', () => {
   assert.deepEqual(search(l, 'group').map(i => i.label), ['Group', 'Group of trees', 'Barrel group', 'Ungroup']);
   assert.equal(search(l, 'object play')[0].label, 'Play'); assert.equal(search(l, 'zzz').length, 0); assert.equal(search(l, '').length, 5);
 });
+test('MCP: the text for the assistants is right also with Windows paths and spaces', async () => {
+  const { claudeCode, configOf, status } = await import('../src/editor/mcp.js'), p = 'C:\\My games\\Atera\\mcp\\server.mjs';
+  assert.equal(claudeCode(p), 'claude mcp add --scope user atera -- node "C:/My games/Atera/mcp/server.mjs"');
+  assert.deepEqual(JSON.parse(configOf(p)), { mcpServers: { atera: { command: 'node', args: ['C:/My games/Atera/mcp/server.mjs'] } } }); assert.equal((await status(p)).node, null);
+});

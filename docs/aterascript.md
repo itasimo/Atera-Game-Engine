@@ -57,6 +57,35 @@ on update { self.pos = between($A.pos, $B.pos) }
 ```
 Parameters and results can be numbers, texts, objects or vectors. There is nothing to write for vectors: it is known from how the function is used. For this, the same parameter has to be a vector in every call, or in none, and so does what `return` gives.
 
+A comment `/** … */` right before a function, or a variable, is its documentation. The editor shows it when the mouse is over the name, here and in the other scripts:
+
+```
+/**
+ * Takes some health away.
+ * @param {number} much how much, from 0 to 10
+ * @returns {bool} is it over?
+ * @example if hurt(3) { restart() }
+ */
+fn hurt(much) { hp -= much  return hp <= 0 }
+```
+
+## Types
+A variable keeps the type of its first value: after `var speed = 3`, `speed = "fast"` is an error, underlined in the editor, and the game is not exported until it is right. The same goes for props, for `game.` variables in all the scripts, for the arguments of functions (`clamp("a", 0, 1)`), for properties (`self.x = "a"`) and for maths with a text.
+
+Types can also be written, after the name. They are optional:
+
+```
+var name: text = "Bob"
+fn heal(much: number, who: object): number { return much * 2 }
+```
+
+They are `number` (or `int`, `float`), `text` (or `string`), `bool`, `color`, `vector`, `object`, `list` and `any`. The ones in a `/** … */` comment count too. Some things to know:
+- Only what is certain is an error. Where the type cannot be known, such as the items of a list or what `ask()` gives, nothing is said.
+- `any`, or a variable declared without a value, can hold everything: `var target: any = 0`.
+- `true` and `false` can go where a number is, and the other way around, since Scratch counts them as 1 and 0.
+- A variable that begins with 0 can hold an object: 0 is how "none" is written.
+- To make a text of a number, write `"{score}"`.
+
 ## Variables of other objects
 What a script declares outside of events with `var`, `prop` or `const` can be read and changed from any other script, as if it was a property of the object:
 
@@ -177,7 +206,7 @@ Put one Bullet in the scene, with its own script: `spawn` makes copies of it.
 ## Drag and drop in the editor
 While you drag, a label says what will happen.
 
-- From the **Content Browser**: shapes, meshes, prefabs and things into the scene, or onto an object in the Outliner to attach them; pictures into a Polygon scene, where they become sprites; scripts, sounds and textures onto an object (textures also onto a room), or Details; sounds, videos, pictures, meshes and textures onto the field that uses them; pictures and videos onto a screen of the UI page, pictures onto the sky.
+- From the **Content Browser**: shapes, meshes, prefabs and things into the scene, or onto an object in the Outliner to attach them; pictures into a Polygon scene, where they become sprites; scripts, sounds and textures onto an object (textures also onto a room), or Details; sounds, videos, pictures, meshes and textures onto the field that uses them; pictures and videos onto a screen of the UI page, pictures onto the sky. The tab of an open script can be dragged onto an object too.
 - From the **Outliner**: onto another object to attach it, between two to change the order, onto a zone to put it there, onto empty space to detach it, onto the Content Browser to make a prefab, onto a field that asks for an object (*Object*, *Who*, *Attached to*).
 - Onto the **code**: an object writes `$Door`, a sound `play("Bell")`, a video `playVideo("Intro")`, a screen `showScreen("Menu")`.
 - The dots on the left of actions, path points and skies change their order. Screens and parts of a screen move in their lists.
@@ -314,7 +343,7 @@ on touch "Bullet" {
 The *States* page chooses the animation of an object (its picture, for sprites and in Sector 3D) by what it does. States have an animation; links between them have conditions: faster or slower than, on the ground, in the air, rising, falling, after some seconds, animation over, a message, or any expression. A link from *Any state* is followed from everywhere. Speed is measured from the place of the object, so it works for the player, for an object on a path and for any other. A script of the same object should not call `animate` too.
 
 ## Sky
-*Level Settings > Sky*: colors, a picture around the horizon (ready-made or imported, still or an animated GIF), how much it drifts, and how much the sky darkens the world. *Day and night* goes through a list of skies. `setSky("Night", 3)` changes it in 3 seconds and `setSky("", 3)` goes back; `sky.time` is the time of the day from 0 to 1. Fog follows the color of the horizon.
+*Level Settings > Sky*: **Load your own picture…** (or drop the file there) puts a PNG, JPG or GIF of yours around the horizon, and takes the other colors from its edges. Then colors, a picture around the horizon (ready-made or imported, still or an animated GIF), how much it drifts, and how much the sky darkens the world. *Day and night* goes through a list of skies. `setSky("Night", 3)` changes it in 3 seconds and `setSky("", 3)` goes back; `sky.time` is the time of the day from 0 to 1. Fog follows the color of the horizon.
 
 ## Zones of one big world
 A zone is a part of a level that is loaded when the camera gets near, and put away when it is far. While it is away it is not drawn, it stops nobody and its scripts wait. When it comes back everything is as it was, so an enemy that was destroyed does not return.

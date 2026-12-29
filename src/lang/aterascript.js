@@ -8,6 +8,7 @@ export const KEYWORDS = ['var', 'const', 'prop', 'fn', 'on', 'state', 'become', 
 export const WORDS = ['wait', 'match'];
 export const EVENTS = ['export', 'start', 'update', 'gui', 'press', 'key', 'touch', 'message', 'enter', 'leave'];
 
+const TYPES = ['number', 'int', 'float', 'text', 'string', 'bool', 'color', 'vector', 'object', 'list', 'any'];
 import { toSteps, hasWait } from './steps.js';
 
 export class SyntaxErr extends Error {
@@ -74,7 +75,7 @@ const acts = n => n && typeof n === 'object' && (n.type === 'UpdateExpression' |
 class Parser {
   /** know: what is known of each function, which parameters are vectors and if it gives one. soft: only look for that, without complaining about vectors. */
   constructor(src, know = new Map(), soft = false) {
-    this.toks = tokenize(src); this.p = 0; this.handlers = []; this.props = []; this.states = []; this.timers = []; this.waits = []; this.extra = []; this.vecs = [new Map()]; this.n = 0; this.state = null;
+    this.toks = tokenize(src); this.p = 0; this.handlers = []; this.props = []; this.states = []; this.timers = []; this.waits = []; this.extra = []; this.raw = []; this.vecs = [new Map()]; this.n = 0; this.state = null;
     this.know = know; this.soft = soft; this.fns = new Set(this.toks.filter((t, i) => t.t === 'id' && this.toks[i - 1]?.t === 'kw' && this.toks[i - 1].v === 'fn').map(t => t.v));
     this.hoist = []; this.loops = 0; this.inFn = null; this.noWait = null;
   }
@@ -93,6 +94,9 @@ class Parser {
   id(name, tok) { return this.node('Identifier', tok, { name }); }
   lit(value, tok) { return this.node('Literal', tok, { value }); }
 
+  /** A type after a name, if there is one: speed: number. types.js looks if it is respected. */
+  type() { if (!this.is(':')) return null; this.p++; const t = this.tok; if (t.t !== 'id' || !TYPES.includes(t.v)) this.fail(`Expected a type: ${TYPES.join(', ')}`, t); this.p++; return t.v; }
+
   // ------------------------------------------------------------ declarations
   program() {
     const body = [];
@@ -108,7 +112,7 @@ class Parser {
         : `Unexpected "${t.v}"`);
     }
     for (const [f, k] of this.know) if (k.ret) AXES.forEach(a => this.hoist.push(`${f}$out$${a}`));
-    return { type: 'Program', body: [...this.bare(this.hoist), ...body, ...this.extra], handlers: this.handlers, props: this.props, states: this.states, timers: this.timers, waits: this.waits, start: 0, end: 0, loc: { start: { line: 1, column: 0 } } };
+    return { type: 'Program', body: [...this.bare(this.hoist), ...body, ...this.extra], handlers: this.handlers, props: this.props, states: this.states, timers: this.timers, waits: this.waits, raw: this.raw, start: 0, end: 0, loc: { start: { line: 1, column: 0 } } };
   }
   fnNode(name, params, body, tok) { return this.node('FunctionDeclaration', tok, { id: this.id(name, tok), params, body }); }
   /** Variables without a value yet: declaring them costs nothing. */
@@ -124,15 +128,16 @@ class Parser {
     const name = this.ident('a function name').v, k = this.about(name), params = [], names = new Map(); let i = 0;
     this.need('(');
     while (!this.is(')')) {
-      const p = this.ident('a parameter name'); let def = null;
+      const p = this.ident('a parameter name'), ty = this.type(); let def = null; if (ty === 'vector') k.params[i] = true;
       if (this.eat('=')) { def = this.expr(true); if (this.vec(def)) k.params[i] = true; else if (k.params[i]) this.vfail(`"${p.v}" is a vector: its default has to be one, like (0, 0, 0)`, p); }
-      const one = (n, d) => d ? this.node('AssignmentPattern', p, { left: this.id(n, p), right: d }) : this.id(n, p);
+      const one = (n, d) => d ? this.node('AssignmentPattern', p, { left: { ...this.id(n, p), ty }, right: d }) : { ...this.id(n, p), ty };
       names.set(p.v, !!k.params[i]);
       if (k.params[i]) AXES.forEach((a, j) => params.push(one(`${p.v}$${a}`, def && this.comp(def, j)))); else params.push(one(p.v, def));
       i++; if (!this.eat(',')) break;
     }
-    this.need(')'); k.count = i;
-    return this.fnNode(name, params, this.body(names, { fn: { name, names, order: [...names.keys()] }, noWait: 'wait cannot be used in a function: put it in the event that calls it' }), tok);
+    this.need(')'); k.count = i; const gives = this.type(); if (gives === 'vector') k.ret = true;
+    const b = this.body(names, { fn: { name, names, order: [...names.keys()] }, noWait: 'wait cannot be used in a function: put it in the event that calls it' }); this.raw.push({ name, params, body: b, ty: gives });
+    return this.fnNode(name, params, b, tok);
   }
   /** A parameter that is used as a vector is one. */
   wantVec(n) {
@@ -140,7 +145,7 @@ class Parser {
     for (let i = this.vecs.length - 1; i >= 0; i--) if (this.vecs[i].has(n.name)) { if (this.vecs[i] === this.inFn.names) this.about(this.inFn.name).params[this.inFn.order.indexOf(n.name)] = true; return; }
   }
   prop(tok) {
-    const id = this.ident('a property name');
+    const id = this.ident('a property name'), ty = this.type(); if (ty === 'vector') this.fail('A prop cannot be a vector: use three numbers', id);
     this.need('=', 'with the default value');
     const neg = !!this.eat('-'); const v = this.tok;
     if (!['num', 'str', 'color'].includes(v.t) && !this.is('true') && !this.is('false')) this.fail('The default of a prop must be a plain number, text, color or true/false');
@@ -148,7 +153,7 @@ class Parser {
     let value = v.t === 'kw' ? v.v === 'true' : v.v; if (neg) value = -value;
     this.props.push({ name: id.v, value, type: v.t === 'color' ? 'color' : typeof value, line: tok.line });
     this.end();
-    return [this.node('VariableDeclaration', tok, { kind: 'let', declarations: [this.node('VariableDeclarator', id, { id: this.id(id.v, id), init: this.lit(value, v), prop: true })] })];
+    return [this.node('VariableDeclaration', tok, { kind: 'let', declarations: [this.node('VariableDeclarator', id, { id: this.id(id.v, id), init: v.t === 'color' ? { ...this.lit(value, v), ty: 'color' } : this.lit(value, v), prop: true, ty })] })];
   }
   handler(body) {
     const tok = this.tok;
@@ -170,13 +175,13 @@ class Parser {
       arg = { value: a.v, ref: a.t === 'ref', tok: a }; this.p++;
     }
     const params = e.v === 'touch' ? [this.id('other', tok)] : [];
-    if (e.v === 'message' && this.eat('(')) { while (!this.is(')')) { const p = this.ident('a name for the value'); params.push(this.id(p.v, p)); if (!this.eat(',')) break; } this.need(')'); }
+    if (e.v === 'message' && this.eat('(')) { while (!this.is(')')) { const p = this.ident('a name for the value'), ty = this.type(); if (ty === 'vector') this.fail('Send the three numbers of a vector one by one', p); params.push({ ...this.id(p.v, p), ty }); if (!this.eat(',')) break; } this.need(')'); }
     this.handlers.push({ type: e.v, arg, fn: name, state: this.state, line: tok.line });
     this.event(body, name, params, tok, e.v === 'update', e.v === 'gui' ? 'wait cannot be used in on gui, which draws every frame' : e.v === 'export' ? 'wait cannot be used in on export: no time passes there' : e.v === 'leave' ? 'wait cannot be used in on leave: the state is already over' : null);
   }
   /** The function of an event. With a wait in it, it becomes several, see steps.js. */
   event(out, name, params, tok, once, noWait = null, state = this.state) {
-    const b = this.body(new Map(params.map(p => [p.name, false])), { noWait });
+    const b = this.body(new Map(params.map(p => [p.name, false])), { noWait }); this.raw.push({ name: null, params, body: b });
     if (hasWait(b)) out.push(...toSteps(this, name, params, b, tok, once, state)); else out.push(this.fnNode(name, params, b, tok));
   }
   stateDecl(tok, body) {
@@ -193,13 +198,13 @@ class Parser {
   isVec(name) { for (let i = this.vecs.length - 1; i >= 0; i--) if (this.vecs[i].has(name)) return this.vecs[i].get(name); return false; }
   decl() {
     const tok = this.toks[this.p++]; const kind = tok.v === 'const' ? 'const' : 'let';
-    const id = this.ident('a variable name');
+    const id = this.ident('a variable name'), ty = this.type();
     let init = null;
     if (this.eat('=')) init = this.tok.v === '[' && this.tok.t === 'op' ? this.array() : this.expr(true);
     this.end();
-    const one = (n, i) => this.node('VariableDeclarator', id, { id: this.id(n, id), init: i });
+    const one = (n, i) => this.node('VariableDeclarator', id, { id: this.id(n, id), init: i, ty: isVec ? null : ty });
     let ds;
-    const isVec = !!init && this.vec(init), before = []; this.vecs.at(-1).set(id.v, isVec);
+    const isVec = !!init && this.vec(init), before = []; if (ty && ty !== 'any' && (ty === 'vector') !== isVec && (init || ty === 'vector')) this.vfail(ty === 'vector' ? `"${id.v}" is declared as a vector: give it one, like (0, 0, 0)` : `"${id.v}" is declared as ${ty}, but this is a vector`, id); this.vecs.at(-1).set(id.v, isVec);
     if (isVec) { const v = this.once(init, before); ds = AXES.map((a, k) => one(`${id.v}$${a}`, this.comp(v, k))); } else ds = [one(id.v, init)];
     return [...before, this.node('VariableDeclaration', tok, { kind, declarations: ds })];
   }
@@ -461,7 +466,8 @@ class Parser {
   primary() {
     const t = this.toks[this.p++];
     switch (t.t) {
-      case 'num': case 'str': case 'color': return this.lit(t.v, t);
+      case 'num': case 'str': return this.lit(t.v, t);
+      case 'color': return { ...this.lit(t.v, t), ty: 'color' };
       case 'ref': return this.call('$ref', [this.lit(t.v, t)], t);
       case 'id': return this.id(t.v, t);
       case 'tpl': {

@@ -113,7 +113,7 @@ async function compile(quick, first = 1) {
   const id = ++buildId, me = ed, d = await new Promise(ok => { waiting.set(id, ok); worker.postMessage({ id, scene: S.scene, quick, first }); });
   if (id !== buildId || ed !== me) return d.result; // a newer build is on its way: let that one update the screen
   problems = d.problems; const r = d.result; for (const p of problems) if (p.crash) console.error(p.crash);
-  ed.code.diagnose(problems.find(p => p.unit === ed.code.name)); ed.stats = r?.stats; ed.view.setBaked(r?.baked); ed.size = r?.data.length;
+  ed.code.diagnose(problems); ed.stats = r?.stats; ed.view.setBaked(r?.baked); ed.size = r?.data.length;
   if (r) for (const w of r.stats.warnings) if (!logs.some(l => l.text === w)) logs.push({ kind: 'warn', text: w });
   if (r?.stats.hidden) log('info', `Hidden behind walls: on average ${Math.round(r.stats.hidden * 100)}% of the static objects are skipped`, true);
   if (r) { for (let i = logs.length; i--;) if (logs[i].kind === 'export') logs.splice(i, 1); for (const l of r.made?.said || []) logs.push({ kind: 'export', text: `on export: ${l.text}` }); keepMade(r.made); }
@@ -299,7 +299,7 @@ async function importList(list, as) {
         if (a === 'Texture') {
           const n = PATTERNS[base] ? base + ' texture' : base; A.textures[n] = await readImage(f.bytes, 'texture'); got('texture', n); const one = solidColor(A, n);
           if (one) { const t = `${n} is all one color (${one}): it is drawn as a single color, which costs nothing.`; toast(t); log('info', t); }
-        } else { const n = PICTURES[base] || ['none', 'button'].includes(base) ? base + ' picture' : base; A.images[n] = await readImage(f.bytes, a === 'Picture for the screen' ? 'screen' : 'picture'); got(a === 'Picture for the screen' ? 'picture2' : 'picture', n); }
+        } else { const n = PICTURES[base] || ['none', 'button'].includes(base) ? base + ' picture' : base; A.images[n] = await readImage(f.bytes, a === 'Sky' ? 'sky' : a === 'Picture for the screen' ? 'screen' : 'picture'); got(a === 'Sky' || a === 'Picture for the screen' ? 'picture2' : 'picture', n); }
       } else if (k === 'obj' && !sector()) {
         const m = list.find(x => x.name.toLowerCase() === base.toLowerCase() + '.mtl') || list.find(x => /\.mtl$/i.test(x.name));
         const mesh = parseObj(text(f), m ? text(m) : ''); const n = PRIMITIVES[base] || base === 'empty' ? base + ' mesh' : base; A.meshes[n] = mesh; got('mesh', n); ed.view.geo.delete(n);
@@ -585,11 +585,11 @@ function bottom() {
 }
 function tabs() {
   if (!ed) return;
-  ed.tabs.replaceChildren(h('button.tab' + (S.tab === 'viewport' ? '.on' : ''), { onclick: () => setTab('viewport') }, icon('cube', 14), sector() ? 'Map' : 'Viewport'), ...[['#assets', 'image', 'Assets'], ['#ui', 'ui', 'UI'], ['#states', 'states', 'States']].map(([t, i, l]) => h('button.tab' + (S.tab === t ? '.on' : ''), { onclick: () => setTab(t) }, icon(i, 14), l)), ...S.open.map(n => h('div.tab' + (S.tab === n ? '.on' : ''), { onclick: () => setTab(n), onauxclick: () => closeScript(n), role: 'button', tabIndex: 0 }, icon('code', 14), n, problems.some(p => p.unit === n) ? h('span.err', { title: 'Has errors' }) : null, h('button.close', { 'aria-label': 'Close ' + n, onclick: e => { e.stopPropagation(); closeScript(n); } }, icon('x', 12)))));
+  ed.tabs.replaceChildren(h('button.tab' + (S.tab === 'viewport' ? '.on' : ''), { onclick: () => setTab('viewport') }, icon('cube', 14), sector() ? 'Map' : 'Viewport'), ...[['#assets', 'image', 'Assets'], ['#ui', 'ui', 'UI'], ['#states', 'states', 'States']].map(([t, i, l]) => h('button.tab' + (S.tab === t ? '.on' : ''), { onclick: () => setTab(t) }, icon(i, 14), l)), ...S.open.map(n => h('div.tab' + (S.tab === n ? '.on' : ''), { ...lift('script', n), title: n + ': drag it onto an object to attach it', onclick: () => setTab(n), onauxclick: () => closeScript(n), role: 'button', tabIndex: 0 }, icon('code', 14), n, problems.some(p => p.unit === n) ? h('span.err', { title: 'Has errors' }) : null, h('button.close', { 'aria-label': 'Close ' + n, onclick: e => { e.stopPropagation(); closeScript(n); } }, icon('x', 12)))));
 }
 function setTab(n) {
   S.tab = n; const page = n[0] === '#', code = n !== 'viewport' && !page; if (n !== 'viewport' && player) stop(); placeView(null); ed.page.hidden = !page; ed.inspGrip.hidden = !page; if (page) { ed.codeBox.hidden = ed.viewBox.hidden = true; ed.page.replaceChildren(); n === '#assets' ? assetsPage(ed.page, assetTools()) : (n === '#ui' ? uiPage : statesPage)(ed.page); return tabs(); }
-  ed.codeBox.hidden = !code; ed.viewBox.hidden = code; if (code) { did('script'); ed.code.open(n, S.scene.assets.scripts[n]); ed.code.diagnose(problems.find(p => p.unit === n)); } tabs();
+  ed.codeBox.hidden = !code; ed.viewBox.hidden = code; if (code) { did('script'); ed.code.open(n, S.scene.assets.scripts[n]); ed.code.diagnose(problems); } tabs();
 }
 function toolbar() {
   if (!ed) return; const busy = player || starting;
@@ -693,7 +693,7 @@ function build() {
   if (sector()) { e.view = shared.map ||= new MapView(); e.view.actions = objectMenuItems; e.view.wall = -1; e.view.cancel(); e.viewBox.append(e.view.host, e.view.hint = h('div.overlay')); }
   else { e.view = shared.view ||= new Viewport(h('div', { style: 'position:absolute;inset:0' })); e.viewBox.append(e.view.host); e.view.onPose = posed; e.view.host.oncontextmenu = null; e.viewBox.append(h('div.overlay', {}, 'Right mouse + WASD to fly')); }
   e.code = new CodeEditor(cm, (n, src) => { S.scene.assets.scripts[n] = src; commit('code' + n, 'code'); });
-  land(e.viewBox, onStage); land(e.details, onDetails); land(e.outliner, onOutliner); land(e.bottom, onContent); land(e.codeBox, onCode); give.import = async (list, as) => importList(await bytesOf(list), as);
+  land(e.viewBox, onStage); land(e.details, onDetails); land(e.outliner, onOutliner); land(e.bottom, onContent); land(e.codeBox, onCode); give.import = async (list, as) => importList(await bytesOf(list), as); give.pick = async (label, as) => { const l = await files.pick(['png', 'jpg', 'jpeg', 'gif'], label); return l.length ? importList(l, as) : []; };
   e.viewBox.append(e.steps = h('div.steps')); applyPrefs();
 }
 const shared = {};

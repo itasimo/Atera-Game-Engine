@@ -29,6 +29,9 @@ const svg = (name, w, h, body, cx, cy) => svgAsset(name, `<svg version="1.1" wid
 export const paintedSvg = name => `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${PAINTED[name].h}" viewBox="0 0 ${W} ${PAINTED[name].h}">${PAINTED[name].draw()}</svg>`;
 const rgb = h => [1, 3, 5].map(k => parseInt(h.slice(k, k + 2), 16));
 
+/** How many times a picture of this shape goes around, so that it is about 60 degrees high: neither a thin stripe nor only its lower edge. */
+export const turnsFor = (w, h) => Math.max(1, Math.min(12, Math.round(6 * h / w)));
+
 /** The sky at the beginning of a level, with the name of a ready-made or saved one solved: { ...sky, cycle: [skies] or null }. */
 export function skyOf(settings, assets, sector) {
   const own = { enabled: true, ...NEW_SKY, ...(sector && { top: '#27324f', horizon: '#c0705a' }), ...settings?.sky }, find = n => { const s = assets?.skies?.[n] || SKIES[n]; return s && { ...NEW_SKY, ...s, name: n }; }, c = { ...CYCLE, ...own.cycle }, days = c.on ? c.list.map(find).filter(Boolean) : [];

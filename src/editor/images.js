@@ -22,8 +22,16 @@ async function gif(bytes, most) {
   const list = some(Array.from({ length: n }, (_, i) => i), most), images = []; let time = 0; for (let i = 0; i < n; i++) { const { image } = await d.decode({ frameIndex: i }); time += (image.duration || 1e5) / 1e6; if (list.includes(i)) images.push(await createImageBitmap(image)); image.close(); }
   d.close(); return { images, fps: Math.max(1, Math.min(30, Math.round(images.length / time * 10) / 10)) };
 }
+/** The colors along the upper and the lower edge of a picture, so that a sky goes on in them. Null where it is transparent. */
+export async function edges(a) {
+  const c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true }), i = await createImageBitmap(await (await fetch(`data:image/${a.format};base64,${a.data}`)).blob()); [c.width, c.height] = [i.width, i.height]; g.drawImage(i, 0, 0);
+  return [0, i.height - 1].map(y => mean(g.getImageData(0, y, i.width, 1).data));
+}
+export function mean(d) { const t = [0, 0, 0], n = d.length / 4; for (let i = 0; i < d.length; i += 4) { if (d[i + 3] < 250) return null; for (let k = 0; k < 3; k++) t[k] += d[i + k]; } return '#' + t.map(v => Math.round(v / n).toString(16).padStart(2, '0')).join(''); }
+/** How much smaller a picture gets. A sky goes around the player, so it keeps more: what counts there is how many pixels it has. */
+export const shrink = (use, w, h, moving) => use === 'sky' && !moving ? Math.min(1, 1920 / Math.max(w, h), Math.sqrt(6e5 / (w * h))) : Math.min(1, (use === 'screen' || use === 'sky' ? 480 : 160) / Math.max(w, h));
 export async function readImage(bytes, use) {
-  const moving = String.fromCharCode(...bytes.subarray(0, 4)) === 'GIF8' ? await gif(bytes) : null, b = moving ? moving.images[0] : await createImageBitmap(new Blob([bytes])), c = document.createElement('canvas'), f = Math.min(1, (use === 'screen' ? 480 : 160) / Math.max(b.width, b.height));
+  const moving = String.fromCharCode(...bytes.subarray(0, 4)) === 'GIF8' ? await gif(bytes) : null, b = moving ? moving.images[0] : await createImageBitmap(new Blob([bytes])), c = document.createElement('canvas'), f = shrink(use, b.width, b.height, !!moving);
   [c.width, c.height] = use === 'texture' ? [TEXELS, TEXELS] : [Math.max(1, Math.round(b.width * f)), Math.max(1, Math.round(b.height * f))];
   const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; const draw = (i, x = 0, y = 0, w = i.width, h = i.height) => { g.clearRect(0, 0, c.width, c.height); g.drawImage(i, x, y, w, h, 0, 0, c.width, c.height); };
   if (use !== 'texture') {

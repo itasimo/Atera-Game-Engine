@@ -5,7 +5,7 @@ import * as T from '../src/engine/templates.js'; import { campGame } from '../sr
 import { PRIMITIVES, parseObj } from '../src/engine/meshes.js'; import { DEFAULT_SETTINGS, DEFAULT_LIGHT } from '../src/engine/bake.js'; import { SECTOR_SETTINGS, NEW_ROOM } from '../src/sector/bake.js';
 import { PARTICLES, NEW_PARTICLES, preset } from '../src/engine/particles.js'; import { PATTERNS, PICTURES, TEXELS } from '../src/sector/textures.js'; import { NEW_MOTION, NEW_TRIGGER, NEW_COLORS } from '../src/engine/components.js';
 import { VIEWS, newCamera } from '../src/engine/camera.js'; import { NEW_ZONE } from '../src/engine/zones.js'; import { NEW_HUES } from '../src/engine/hues.js'; import { character } from '../src/engine/character.js'; import { MOVER } from '../src/engine/story.js'; import { NEW_SCREEN, PARTS } from '../src/engine/screens.js'; import { migrate } from '../src/engine/world.js';
-import { parseAteraScript } from '../src/lang/aterascript.js'; import { fewColors } from '../src/editor/images.js'; import { Links } from '../src/editor/links.js'; import { decodePng, resize, pngOf } from './raster.mjs';
+import { parseAteraScript } from '../src/lang/aterascript.js'; import { checkTypes } from '../src/lang/types.js'; import { fewColors } from '../src/editor/images.js'; import { Links } from '../src/editor/links.js'; import { decodePng, resize, pngOf } from './raster.mjs';
 
 export const TEMPLATES = { blank: T.blankGame, coin: T.coinGame, story: storyGame, camp: campGame, lava: T.lavaGame, village: T.villageGame, arena: T.arenaGame, house: T.houseGame, 'sector-blank': blankLevel, vault: vaultGame };
 export const oops = m => { throw new Error(m); };
@@ -118,7 +118,7 @@ export const all = s => [s, ...(s.levels || []).map(l => l.data).filter(Boolean)
 
 export function writeScript(s, name, source, attach, which, props = {}) {
   if (!/\.as$/.test(name)) name += '.as'; let wrong = null; try { parseAteraScript(source); } catch (e) { wrong = `${name}:${e.line || 1}:${e.column || 0}: ${e.message}`; }
-  const fresh = !s.assets.scripts[name]; s.assets.scripts[name] = source; let on = []; if (attach?.length) { on = find(level(s, which).objects, attach, 'object'); for (const o of on) { o.scripts ||= []; const has = o.scripts.find(x => x.asset === name); if (has) has.props = { ...has.props, ...props }; else o.scripts.push({ asset: name, props }); } }
+  const fresh = !s.assets.scripts[name]; s.assets.scripts[name] = source; if (!wrong) { const p = checkTypes(s.assets.scripts).find(q => q.unit === name); if (p) wrong = `${name}:${p.line}:${p.column}: ${p.message}`; } let on = []; if (attach?.length) { on = find(level(s, which).objects, attach, 'object'); for (const o of on) { o.scripts ||= []; const has = o.scripts.find(x => x.asset === name); if (has) has.props = { ...has.props, ...props }; else o.scripts.push({ asset: name, props }); } }
   return { name, fresh, wrong, on };
 }
 const SETS = { polygon: DEFAULT_SETTINGS, sector: SECTOR_SETTINGS };

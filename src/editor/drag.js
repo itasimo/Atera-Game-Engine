@@ -3,7 +3,7 @@ import { h, icon } from './dom.js';
 let held = null, shown = null, badge = null, clear = null;
 const places = new WeakMap();
 /** What the page of the screens needs from the editor: how to import files. */
-export const give = { import: null };
+export const give = { import: null, pick: null };
 /** Attributes of something that can be dragged. `more`: other facts about it, or a function that gives them. */
 export const lift = (k, n, more = {}) => ({ draggable: true, ondragstart: e => { e.stopPropagation(); held = { k, n, ...(typeof more === 'function' ? more() : more) }; e.dataTransfer.setData('atera', k); e.dataTransfer.effectAllowed = 'all'; }, ondragend: end });
 /**
