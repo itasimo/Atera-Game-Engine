@@ -24,7 +24,7 @@ export async function movers(g, views, { seed = 1, size = [0.9, 1.4, 0.9], fixed
   g.assets.scripts['Mover.as'] = `${[0, 1, 2, 3, 4, 5, 6, 7].map(col).join('\n')}\nvar k = -1\non update {\n  k = (k + 1) % ${list.length}\n  self.pos = (c0[k], c1[k], c2[k])\n  camera.pos = (c3[k], c4[k], c5[k])\n  camera.yaw = c6[k]\n  camera.pitch = c7[k]\n}\n`;
   const vm = await loadVM(exportSb3(g).data), R = vm.runtime._primitives, clear = R.pen_clear; R.pen_clear = function (...a) { vm.runtime.requestRedraw(); return clear.apply(this, a); };
   let blocks = 0, count = 0; for (const q in R) { const f = R[q]; R[q] = function (a, u) { if (count) blocks++; return f.call(this, a, u); }; }
-  for (const t of vm.runtime.targets) t.blocks.resetCache(); vm.greenFlag(); const V = {}; for (const v of Object.values(vm.runtime.targets.findLast(t => !t.isStage && t.isOriginal).variables)) V[v.name] = v;
+  for (const t of vm.runtime.targets) t.blocks.resetCache(); Object.defineProperty(vm.runtime.sequencer.constructor, "WARP_TIME", { get: () => 1e9, configurable: true }); vm.greenFlag(); const V = {}; for (const v of Object.values(vm.runtime.targets.findLast(t => !t.isStage && t.isOriginal).variables)) V[v.name] = v;
   // corners made by cutting a face at the border: the game does not keep their depth, so it is caught here
   const deep = [], NV0 = V.vx.value.length, put = R.data_replaceitemoflist; R.data_replaceitemoflist = function (a, u) { if (a.LIST.name === 'sx' && +a.INDEX > NV0) deep[+a.INDEX] = +V.polyW.value[+a.INDEX - +V.nv.value - 1]; return put.call(this, a, u); }; for (const t of vm.runtime.targets) t.blocks.resetCache();
   const shown = [], ours = [], seen = new Map(); let frames = 0;

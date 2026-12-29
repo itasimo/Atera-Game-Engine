@@ -20,3 +20,9 @@ for (const seed of [3, 9]) test(`blocks at random, map ${seed}: nothing is paint
 test('Sector 3D: a thing half behind a block or a wall shows only the other half', async () => {
   const r = await things('..', 3); assert.ok(r.over < 0.1, JSON.stringify(r)); assert.ok(r.hidden < 0.3, JSON.stringify(r)); assert.ok(r.cutViews > 10, JSON.stringify(r));
 });
+test('Polygon 3D: long movable crates near each other', async () => {
+  let s = 4 * 7919 + 1; const rnd = (a = 0, b = 1) => { s = (s * 16807) % 2147483647; return a + (b - a) * s / 2147483647; }, g = blankGame(), boxes = []; g.settings.bake = { shadows: false }; g.objects = [];
+  const add = (p, z, mobility) => { const l = p.map((v, k) => v - z[k] / 2 + 0.01), h = p.map((v, k) => v + z[k] / 2 - 0.01); if (boxes.some(([a, b]) => [0, 1, 2].every(k => l[k] < b[k] && h[k] > a[k]))) return; boxes.push([l, h]); const i = 'B' + boxes.length; g.objects.push({ id: i, name: i, tag: '', mesh: 'cube', x: p[0], y: p[1], z: p[2], rx: 0, ry: 0, rz: 0, sx: z[0], sy: z[1], sz: z[2], color: '#c0a080', mobility, solid: true, visible: true, layer: 1, scripts: [] }); };
+  add([0, -0.5, 0], [14, 1, 14], 'static'); for (let i = 0; i < 40 && boxes.length < 16; i++) { const z = rnd() < 0.5 ? [rnd(0.3, 0.6), rnd(0.3, 1.2), rnd(1.5, 4)] : [rnd(1.5, 4), rnd(0.3, 1.2), rnd(0.3, 0.6)]; add([rnd(-5, 5), z[1] / 2, rnd(-5, 5)], z, 'movable'); }
+  const { w } = await movers(g, 30, { seed: 9 }); assert.ok(w.reduce((a, b) => a + b, 0) / w.length < 0.02, w.join(' '));
+});

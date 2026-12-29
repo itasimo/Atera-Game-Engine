@@ -246,13 +246,11 @@ on touch "Enemy" {
   game.score += 1
 }
 `;
-const CHASER = `prop speed = 2.5
-var fall = 0
+const CHASER = `// Comes to the player, around what is in the way
+prop speed = 2.5
 
 on update {
-  self.lookAt(($Player.x, self.y, $Player.z))
-  if self.grounded { fall = -1 } else { fall -= 26 * dt }
-  self.slide(sin(self.yaw) * speed * dt, fall * dt, cos(self.yaw) * speed * dt)
+  self.walkTo($Player, speed, 0.4)
   if self.y < -10 { self.destroy() }
 }
 `;

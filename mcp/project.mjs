@@ -59,6 +59,7 @@ function widen(o, s, all) {
   if (q.color) hexOk(q.color, 'color'); if (q.mesh && !['empty', 'sprite'].includes(q.mesh) && !PRIMITIVES[q.mesh] && !s.assets.meshes[q.mesh]) oops(`There is no mesh "${q.mesh}": ${[...Object.keys(PRIMITIVES), 'sprite', 'empty', ...Object.keys(s.assets.meshes)].join(', ')}`);
   if (q.mobility && !['static', 'movable'].includes(q.mobility)) oops('mobility is "static" or "movable"'); if (q.texture && !PATTERNS[q.texture] && !s.assets.textures[q.texture]) oops(`There is no texture "${q.texture}": ${[...Object.keys(PATTERNS), ...Object.keys(s.assets.textures)].join(', ')}`);
   if (q.picture && !['none', 'button'].includes(q.picture) && !PICTURES[q.picture] && !s.assets.images[q.picture]) oops(`There is no picture "${q.picture}": ${[...Object.keys(PICTURES), ...Object.keys(s.assets.images)].join(', ')}`); if (q.sound?.name && !s.assets.sounds[q.sound.name]) oops(`There is no sound "${q.sound.name}"`);
+  if (q.motion?.target) q.motion = { ...q.motion, target: find(all, q.motion.target, 'object')[0].id };
   if (q.camera) { const v = q.camera.view; if (v && !VIEWS[v]) oops(`camera.view can be: ${Object.keys(VIEWS).join(', ')}`); if (q.camera.target) q.camera = { ...q.camera, target: find(all, q.camera.target, 'object')[0].id }; }
   const k = learn(s), odd = Object.keys(q).filter(n => !k.has(n)); if (odd.length) oops(`An object has no "${odd.join('", "')}". It can have: ${[...k].sort().join(', ')}. Values of your own go in vars: [{ name, type: "number", value }]`); return q;
 }

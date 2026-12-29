@@ -134,3 +134,18 @@ One stamp for the gradient, one or two for the picture around the horizon, one f
 - In Sector 3D, few big rooms instead of many small ones in view together.
 - Zones for long worlds, and levels where a loading screen is fine.
 - Press Play and look at the meter: it shows the time of each frame against the 33 ms of Scratch.
+
+## Finding the way
+
+`walkTo()` works on places prepared at export (`src/engine/nav.js`), only if a script or a *Movement* uses it.
+
+1. **Ground.** A grid of cells of 0.3 to 0.5 units (larger in big levels, up to 14,000 cells). In each cell: at which heights the walker can stand with nothing over its head. Obstacles are widened by half of the walker, so from here on it is a point. Halfway between two cells the same test is done again, for thin corners and gaps.
+2. **Places.** Cells next to each other on the same plane are joined in rectangles, from the largest. Up to 1,200; if there are more, the cells are made larger.
+3. **Passages.** Two rectangles are joined where one can walk from one to the other: a step up of 0.3 (0.5 in Sector 3D), a slope, or a drop of up to 3. A portal is a passage too.
+4. **Table.** For each destination, the best way from all the others (Dijkstra). What is kept is only the number of the first passage: two letters for each pair, in one string for each destination. 120 to 200 places take 30 to 70 KB before compression.
+
+In the game: find the rectangle of the destination in the grid, read two letters, and aim at the point of that passage which is on the line to the next one. The middles of the cells of a rectangle are all free, so the walker stays among them, crosses the passage straight, and only then counts as being in the next rectangle. Walls and gravity are the ones of `slide()`.
+
+On the development computer one walker takes 0.53 ms a frame in Polygon 3D, against 0.37 when it walks straight at its target, and 0.34 against 0.33 in Sector 3D. On random maps full of walls, steps and ramps, all of the last 123 walks in Polygon 3D and 179 in Sector 3D arrived (`node bench/walks.mjs polygon 1`).
+
+Limits: movable objects are not in the grid, a walker does not go around another one, and the grid can close a passage that is less than one cell wider than the walker.

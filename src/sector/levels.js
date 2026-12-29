@@ -90,10 +90,9 @@ on update {
   if self.slide(sin(self.yaw) * speed * dt, 0, cos(self.yaw) * speed * dt) or life > 2 { self.destroy() }
 }
 `;
-const DEMON = `// Sleeps until it sees the player, then runs to them
+const DEMON = `// Sleeps until it sees the player, then runs to them, around what is in the way
 prop speed = 2.4
 prop lives = 3
-var fall = 0
 var hurt = 0
 var awake = 0
 
@@ -101,14 +100,8 @@ every 0.3 seconds { if self.sees($Player) and self.distanceTo($Player) < 14 { aw
 
 on update {
   if awake == 0 or game.health <= 0 or game.won == 1 { return }
-  var d = self.distanceTo($Player)
-  self.yaw = atan2($Player.x - self.x, $Player.z - self.z)
   hurt -= dt
-  fall -= 14 * dt
-  var go = d > 1 ? speed * dt : 0
-  self.slide(sin(self.yaw) * go, fall * dt, cos(self.yaw) * go)
-  if self.grounded { fall = 0 }
-  if d < 1.3 and hurt <= 0 { hurt = 0.8
+  if self.walkTo($Player, speed, 1.1) and hurt <= 0 { hurt = 0.8
     game.health = max(0, game.health - 12) }
 }
 

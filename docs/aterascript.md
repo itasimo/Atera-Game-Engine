@@ -249,7 +249,7 @@ The *UI* page makes menus, HUDs, message boxes and loading screens out of parts:
 Details has these sections for an object. Each one becomes a small script at export, so an object without them costs nothing.
 
 - **Trigger**: a box. When somebody with a name or a tag comes in (or presses a key inside) a list of actions runs: start a movement, show a screen, play a video, change the sky, look from another object, load a zone, change level, send a message, wait… Another list runs when they leave.
-- **Movement**: along a path whose points are dragged in the view, spinning, going up and down, or following an object. It starts with the game or when asked: `$Guide.startMotion()`, `$Guide.stopMotion()`. A character walks or runs by itself while it moves, and at the end of a path more actions can run.
+- **Movement**: along a path whose points are dragged in the view, spinning, going up and down, or following an object, also around what is in the way (*Finds its way*). It starts with the game or when asked: `$Guide.startMotion()`, `$Guide.stopMotion()`. A character walks or runs by itself while it moves, and at the end of a path more actions can run.
 - **Changing colors**: from one to the next every so many frames, at once or blended; also for the floor, ceiling or walls of a room. `$Lamp.startColors()`, `$Lamp.stopColors()`. In a script, `self.tint(k, #ff0000, #00ff00)` takes the color number `k`, from 0.
 - **Changing textures**: a texture that is a single color going through a list, every so many frames, at once or blended. It is made in the Content Browser (*Changing texture*) or from the list of textures, and goes on any object, wall, floor or ceiling: all the things that have it change together. It can start with the game, or when anything asks: a trigger, a button, the end of a movement or a script, with `startTexture("Colors")`, `stopTexture("Colors")` and `setTexture("Colors", 1)`, that stops on the color number 1, from 0. Static objects stay static. An imported GIF whose frames are all of one color works in the same way.
 - **Sound**: a sound that comes from the object, once or again and again. See [Sounds from a place](#sounds-from-a-place).
@@ -327,6 +327,20 @@ A zone is a part of a level that is loaded when the camera gets near, and put aw
 
 ## Walking and collisions
 `self.slide(dx, dy, dz)` moves an object, stops it against everything *Solid*, and is true if it hit something. Call it with a small downward movement also when standing, as in the examples: that is how `self.grounded` is known.
+
+**Finding the way**: `self.walkTo($Player, 3)` walks to an object, or to a position, at 3 units a second. It goes around walls, up and down steps and ramps, through doors and portals, turns where it goes and falls by itself, so nothing else has to move the object. It is true when it is there; a third number says how near is enough (1 if left out).
+
+```
+on update {
+  if self.walkTo($Player, 2.5, 1.2) { game.health -= 20 * dt }
+}
+```
+
+- All the ways are worked out at export, so in the game it costs little more than walking straight. That also means it only knows what stays where it is: *Solid* static objects in Polygon 3D, rooms in Sector 3D. Movable objects and other walkers stop it, but it does not go around them.
+- In Sector 3D a room whose ceiling is changed by a script counts as open: who arrives at a closed door waits in front of it. Portals count if they are open when the game starts.
+- If there is no way, it stays where it is. It never jumps, but it goes down from heights of up to 3 units.
+- The ways are as wide as the largest object that uses `walkTo` in the level. If one is very big, it closes narrow passages to all of them.
+- Without scripts: *Movement > Follows an object > Finds its way*.
 
 - **Ramps**: use the *Ramp* shape, or tilt a box. Up to 50° it can be walked, up and down, without leaving the ground; steeper ones are walls, and what falls on them slides down.
 - **Steps** up to 0.3 units, and at most a quarter of its height, are climbed while on the ground.

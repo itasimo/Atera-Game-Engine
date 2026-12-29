@@ -338,7 +338,7 @@ export class Baker {
       if (chain.length) extra.push({ idx, o: it.o, dyn: false, chain, map: it.map });
     }
     const NDRAW = geo.oT0.length, T = tree(this.records.filter(r => r.faces), layers); Object.assign(L, T); const TN = T.tA.length;
-    L.mov = this.records.filter(r => !r.faces).map(r => r.id); L.allMov = Z.list.length ? L.mov.slice() : []; L.tHas = new Array(TN).fill(0); L.tHead = new Array(TN).fill(0); L.mNext = new Array(NDRAW).fill(0); L.oFront = new Array(NDRAW).fill(0); L.stack = new Array(TN * 2 + 2).fill(0); L.tStart = new Array(TN).fill(0);
+    L.mov = this.records.filter(r => !r.faces).map(r => r.id); L.allMov = Z.list.length ? L.mov.slice() : []; L.tHas = new Array(TN).fill(0); L.tHead = new Array(TN).fill(0); L.tLong = new Array(TN).fill(0); L.mNext = new Array(NDRAW).fill(0); L.oFront = new Array(NDRAW).fill(0); L.stack = new Array(TN * 2 + 2).fill(0); L.tStart = new Array(TN).fill(0);
     for (const k of ['sP', 'sN']) while (L[k].length < NDRAW) L[k].push(0);
     // the box around each static object; those of movable ones are written by the game
     for (const k of 'XYZ') { L['bL' + k] = new Array(NDRAW).fill(0); L['bH' + k] = new Array(NDRAW).fill(0); } for (const r of this.records) if (r.faces) for (const i of new Set(r.faces.flatMap(f => f.v))) [...'XYZ'].forEach((k, j) => { const v = r.verts[i][j], l = L['bL' + k], h = L['bH' + k], n = r.id - 1; if (!r.boxed || v < l[n]) l[n] = R3(v); if (!r.boxed || v > h[n]) h[n] = R3(v); if (j === 2) r.boxed = true; });

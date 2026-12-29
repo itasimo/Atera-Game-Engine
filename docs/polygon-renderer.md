@@ -105,6 +105,8 @@ Each movable object goes down the tree, one test per plane, to the place where a
 
 In 540 random views of 12 random maps, and in 480 of six example games, the pixels wrong because of a movable box went from 1.1% of the screen in the worst view to less than 0.1% (`node bench/movers.mjs`). It costs 0 to 2% more blocks, 5% in Villages, which has many movable objects.
 
+Where at least two movable objects are in the same place of the tree and one of them is long (more than 1.6 units, and more than twice as long as it is wide), their faces are no longer sorted together by distance: the objects are compared in pairs too. In 200 random views full of long crates, the pixels in the wrong order went from 0.13% to 0.001% of the screen on average, and from 2.5% to about 0.1% in the worst view.
+
  Then the tree is walked with a stack, the side of the camera first. The result, `todo`, is all the objects from near to far. On the way it drops:
 - parts of the tree that the current cell cannot see (one item of a list);
 - parts of a zone that is away;
@@ -157,8 +159,10 @@ Fading with distance is a table of 200 values by `(r / range)²`, with no square
 ## Collisions
 Solid static objects are in a grid seen from above, and each cell also has the ones that are up to 2.5 units away. Something that moves looks at those, plus the solid ones that can move. Movement is solved one axis at a time, so it slides along walls. Shapes are boxes, plus up to 8 slanted sides for ramps and turned boxes. Things with more sides count as the box around them.
 
+The ways of `walkTo()` are described in [Objects](objects.md#finding-the-way).
+
 ## Limits
 - About 700 visible faces near the camera. A slower computer has room for less.
-- The order is approximate for objects that go through each other by more than 0.35 units, for hollow meshes, and for long movable objects that are turned.
+- The order is approximate for objects that go through each other by more than 0.35 units and for hollow meshes.
 - Shadows of movable objects are round.
 - Baked light has steps between a face and the next: the pen cannot shade a face.

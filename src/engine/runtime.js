@@ -653,6 +653,8 @@ function arrange(row, kx, ky) {
       });
       if ($at(tHas, n) != tick) { $put(tHas, n, tick); $put(tHead, n, 0); }
       $put(mNext, o, $at(tHead, n)); $put(tHead, n, o);
+      // a platform, a door, a beam: how far its faces are says little about what it covers
+      if (bd > 0.8 || be > 0.8 || bf > 0.8) if (bd > 2 * be || bf > 2 * be || bd > 2 * bf || bf > 2 * bd || be > 3 * bd || be > 3 * bf) $put(tLong, n, tick);
       }
     }
   }
@@ -681,7 +683,8 @@ function arrange(row, kx, ky) {
         sp += 2;
       } else {
         const joint = $at(tKind, n);
-        let start = 0;
+        let start = 0, long = 0;
+        if (has) if (joint == 0) if ($at(tLong, n) == tick) if ($at(mNext, $at(tHead, n))) long = 1;
         if (PAIRS && joint == 2) {
           // no plane keeps these apart: each one is compared with the others
           start = nt;
@@ -692,7 +695,8 @@ function arrange(row, kx, ky) {
           if (has) { let m = $at(tHead, n); $until(m == 0, () => { between(m, start); m = $at(mNext, m); }); }
         } else {
         if (joint) { nt += 1; $put(todo, nt, -1); }
-        if (has) {
+        if (long) start = nt;
+        else if (has) {
           // movable objects in front of the static ones: a side of their box has it and the camera on the outside
           if (joint == 0) { nt += 1; start = nt; $put(todo, nt, -1); }
           let m = $at(tHead, n);
@@ -723,6 +727,9 @@ function arrange(row, kx, ky) {
               }
             }
           });
+        }
+        if (long) { let m = $at(tHead, n); $until(m == 0, () => { between(m, start); m = $at(mNext, m); }); }
+        else if (seen) {
           if (has) if (joint == 0) {
             nt += 1; start = nt; $put(todo, nt, -1);
             let m = $at(tHead, n);
@@ -1255,7 +1262,7 @@ function touches(o, p) {
     if (overlap(oX, hX, cX, oSX, o, p)) if (overlap(oY, hY, cY, oSY, o, p)) if (overlap(oZ, hZ, cZ, oSZ, o, p)) r = 1;
   return r;
 }
-let from_ = 0, to_ = 0, in_ = 0, flat_ = 0, side_ = 0;
+let from_ = 0, to_ = 0, in_ = 0, flat_ = 0, side_ = 0, high_ = 0;
 /** Is o inside solid s, which has slanted sides? And along one axis (1 x, 2 y, 3 z), where does s begin and end for the centre of o? */
 function span(s, o, axis) {
   const x = $at(oX, o) + $at(cX, o) * $at(oSX, o), y = $at(oY, o) + $at(cY, o) * $at(oSY, o), z = $at(oZ, o) + $at(cZ, o) * $at(oSZ, o);
@@ -1281,10 +1288,12 @@ function span(s, o, axis) {
 /** Is o inside any of the solids around it? */
 function blocked(o) {
   let r = 0;
+  high_ = -1e9; // the top of the highest one, for the middle of o
   for (let i = 1; i <= near_ids.length; i++) {
     const s = $at(near_ids, i);
     if (overlap(oY, hY, cY, oSY, o, s)) if (overlap(oX, hX, cX, oSX, o, s)) if (overlap(oZ, hZ, cZ, oSZ, o, s)) {
-      if (SLOPES && $at(sN, s) > 0) { span(s, o, 2); if (in_) r = 1; } else r = 1;
+      if (SLOPES && $at(sN, s) > 0) { span(s, o, 2); if (in_) { r = 1; if (to_ > high_) high_ = to_; } }
+      else { r = 1; const t = $at(oY, s) + ($at(cY, s) + $at(hY, s)) * $at(oSY, s) + $at(hY, o) * $at(oSY, o); if (t > high_) high_ = t; }
     }
   }
   return r;
@@ -1305,7 +1314,9 @@ function solveSide(list, half, off, scale, o, d, axis, step) {
         if (slanted == 0) top = $at(oY, s) + ($at(cY, s) + $at(hY, s)) * $at(oSY, s) + $at(hY, o) * $at(oSY, o);
         top -= $at(cY, o) * $at(oSY, o);
         let up = 0;
-        if (top - y < climb) { $put(oY, o, top); if (blocked(o)) $put(oY, o, y); else up = 1; }
+        if (top - y < climb) { $put(oY, o, top); up = 1;
+          // two that are both low, such as a ramp and the edge of a box: over the higher one
+          if (blocked(o)) { up = 0; top = high_ - $at(cY, o) * $at(oSY, o); if (top - y < climb) { $put(oY, o, top); if (blocked(o) == 0) up = 1; } if (up == 0) $put(oY, o, y); } }
         if (up == 0) {
           hit = 1;
           if (slanted) { span(s, o, axis); if (d > 0) $put(list, o, from_ - $at(off, o) * $at(scale, o)); else $put(list, o, to_ - $at(off, o) * $at(scale, o)); }

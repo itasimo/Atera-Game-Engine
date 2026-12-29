@@ -26,6 +26,8 @@ import { worldOf } from './world.js';
 import { atExport, without, ONLY_HERE } from './atexport.js';
 import { Pictures, isSprite } from './sprites.js';
 import { huesIn, hueLists, hueOf } from './hues.js';
+import { walkers, solidGround, roomGround, navOf, navRuntime } from './nav.js';
+import { roomAt } from '../sector/map.js';
 import { NEW_SOUND, voicesOf, voiceLists, soundLists, voiceSprites } from './sound.js';
 const LATE = ['ramp', 'sky', 'lStep', 'lGain', 'lMax']; // filled once every color used by scripts is known
 const at = (l, i) => B.item(l, i);
@@ -282,6 +284,12 @@ function makeApi(scene, baker, S) {
       methods: {
         forward: method('moveForward', null, { moves: 1, label: 'forward' }), right: method('moveRight', null, { moves: 1, label: 'right' }),
         slide: method('moveAndSlide', 'bool', { moves: 1, label: 'slide', hint: 'object.slide(dx, dy, dz)' }),
+        walkTo: { type: 'bool', fn: (cx, o, a, n, want) => {
+          if (a.length < 2 || a.length > 5 || (a.length < 4 && typeof a[0].value === 'number' && a[0].type === 'Literal')) cx.fail('walkTo() needs where to go, the speed and, if you want, how near to stop: self.walkTo($Player, 3, 1.2)', n);
+          const f = cx.globals.get('walkTo'), i = one(cx, o); place(cx, i, n); let v = cx.many(a);
+          if (a.length < 4) { const p = B.isLit(v[0]) ? v[0] : cx.spill(v[0]); v = [at('oX', p), rooms ? at('oY', p) : B.add(at('oY', p), B.mul(B.sub(at('cY', p), at('hY', p)), at('oSY', p))), at('oZ', p), ...v.slice(1)]; }
+          if (v.length < 5) v.push(1); f.used = true; cx.emit(B.call(cx.procOf(f), [i, ...v])); return want ? cx.spill(B.V(cx.retSlot(f))) : '';
+        } },
         lookAt: method('lookAt', null, { moves: 1, label: 'lookAt' }), distanceTo: method('distanceTo', 'num'), touches: method('touches', 'bool'), ...(rooms && { sees: method('sees', 'bool'), use: method('use', 'bool') }),
         play: { fn: (cx, o, a, n) => {
           if (!a.length || a.length > 3) cx.fail('play() needs a sound and, if you want, from how far it is heard and how loud: self.play("Bell", 20, 100)', n);
@@ -360,6 +368,22 @@ function expandEvents(unit, scene, self, S) {
   ast.body.push(...extra.body);
 }
 
+/** The lists for walkTo(), if a script uses it. */
+function findWays(scene, baker, sector) {
+  const L = baker.lists, C = baker.consts, sources = scene.assets?.scripts || {}, small = (i, k) => Math.abs(L['i' + k][i] || 1);
+  const w = walkers(scene, sources, (o, i) => sector ? { r: small(i, 'SX') / 2, tall: small(i, 'SY') } : { r: Math.max(L.hX[i] * small(i, 'SX'), L.hZ[i] * small(i, 'SZ')), tall: 2 * L.hY[i] * small(i, 'SY') }); if (!w) return null;
+  let ground, doors = [];
+  if (sector) {
+    const rooms = scene.map.rooms.map((q, i) => ({ name: q.name, floor: L.sF[i], ceiling: L.sC[i], points: q.points.map(p => [+p[0], +p[1]]) })), text = Object.values(sources).join('\n'), moving = new Set((scene.movingRooms || []).map(i => rooms[i]?.name));
+    for (const m of text.matchAll(/room\(\s*"([^"]+)"\s*\)\.ceiling\s*[-+*/]?=[^=]/g)) moving.add(m[1]);
+    ground = roomGround(rooms, L.eX.map((x, i) => [[x, L.eZ[i]], [L.eEX[i], L.eEZ[i]]]), (x, z) => roomAt(rooms, x, z), moving, w);
+    // through a portal: from in front of it to a step beyond, which is in front of the other one
+    L.pX.forEach((x, i) => { const q = L.pTo[i] - 1; if (q < 0 || !L.pOpen[i] || L.pHalf[i] < w.r) return; const k = w.r + 0.35, s = L.sF; doors.push({ x: x - L.pNX[i] * k, z: L.pZ[i] - L.pNZ[i] * k, y: s[L.pSec[i] - 1], ax: x + L.pNX[i] * 0.4, az: L.pZ[i] + L.pNZ[i] * 0.4, tx: L.pX[q] - L.pNX[q] * k, tz: L.pZ[q] - L.pNZ[q] * k, ty: s[L.pSec[q] - 1] }); });
+  } else ground = solidGround(L, C.NFIXED, w);
+  if (!ground) ground = { lo: [0, 0], hi: [1, 1], step: 0.3, tall: 1, index() {}, spans: () => [] };
+  const nav = navOf(ground, w.r, doors); Object.assign(L, nav.lists); L.oNav = scene.objects.map(() => 0); Object.assign(C, nav.consts); return nav;
+}
+
 /**
  * Bake and compile levels together: one engine, and the scripts and data of each.
  * @param list [{ scene, promoted: objects that scripts turned out to move, pools, mortal }]
@@ -371,7 +395,7 @@ function compileOnce(list, hide, { titles, first = 1, controls, ui, skies, voice
   const levels = list.map(({ scene, promoted, pools, mortal, trees }, i) => {
     const S = { mortal, early: new Map(), pools: new Map(), pool: [], promoted, request: new Set(), listed: new Set(), movingRooms: new Set(), keys, messages: new Map(), anyMoved: false, hud, titles, touch, ui, skies, uses, voices }, at = list.length > 1 ? i : only;
     for (const [name, ids] of pools) { S.pools.set(name, { first: S.pool.length, ids }); S.pool.push(...ids); }
-    const baker = sector ? new SectorBaker(scene, { skies, at, shared, inPool: new Set(S.pool) }).bake() : new Baker(scene, { skies, at, hide, before, pictures, inPool: new Set([...S.pool, ...[...trees.values()].flat()]) }).bake(promoted); baker.consts.LIVES = mortal.size ? 1 : 0;
+    const baker = sector ? new SectorBaker(scene, { skies, at, shared, inPool: new Set(S.pool) }).bake() : new Baker(scene, { skies, at, hide, before, pictures, inPool: new Set([...S.pool, ...[...trees.values()].flat()]) }).bake(promoted); baker.consts.LIVES = mortal.size ? 1 : 0; if ((baker.walks = findWays(scene, baker, sector))) uses.walk = true;
     baker.consts.NSCREEN = ui.list.length; for (const [k, l] of [['motion', 'oMove'], ['colors', 'oTint']]) baker.lists[l] = scene.objects.some(o => o[k] || (k === 'motion' && o.cutscene)) ? scene.objects.map(() => 0) : [];
     const sing = soundLists(scene, voices, (name, o) => { if (!scene.assets?.sounds?.[name]) throw Object.assign(new Error(`"${o.name}" uses the sound "${name}", which does not exist`), { unit: o.name }); return uses.voice(name); }); Object.assign(baker.lists, sing.lists); Object.assign(baker.consts, sing.consts);
     const hue = hueLists(hues, scene.assets, baker.hues); Object.assign(baker.lists, hue.lists); Object.assign(baker.consts, hue.consts);
@@ -399,7 +423,7 @@ function compileOnce(list, hide, { titles, first = 1, controls, ui, skies, voice
   cx.globalList('glyphs', font.glyphs, 'str'); cx.globalList('glyphAt', font.at); cx.globalList('strokeX', font.x); cx.globalList('strokeY', font.y);
   const camera = {}; for (const k of ['camX', 'camY', 'camZ', 'camYaw', 'camPitch', 'camFov', 'camFar']) { camera[k] = 'first ' + k in fixed ? fixed['first ' + k] : B.V('first ' + k); cx.globalVar(k, levels[first - 1].baker.consts['first ' + k]); }
   for (const k of ['dt', 'time', 'fps', 'restart']) cx.globalVar(k, 0); cx.globalVar('detail', 1); cx.globalVar('grain', 1); cx.globalVar('strain', 0); cx.globalVar('rest', 26); cx.globalVar('pace', 1); cx.globalVar('load', 0); cx.globalVar('took', 0); cx.globalVar('before', 0); cx.globalVar('found', 0); cx.globalVar('hurry', 1); cx.globalVar('yawWas', 0); cx.globalVar('onTop', 0);
-  const engine = cx.addUnit({ name: 'engine', prefix: '', src: (sector ? sectorRuntime : runtime) + saveRuntime, runtime: true, api: { values: {}, calls: levels[0].api.runtime.calls, props: {}, methods: {} } });
+  const engine = cx.addUnit({ name: 'engine', prefix: '', src: (sector ? sectorRuntime : runtime) + saveRuntime + (uses.walk ? navRuntime(sector) : ''), runtime: true, api: { values: {}, calls: levels[0].api.runtime.calls, props: {}, methods: {} } });
   if (cx.globals.has('camScene')) cx.globals.get('camScene').assigned = true; // only scripts write it: without this it would count as always 0
 
   // scripts: one specialised copy per object, so `self` is a compile-time constant
@@ -573,7 +597,7 @@ export function buildGame(project, { quick = false, first = 1 } = {}) {
   const p = buildProject({ vars: cx.vars, lists: cx.lists, procs: cx.procs, scripts: [{ op: 'event_whenflagclicked', body: main }], ...more }, { costumes: [blank, ...costumes], sounds, backdrop },
     { spriteName: 'Game', comment: `${project.name || 'Game'}\n\nMade with Atera Game Engine.\nThe blocks are generated: edit the game in Atera and export it again.\n\nThe engine is in the sprite "Game". It has thousands of blocks: when you select it, Scratch stops answering for up to a minute.` });
   const at = Math.min(project.level ?? 0, bakers.length - 1), baker = bakers[at];
-  p.stats = { blocks: p.blockCount, faces: sum(b => b.nearFaces), lodFaces: sum(b => b.consts.NF - b.nearFaces), vertices: sum(b => b.consts.NV), objects: list.reduce((n, l) => n + l.real, 0), copies: list.reduce((n, l) => n + l.scene.objects.length - l.real, 0), materials: sum(b => b.mats.size), promoted: list.flatMap(l => [...l.promoted].map(i => l.scene.objects[i - 1].name)), hidden: baker.pvs ? 1 - baker.pvs.drawn : 0, levels: levels.length };
+  p.walks = levels.map(l => l.baker.walks); p.stats = { blocks: p.blockCount, faces: sum(b => b.nearFaces), lodFaces: sum(b => b.consts.NF - b.nearFaces), vertices: sum(b => b.consts.NV), objects: list.reduce((n, l) => n + l.real, 0), copies: list.reduce((n, l) => n + l.scene.objects.length - l.real, 0), materials: sum(b => b.mats.size), promoted: list.flatMap(l => [...l.promoted].map(i => l.scene.objects[i - 1].name)), hidden: baker.pvs ? 1 - baker.pvs.drawn : 0, levels: levels.length };
   p.pvs = baker.pvs; p.records = baker.records;
   p.made = { said: early.said, images: early.images, textures: early.textures }; p.stats.placed = early.placed;
   p.baked = baker.view; // of the level that is open in the editor
